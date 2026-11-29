@@ -642,8 +642,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           _hasEditedAmount ||
-          !identical(result, _selectedMarketResult))
+          !identical(result, _selectedMarketResult)) {
         return;
+      }
       if (amountController.text != text) {
         amountController.text = text;
         if (text.isNotEmpty) _clearInputError(amountController);
@@ -662,8 +663,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     if (!mounted ||
         !identical(_selectedMarketResult, result) ||
         !identical(_requestedUnitPriceFor, result) ||
-        !quote.hasPrice)
+        !quote.hasPrice) {
       return;
+    }
     setState(() => _loadedUnitPrice = quote.currentPriceValue);
   }
 
@@ -748,8 +750,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
         unitPrice <= 0 ||
         quantity == null ||
         !quantity.isFinite ||
-        quantity <= 0)
+        quantity <= 0) {
       return null;
+    }
     final amount = estimateTradeSettlementAmount(
       unitPrice: unitPrice,
       quantity: quantity,
@@ -770,8 +773,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
         !item.includeInCalculations ||
         item.ledgerEventId != null ||
         holding == null ||
-        item.holdingId != holding.id)
+        item.holdingId != holding.id) {
       return account.quantity;
+    }
     final amount = item.displayTotalAmount.abs();
     return switch (item.type.trim()) {
       '매수' => account.quantity + amount,

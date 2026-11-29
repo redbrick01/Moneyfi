@@ -678,10 +678,7 @@ class _MoneyfySelectionOptionTile<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final subtitle = [
-      if (option.assetName case final asset?) asset,
-      if (option.subtitle case final details?) details,
-    ].join(' · ');
+    final subtitle = [?option.assetName, ?option.subtitle].join(' · ');
 
     return InkWell(
       borderRadius: BorderRadius.circular(context.radius.rLg),
