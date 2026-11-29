@@ -58,6 +58,9 @@ enum _AssetTypePreset {
   final String quantityLabel;
   final String averageLabel;
 
+  Set<String> get defaultCashCurrencies =>
+      this == coin ? const {'KRW'} : const {'KRW', 'USD'};
+
   static _AssetTypePreset fromAssetItem(AssetItem? item) {
     if (item == null) return _AssetTypePreset.stock;
     return _AssetTypePreset.values.firstWhere(
@@ -80,12 +83,14 @@ class _AssetFormPageState extends State<AssetFormPage> {
   late final TextEditingController aliasController;
   late final TextEditingController noteController;
   late _AssetTypePreset selectedType;
+  late bool usesDefaultAlias;
   bool isSaving = false;
 
   @override
   void initState() {
     super.initState();
     final item = widget.item;
+    usesDefaultAlias = item == null;
     noteController = TextEditingController(text: item?.note ?? '');
     selectedType = _AssetTypePreset.fromAssetItem(item);
     aliasController = TextEditingController(
@@ -129,6 +134,7 @@ class _AssetFormPageState extends State<AssetFormPage> {
         averageLabel: selectedType.averageLabel,
         averageValue: '',
         note: noteController.text.trim(),
+        defaultCashCurrencies: selectedType.defaultCashCurrencies,
       );
     } else {
       final currentItem = item.id == null
@@ -204,6 +210,8 @@ class _AssetFormPageState extends State<AssetFormPage> {
                 iconBuilder: (type) =>
                     Icon(type.icon, size: VisualSpec.icon.sizeSmall),
                 onChanged: (type) {
+                  if (type == selectedType) return;
+                  if (usesDefaultAlias) aliasController.text = type.label;
                   setState(() {
                     selectedType = type;
                   });
@@ -216,7 +224,11 @@ class _AssetFormPageState extends State<AssetFormPage> {
           title: '기본 정보',
           child: Column(
             children: [
-              MoneyfyFormField(label: '별명', controller: aliasController),
+              MoneyfyFormField(
+                label: '별명',
+                controller: aliasController,
+                onChanged: (_) => usesDefaultAlias = false,
+              ),
               MoneyfyFormField(
                 label: '메모',
                 controller: noteController,

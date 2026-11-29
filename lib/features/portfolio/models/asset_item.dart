@@ -120,6 +120,7 @@ class TransactionItem {
       'fx_in' ||
       'opening_cash' ||
       'adjustment' => true,
+      'interest' => (holdingId ?? 0) < 0,
       _ => false,
     };
   }

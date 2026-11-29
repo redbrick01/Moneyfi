@@ -1,5 +1,14 @@
 part of 'app_database.dart';
 
+class InsufficientSellQuantityError extends StateError {
+  InsufficientSellQuantityError({
+    required double requested,
+    required double available,
+  }) : super(
+         '매도 수량이 보유 수량보다 많습니다. 매도 ${formatPlainQuantity(requested)} / 보유 ${formatPlainQuantity(available)}',
+       );
+}
+
 typedef PortfolioReturnObservation = ({
   String date,
   double? beginningValue,

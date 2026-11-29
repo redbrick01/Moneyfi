@@ -12,7 +12,16 @@ import {
   isCoinMarketMode,
   readCoinMarket,
 } from "../_shared/coinone_market_data.ts";
-import { isMarketDetailMode, readMarketDetail } from "../_shared/kis_market_details.ts";
+import {
+  isMarketDetailMode,
+  readDailyCloseRows,
+  readMarketDetail,
+} from "../_shared/kis_market_details.ts";
+import {
+  type StockQuotePlan,
+  stockMarket,
+  stockQuotePlan,
+} from "../_shared/market_sessions.ts";
 import { fetchAllRows } from "../_shared/paginated_rows.ts";
 
 type AssetType = "주식" | "코인" | "현금" | "펀드" | string;
@@ -330,6 +339,7 @@ async function fetchDomesticPrice(
 async function fetchOverseasPrice(
   supabase: SupabaseClient<any>,
   row: HoldingRow,
+  allowMissing = false,
 ) {
   const json = await kisGet(
     supabase,
@@ -340,6 +350,7 @@ async function fetchOverseasPrice(
       EXCD: row.exchange_code,
       SYMB: row.symbol,
     },
+    allowMissing,
   );
   return parseNumber(kisOutput(json).last);
 }
@@ -393,6 +404,48 @@ async function fetchCurrentPrice(
   return await fetchDomesticPrice(supabase, row);
 }
 
+async function fetchOfficialClose(
+  supabase: SupabaseClient<any>,
+  row: HoldingRow,
+  date: string,
+) {
+  const exchange = isUsdHolding(row) ? row.exchange_code : "";
+  const rows = await readDailyCloseRows(
+    (path, trId, query, allowNoDailyData) =>
+      kisGet(supabase, path, trId, query, allowNoDailyData),
+    row.symbol,
+    exchange,
+    date,
+    date,
+  );
+  const period = rows.find((entry) =>
+    String(exchange ? entry.xymd : entry.stck_bsop_date) === date
+  );
+  return parseNumber(exchange ? period?.clos : period?.stck_clpr);
+}
+
+async function fetchHoldingQuote(
+  supabase: SupabaseClient<any>,
+  row: HoldingRow,
+  plan: StockQuotePlan | null,
+) {
+  const fetchPrice = (holding: HoldingRow) => plan?.kind === "close"
+    ? fetchOfficialClose(supabase, holding, plan.date)
+    : fetchCurrentPrice(supabase, holding);
+  // Older rows store a country code rather than a KIS exchange code.
+  if (!plan || row.exchange_code !== "US") return await fetchPrice(row);
+
+  for (const exchange_code of ["NAS", "NYS", "AMS"]) {
+    // Use the existing market-specific API, without changing the stored instrument.
+    const instrument = { ...row, exchange_code };
+    const price = plan.kind === "close"
+      ? await fetchOfficialClose(supabase, instrument, plan.date)
+      : await fetchOverseasPrice(supabase, instrument, true);
+    if (price != null && price > 0) return price;
+  }
+  return null;
+}
+
 function normalizeHoldingRow(row: Record<string, unknown>): HoldingRow {
   const asset = (row.assets ?? {}) as Record<string, unknown>;
   return {
@@ -412,6 +465,7 @@ function normalizeHoldingRow(row: Record<string, unknown>): HoldingRow {
 }
 
 Deno.serve(async (req) => {
+  let releaseRefresh: (() => Promise<void>) | undefined;
   try {
     requireEnv("SUPABASE_URL", SUPABASE_URL);
     requireEnv("SUPABASE_SERVICE_ROLE_KEY", SUPABASE_SERVICE_ROLE_KEY);
@@ -500,11 +554,40 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (!readOnly) {
+      const { data: token, error } = await supabase.rpc(
+        "acquire_holding_quote_refresh",
+      );
+      if (error) throw new Error("Could not acquire the holding quote refresh");
+      if (!token) {
+        return Response.json({
+          ok: true,
+          skipped_reason: "refresh_in_progress",
+          processed_count: 0,
+          updated_count: 0,
+          refreshed_count: 0,
+          skipped_count: 0,
+          recomputed_assets_count: 0,
+          failures: [],
+        }, { headers: jsonHeaders });
+      }
+
+      releaseRefresh = async () => {
+        const { error } = await supabase.rpc("release_holding_quote_refresh", {
+          p_token: token,
+        });
+        if (error) throw error;
+      };
+    }
+
+    const now = new Date();
+    const plans = { KR: stockQuotePlan("KR", now), US: stockQuotePlan("US", now) };
+    const useQuoteChecks = readOnly || plans.KR?.kind === "close" || plans.US?.kind === "close";
     const { data } = await fetchAllRows(() => {
       let query = supabase
-        .from(readOnly ? "holdings_with_quote_checks" : "holdings")
+        .from(useQuoteChecks ? "holdings_with_quote_checks" : "holdings")
         .select(
-          `id, asset_id, client_id, user_id, symbol, currency_code, exchange_code, deleted_at, current_price, ${readOnly ? "market_updated_at:quote_checked_at" : "market_updated_at"}, assets!inner(asset_type)`,
+          `id, asset_id, client_id, user_id, symbol, currency_code, exchange_code, deleted_at, current_price, ${useQuoteChecks ? "market_updated_at:quote_checked_at" : "market_updated_at"}, assets!inner(asset_type)`,
           { count: "exact" },
         )
         .is("deleted_at", null)
@@ -555,6 +638,15 @@ Deno.serve(async (req) => {
     >();
     for (const [index, holding] of holdings.entries()) {
       try {
+        const coin = holding.asset_type === "코인";
+        const market = stockMarket(holding.currency_code, holding.exchange_code);
+        const plan = !coin && market ? plans[market] : null;
+        if (!holding.symbol || isCashLikeHolding(holding) || (!coin && market && !plan) ||
+            (plan?.kind === "close" && holding.market_updated_at &&
+              Date.parse(holding.market_updated_at) >= Date.parse(plan.checkedAt))) {
+          skippedCount += 1;
+          continue;
+        }
         const key = JSON.stringify([
           holding.asset_type,
           holding.currency_code,
@@ -564,11 +656,9 @@ Deno.serve(async (req) => {
         let quote = quotes.get(key);
         if (!quote) {
           // Order overlapping runs by request start, even if an older response arrives last.
-          const fetchedAt = nowIso();
-          quote = fetchCurrentPrice(supabase, holding).then((price) => ({
-            price,
-            fetchedAt,
-          }));
+          const fetchedAt = plan?.checkedAt ?? nowIso();
+          const request = fetchHoldingQuote(supabase, holding, plan);
+          quote = request.then((price) => ({ price, fetchedAt }));
           quotes.set(key, quote);
         }
         const { price, fetchedAt } = await quote;
@@ -636,5 +726,13 @@ Deno.serve(async (req) => {
         headers: jsonHeaders,
       },
     );
+  } finally {
+    if (releaseRefresh) {
+      try {
+        await releaseRefresh();
+      } catch {
+        console.warn("Could not release the holding quote refresh lease");
+      }
+    }
   }
 });

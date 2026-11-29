@@ -137,6 +137,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
   Future<void> _openTransactionForm(
     HoldingItem holding, {
     TransactionItem? item,
+    String? defaultType,
   }) async {
     final assetId = holding.assetId;
     final holdingId = holding.id;
@@ -157,6 +158,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
         holdingId: holdingId,
         holdingClientId: holding.clientId,
         defaultName: holding.name,
+        defaultType: defaultType,
       );
     } else {
       changed = await Navigator.of(context).push<bool>(
@@ -431,6 +433,42 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                         ),
                       ],
                     ),
+                  ),
+                  SizedBox(height: context.spacing.md),
+                  Row(
+                    spacing: context.spacing.sm,
+                    children: [
+                      Expanded(
+                        child: AppPrimaryButton(
+                          label: '입금',
+                          onPressed: () =>
+                              _openTransactionForm(holding, defaultType: '입금'),
+                        ),
+                      ),
+                      Expanded(
+                        child: AppSecondaryButton(
+                          label: '출금',
+                          onPressed: () =>
+                              _openTransactionForm(holding, defaultType: '출금'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: context.spacing.sm),
+                  Row(
+                    spacing: context.spacing.sm,
+                    children: [
+                      for (final type in ['이체', '환전'])
+                        Expanded(
+                          child: AppSecondaryButton(
+                            label: type,
+                            onPressed: () => _openTransactionForm(
+                              holding,
+                              defaultType: type,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                   SizedBox(height: context.spacing.sectionGap),
                   PortfolioTransactionHistoryCard(

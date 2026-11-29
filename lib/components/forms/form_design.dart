@@ -170,6 +170,17 @@ class MoneyfyFormInfoPanel extends StatelessWidget {
 class MoneyfyLedgerPreview extends StatelessWidget {
   const MoneyfyLedgerPreview({super.key, required this.rows});
 
+  MoneyfyLedgerPreview.income({
+    super.key,
+    required String incomeAmount,
+    required String depositAccount,
+    required String depositAmount,
+  }) : rows = [
+         MoneyfyLedgerPreviewRow(label: '수입 금액', value: incomeAmount),
+         MoneyfyLedgerPreviewRow(label: '입금 계좌', value: depositAccount),
+         MoneyfyLedgerPreviewRow(label: '실제 입금액', value: depositAmount),
+       ];
+
   final List<MoneyfyLedgerPreviewRow> rows;
 
   @override
@@ -251,6 +262,10 @@ class MoneyfyFormField extends StatelessWidget {
     required this.controller,
     this.maxLines = 1,
     this.helperText,
+    this.unit,
+    this.errorText,
+    this.onChanged,
+    this.focusNode,
     this.keyboardType,
   });
 
@@ -258,6 +273,10 @@ class MoneyfyFormField extends StatelessWidget {
   final TextEditingController controller;
   final int maxLines;
   final String? helperText;
+  final String? unit;
+  final String? errorText;
+  final ValueChanged<String>? onChanged;
+  final FocusNode? focusNode;
   final TextInputType? keyboardType;
 
   @override
@@ -272,7 +291,7 @@ class MoneyfyFormField extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            label,
+            unit == null ? label : '$label ($unit)',
             style: theme.textTheme.bodySmall?.copyWith(
               color: context.colors.neutralTextMuted,
               fontWeight: AppFontWeights.semibold,
@@ -281,6 +300,8 @@ class MoneyfyFormField extends StatelessWidget {
           SizedBox(height: context.spacing.xs),
           TextField(
             controller: controller,
+            focusNode: focusNode,
+            onChanged: onChanged,
             maxLines: maxLines,
             keyboardType: keyboardType,
             textInputAction: maxLines == 1
@@ -290,6 +311,10 @@ class MoneyfyFormField extends StatelessWidget {
             onEditingComplete: () => FocusScope.of(context).unfocus(),
             decoration: InputDecoration(
               hintText: label,
+              helperText: helperText,
+              helperMaxLines: 2,
+              errorText: errorText,
+              errorMaxLines: 3,
               filled: true,
               fillColor: context.colors.neutralSurfaceBase,
               contentPadding: EdgeInsets.symmetric(

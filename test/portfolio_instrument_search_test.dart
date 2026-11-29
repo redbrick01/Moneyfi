@@ -153,7 +153,7 @@ void main() {
             await tester.ensureVisible(field);
             await tester.enterText(field, value);
           }
-          final submit = find.widgetWithText(AppPrimaryButton, side);
+          final submit = find.widgetWithText(AppPrimaryButton, '$side 기록 저장');
           for (
             var i = 0;
             i < 60 && tester.widget<AppPrimaryButton>(submit).onPressed == null;

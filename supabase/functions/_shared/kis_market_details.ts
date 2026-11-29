@@ -48,6 +48,47 @@ function selectFields(value: unknown, fields: string[]) {
   );
 }
 
+export async function readDailyCloseRows(
+  kisRead: KisRead,
+  symbol: string,
+  exchange: string,
+  from: string,
+  through: string,
+) {
+  const overseas = exchange !== "";
+  const quote = await kisRead(
+    overseas
+      ? "/uapi/overseas-price/v1/quotations/dailyprice"
+      : "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
+    overseas ? "HHDFS76240000" : "FHKST03010100",
+    overseas
+      ? {
+        AUTH: "",
+        EXCD: exchange,
+        SYMB: symbol,
+        GUBN: "0",
+        BYMD: through,
+        MODP: "0",
+      }
+      : {
+        FID_COND_MRKT_DIV_CODE: "J",
+        FID_INPUT_ISCD: symbol,
+        FID_INPUT_DATE_1: from,
+        FID_INPUT_DATE_2: through,
+        FID_PERIOD_DIV_CODE: "D",
+        FID_ORG_ADJ_PRC: "1",
+      },
+    true,
+  );
+  if (!Array.isArray(quote.output2)) {
+    throw new Error("Unexpected KIS daily close response");
+  }
+  const fields = overseas
+    ? ["xymd", "clos"]
+    : ["stck_bsop_date", "stck_clpr"];
+  return quote.output2.map((row) => selectFields(row, fields));
+}
+
 export async function readMarketDetail(
   mode: MarketDetailMode,
   body: Record<string, unknown>,
@@ -86,39 +127,12 @@ export async function readMarketDetail(
         status: 400,
       });
     }
-    const quote = await kisRead(
-      overseas
-        ? "/uapi/overseas-price/v1/quotations/dailyprice"
-        : "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
-      overseas ? "HHDFS76240000" : "FHKST03010100",
-      overseas
-        ? {
-          AUTH: "",
-          EXCD: exchange,
-          SYMB: symbol,
-          GUBN: "0",
-          BYMD: String(body.through),
-          MODP: "0",
-        }
-        : {
-          FID_COND_MRKT_DIV_CODE: "J",
-          FID_INPUT_ISCD: symbol,
-          FID_INPUT_DATE_1: String(body.from),
-          FID_INPUT_DATE_2: String(body.through),
-          FID_PERIOD_DIV_CODE: "D",
-          FID_ORG_ADJ_PRC: "1",
-        },
-      true,
+    const output2 = await readDailyCloseRows(
+      kisRead, symbol, exchange, String(body.from), String(body.through),
     );
-    if (!Array.isArray(quote.output2)) {
-      throw new Error("Unexpected KIS daily close response");
-    }
-    const fields = overseas
-      ? ["xymd", "clos"]
-      : ["stck_bsop_date", "stck_clpr"];
     return Response.json({
       ok: true,
-      output2: quote.output2.map((row) => selectFields(row, fields)),
+      output2,
     });
   }
 

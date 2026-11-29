@@ -331,7 +331,10 @@ class _AppShellPageState extends State<AppShellPage>
                   scopeVersion: _dataScopeVersion,
                   replacementMessage: null,
                   title: 'My',
-                  child: MyPage(scrollController: _pageScrollControllers[4]),
+                  child: MyPage(
+                    scrollController: _pageScrollControllers[_myTabIndex],
+                    isActive: selectedIndex == _myTabIndex,
+                  ),
                 ),
               ],
             ),
@@ -360,6 +363,7 @@ class _AppShellPageState extends State<AppShellPage>
 }
 
 const _analysisTabIndex = 3;
+const _myTabIndex = 4;
 
 class _DataScopedTabPage extends StatelessWidget {
   const _DataScopedTabPage({

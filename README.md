@@ -54,7 +54,9 @@ flutter test
 
 Vercel은 [distribution](distribution)의 정적 다운로드 페이지를 제공합니다. Vercel 프로젝트의 Root Directory는 `distribution`이며, 이 디렉터리를 그대로 게시하도록 [vercel.json](distribution/vercel.json)에 설정되어 있습니다.
 
-앱 설치 파일은 GitHub Releases에서 제공합니다. `v1.2.3`처럼 `v` 다음에 숫자가 오는 태그를 푸시하면 [릴리스 워크플로](.github/workflows/release.yml)가 네 플랫폼의 패키지를 빌드해 게시합니다. [다운로드 페이지](distribution/downloads.js)는 열릴 때마다 최신 릴리스에서 운영체제에 맞는 파일을 찾으므로 새 버전을 배포할 때 다운로드 링크를 교체할 필요가 없습니다.
+앱 설치 파일은 GitHub Releases에서 제공합니다. `v1.2.3` 또는 `v1.2.3-build.4` 형식의 태그를 푸시하면 [릴리스 워크플로](.github/workflows/release.yml)가 태그의 버전을 네 플랫폼의 앱에 반영하고 패키지를 게시합니다. 앱에는 태그 버전 전체를 표시하며, 운영체제용 버전에는 숫자 버전과 GitHub Actions 실행 번호를 기록합니다. [다운로드 페이지](distribution/downloads.js)는 열릴 때마다 최신 릴리스에서 운영체제에 맞는 파일을 찾습니다.
+
+설치한 앱에서 **My** 탭을 열면 새 버전을 자동으로 확인합니다. 이 기기용 업데이트가 있으면 탭 상단 카드에서 설치 파일을 바로 받을 수 있습니다. 다운로드한 파일은 위의 기기별 안내에 따라 설치하세요. 이 기능이 추가되기 전에 설치한 앱은 새 버전을 한 번 직접 받아야 합니다.
 
 ## 개발 문서
 

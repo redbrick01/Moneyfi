@@ -155,6 +155,7 @@ abstract final class MoneyfyRoutePaths {
     required int holdingId,
     String? holdingClientId,
     String? defaultName,
+    String? defaultType,
   }) {
     return _withQuery(cashTransactionCreate(holdingId), {
       'assetId': '$assetId',
@@ -162,6 +163,8 @@ abstract final class MoneyfyRoutePaths {
         'holdingClientId': holdingClientId,
       if (defaultName != null && defaultName.isNotEmpty)
         'defaultName': defaultName,
+      if (defaultType != null && defaultType.isNotEmpty)
+        'defaultType': defaultType,
     });
   }
 

@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/components/cards/investment_review_home_card.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
+import 'package:moneyfy/components/forms/form_design.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
 import 'package:moneyfy/design_system/app_theme.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
+import 'package:moneyfy/features/portfolio/services/market_instrument_search.dart';
 import 'package:moneyfy/navigation/moneyfy_router.dart';
 import 'package:moneyfy/features/transactions/screens/forms/cash_transaction_form_page.dart';
 import 'package:moneyfy/features/transactions/screens/forms/transaction_form_page.dart';
@@ -782,12 +784,17 @@ void main() {
     );
   }
 
-  AssetItem assetWithHoldings(List<HoldingItem> holdings) {
+  AssetItem assetWithHoldings(
+    List<HoldingItem> holdings, {
+    String assetType = '가상화폐',
+    int id = 1,
+    String title = '가상화폐',
+  }) {
     return AssetItem(
-      id: 1,
-      assetType: '가상화폐',
-      title: '가상화폐',
-      alias: '가상화폐',
+      id: id,
+      assetType: assetType,
+      title: title,
+      alias: title,
       currencyCode: 'KRW',
       value: '0',
       change: '0%',
@@ -807,10 +814,11 @@ void main() {
     required String name,
     required double balance,
     String currencyCode = 'KRW',
+    int assetId = 1,
   }) {
     return HoldingItem(
       id: id,
-      assetId: 1,
+      assetId: assetId,
       assetType: '가상화폐',
       currencyCode: currencyCode,
       name: name,
@@ -829,6 +837,7 @@ void main() {
     int? holdingId = 1,
     TransactionItem? item,
     bool assetBuyMode = false,
+    List<AssetItem> otherAssets = const [],
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -838,7 +847,11 @@ void main() {
           holdingId: holdingId,
           item: item,
           assetBuyMode: assetBuyMode,
-          assetsFutureForTesting: Future.value([assetWithHoldings(holdings)]),
+          buyFxRateLoaderForTesting: () async => null,
+          assetsFutureForTesting: Future.value([
+            ...otherAssets,
+            assetWithHoldings(holdings),
+          ]),
         ),
       ),
     );
@@ -897,6 +910,367 @@ void main() {
           widget is TextField && widget.decoration?.hintText == hintText,
     );
   }
+
+  Future<void> ensureTextFieldVisible(
+    WidgetTester tester,
+    String hintText,
+  ) async {
+    await tester.scrollUntilVisible(
+      amountTextFieldFinder(hintText),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> pumpUsStockTrade(
+    WidgetTester tester,
+    Future<double?> Function() loadRate, {
+    List<AssetItem> assets = const [],
+    InstrumentTradeSide side = InstrumentTradeSide.buy,
+    int? holdingId,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: TransactionFormPage.forInstrument(
+          instrument: MarketSearchResult.fromCatalog([
+            'NASDAQ',
+            'AAPL',
+            '애플',
+            'Apple',
+            '주식',
+          ]),
+          side: side,
+          holdingId: holdingId,
+          assetsFutureForTesting: Future.value(assets),
+          buyFxRateLoaderForTesting: loadRate,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('first USD buy prefills the latest available exchange rate', (
+    tester,
+  ) async {
+    await pumpUsStockTrade(tester, () async => 1450.25);
+
+    final field = amountTextField(tester, '매수 환율');
+    expect(field.controller!.text, '1450.25');
+
+    await tester.enterText(amountTextFieldFinder('매수 환율'), '');
+    await tester.pumpAndSettle();
+    expect(field.controller!.text, isEmpty);
+  });
+
+  testWidgets('a late exchange rate does not overwrite manual USD buy input', (
+    tester,
+  ) async {
+    final rate = Completer<double?>();
+    await pumpUsStockTrade(tester, () => rate.future);
+
+    await tester.enterText(amountTextFieldFinder('매수 환율'), '1420');
+    rate.complete(1450.25);
+    await tester.pumpAndSettle();
+
+    expect(amountTextField(tester, '매수 환율').controller!.text, '1420');
+  });
+
+  testWidgets('USD buy shows settlement figures and inline validation', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpUsStockTrade(
+      tester,
+      () async => 1450.25,
+      assets: [
+        assetWithHoldings([
+          cashHolding(id: -1, name: '원화 예수금', balance: 3000),
+          cashHolding(
+            id: -2,
+            name: '달러 예수금',
+            balance: 1000,
+            currencyCode: 'USD',
+          ),
+        ], assetType: '주식'),
+      ],
+    );
+
+    expect(find.text('매수 단가 (USD)'), findsOneWidget);
+    expect(find.text('매수 환율 (원/USD)'), findsOneWidget);
+    await tester.tap(find.text('매수 기록 저장'));
+    await tester.pumpAndSettle();
+
+    final amount = amountTextField(tester, '매수 단가');
+    expect(amount.decoration!.errorText, '단가를 입력해 주세요.');
+    expect(amount.focusNode!.hasFocus, isTrue);
+    expect(
+      amountTextField(tester, '매수 수량').decoration!.errorText,
+      '수량을 입력해 주세요.',
+    );
+    expect(find.byType(SnackBar), findsNothing);
+
+    await tester.enterText(amountTextFieldFinder('매수 단가'), '200');
+    await tester.enterText(amountTextFieldFinder('매수 수량'), '3');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('원화 매입금액'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('달러 예수금'), findsOneWidget);
+    expect(find.text(r'$1,000'), findsOneWidget);
+    expect(find.text(r'$600'), findsOneWidget);
+    expect(find.text('₩870,150'), findsOneWidget);
+    expect(amountTextField(tester, '매수 수량').decoration!.errorText, isNull);
+
+    final fxField = amountTextFieldFinder('매수 환율');
+    await tester.enterText(fxField, '0');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('매수 기록 저장'));
+    await tester.pumpAndSettle();
+    expect(amountTextField(tester, '매수 환율').decoration!.errorText, isNotNull);
+    expect(find.text('₩870,150'), findsNothing);
+
+    await tester.enterText(fxField, '1400');
+    await tester.pumpAndSettle();
+    expect(find.text('₩840,000'), findsOneWidget);
+    expect(amountTextField(tester, '매수 환율').decoration!.errorText, isNull);
+  });
+
+  testWidgets(
+    'USD sell previews settlement and validates quantity and profit',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpUsStockTrade(
+        tester,
+        () async => null,
+        side: InstrumentTradeSide.sell,
+        holdingId: 1,
+        assets: [
+          assetWithHoldings([
+            const HoldingItem(
+              id: 1,
+              assetId: 1,
+              currencyCode: 'USD',
+              name: '애플',
+              symbol: 'AAPL',
+              quantity: 5,
+              averagePrice: 275500,
+              averagePriceSource: 190,
+              currentPrice: 200,
+              note: '',
+              transactions: [],
+            ),
+            cashHolding(
+              id: -2,
+              name: '달러 예수금',
+              balance: 1000,
+              currencyCode: 'USD',
+            ),
+          ], assetType: '주식'),
+        ],
+      );
+
+      expect(find.text('매도 단가 (USD)'), findsOneWidget);
+      expect(find.text('매도 가능 수량 5'), findsOneWidget);
+      final save = find.text('매도 기록 저장');
+      await tester.enterText(amountTextFieldFinder('매도 단가'), '200');
+      await tester.enterText(amountTextFieldFinder('매도 수량'), '6');
+      await tester.pumpAndSettle();
+      expect(find.text('매도 가능 수량을 초과했습니다 (최대 5).'), findsOneWidget);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(amountTextField(tester, '매도 수량').focusNode!.hasFocus, isTrue);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tester.enterText(amountTextFieldFinder('매도 수량'), '2.5');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('예상 실현손익'));
+      await tester.pumpAndSettle();
+      expect(find.text('달러 예수금'), findsOneWidget);
+      expect(find.text(r'$500'), findsOneWidget);
+      expect(find.text(r'+$25'), findsOneWidget);
+
+      await tester.tap(find.text('직접 입력'));
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final profit = amountTextField(tester, '실현손익 금액');
+      expect(profit.decoration!.errorText, '실현손익을 입력해 주세요.');
+      expect(profit.focusNode!.hasFocus, isTrue);
+
+      await tester.enterText(amountTextFieldFinder('실현손익 금액'), '-10');
+      await tester.pumpAndSettle();
+      expect(amountTextField(tester, '실현손익 금액').decoration!.errorText, isNull);
+      expect(find.text(r'-$10'), findsOneWidget);
+    },
+  );
+
+  Map<String, String> incomePreview(WidgetTester tester) {
+    return {
+      for (final row
+          in tester
+              .widget<MoneyfyLedgerPreview>(find.byType(MoneyfyLedgerPreview))
+              .rows)
+        row.label: row.value,
+    };
+  }
+
+  for (final type in ['배당', '이자']) {
+    testWidgets('investment $type defaults to its own cash account', (
+      tester,
+    ) async {
+      await pumpTransactionForm(
+        tester,
+        otherAssets: [
+          assetWithHoldings(
+            [
+              cashHolding(
+                id: -3,
+                assetId: 2,
+                name: '다른 달러 계좌',
+                balance: 1000,
+                currencyCode: 'USD',
+              ),
+            ],
+            id: 2,
+            title: '다른 자산군',
+          ),
+        ],
+        holdings: [
+          const HoldingItem(
+            id: 1,
+            assetId: 1,
+            name: '애플',
+            symbol: 'AAPL',
+            currencyCode: 'USD',
+            quantity: 5,
+            averagePrice: 100,
+            currentPrice: 200,
+            note: '',
+            transactions: [],
+          ),
+          cashHolding(id: -1, name: '원화 예수금', balance: 5000),
+          cashHolding(
+            id: -2,
+            name: '달러 예수금',
+            balance: 1000,
+            currencyCode: 'USD',
+          ),
+        ],
+      );
+      await tester.tap(find.text(type));
+      await tester.pumpAndSettle();
+      expect(find.text('$type 기록 저장'), findsOneWidget);
+
+      await ensureTextFieldVisible(tester, '$type 금액');
+      expect(find.text('$type 금액 (USD)'), findsOneWidget);
+      await tester.enterText(amountTextFieldFinder('$type 금액'), '12.50');
+      await tester.pumpAndSettle();
+      expect(incomePreview(tester), {
+        '수입 금액': r'$12.50',
+        '입금 계좌': '가상화폐 · 달러 예수금',
+        '실제 입금액': r'$12.50',
+      });
+
+      final defaultAccount = find.descendant(
+        of: find.widgetWithText(MoneyfySelectionField<int>, '수입 입금 계좌'),
+        matching: find.text('가상화폐 · 달러 예수금'),
+      );
+      Future<void> chooseRecordOnly() async {
+        await tester.scrollUntilVisible(
+          defaultAccount,
+          -150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await Scrollable.ensureVisible(
+          tester.element(defaultAccount),
+          alignment: 0.5,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(defaultAccount);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('원화 예수금'), findsNothing);
+        await tester.tap(find.text('수입만 기록'));
+        await tester.pumpAndSettle();
+      }
+
+      await chooseRecordOnly();
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      await ensureTextFieldVisible(tester, '$type 금액');
+      expect(incomePreview(tester)['실제 입금액'], r'$12.50');
+
+      await chooseRecordOnly();
+      await tester.tap(find.text('이미 기록했어요'));
+      await tester.pumpAndSettle();
+      await ensureTextFieldVisible(tester, '$type 금액');
+      expect(incomePreview(tester), {
+        '수입 금액': r'$12.50',
+        '입금 계좌': '입금 없음',
+        '실제 입금액': r'$0',
+      });
+    });
+  }
+
+  testWidgets('editing an unlinked dividend preserves its lack of deposit', (
+    tester,
+  ) async {
+    await pumpTransactionForm(
+      tester,
+      holdings: [
+        holding(id: 1, name: '배당주', quantity: 2),
+        cashHolding(id: -1, name: '원화 예수금', balance: 5000),
+      ],
+      item: const TransactionItem(
+        id: 3,
+        holdingId: 1,
+        date: '2026.11.29',
+        type: '배당',
+        name: '배당',
+        amount: '500',
+        quantity: '',
+      ),
+    );
+    await ensureTextFieldVisible(tester, '배당 금액');
+    expect(incomePreview(tester), {
+      '수입 금액': '₩500',
+      '입금 계좌': '입금 없음',
+      '실제 입금액': '₩0',
+    });
+  });
+
+  testWidgets('cash interest previews income and validates its amount inline', (
+    tester,
+  ) async {
+    await pumpCashTransactionForm(
+      tester,
+      holdings: [
+        cashHolding(id: -1, name: '달러 예수금', balance: 1000, currencyCode: 'USD'),
+      ],
+    );
+    await tester.tap(find.text('이자'));
+    await tester.pumpAndSettle();
+    await ensureTextFieldVisible(tester, '이자 금액');
+    expect(find.text('이자 금액 (USD)'), findsOneWidget);
+    await tester.tap(find.text('이자 기록 저장'));
+    await tester.pumpAndSettle();
+    expect(
+      amountTextField(tester, '이자 금액').decoration!.errorText,
+      '금액을 입력해 주세요.',
+    );
+    await tester.enterText(amountTextFieldFinder('이자 금액'), '4.50');
+    await tester.pumpAndSettle();
+    expect(incomePreview(tester), {
+      '수입 금액': r'$4.50',
+      '입금 계좌': '가상화폐 · 달러 예수금',
+      '실제 입금액': r'$4.50',
+    });
+  });
 
   InvestmentReviewReport reviewReport(String headline) {
     final period = InvestmentReviewPeriodResolver.resolve(
@@ -991,18 +1365,6 @@ void main() {
   ) async {
     await tester.scrollUntilVisible(
       find.byKey(ValueKey('$keyPrefix-$percent')),
-      180,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-  }
-
-  Future<void> ensureTextFieldVisible(
-    WidgetTester tester,
-    String hintText,
-  ) async {
-    await tester.scrollUntilVisible(
-      amountTextFieldFinder(hintText),
       180,
       scrollable: find.byType(Scrollable).first,
     );
@@ -1121,7 +1483,7 @@ void main() {
     expect(quantityTextField(tester).controller!.text, '0.01');
   });
 
-  testWidgets('sell edit shortcut restores existing sell quantity', (
+  testWidgets('sell edit restores existing quantity and cost for the preview', (
     tester,
   ) async {
     await pumpTransactionForm(
@@ -1134,8 +1496,11 @@ void main() {
         date: '2026.05.28',
         type: '매도',
         name: '기존 매도',
-        amount: '100',
+        amount: '120',
         quantity: '0.05',
+        grossAmount: 6,
+        realizedProfitAmount: 2,
+        ledgerAction: 'sell',
       ),
     );
 
@@ -1143,6 +1508,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sell-quantity-shortcut-100')));
     await tester.pumpAndSettle();
     expect(quantityTextField(tester).controller!.text, '0.12345678');
+    await tester.scrollUntilVisible(
+      find.text('예상 실현손익'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('+₩3'), findsOneWidget);
   });
 
   testWidgets('sell shortcut uses newly selected holding quantity', (

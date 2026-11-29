@@ -8,7 +8,7 @@ import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/utils/input_validators.dart';
 import 'package:moneyfy/components/forms/form_design.dart';
 
-const _cashTransactionTypes = ['입금', '출금', '환전', '이체'];
+const _cashTransactionTypes = ['입금', '출금', '환전', '이체', '이자'];
 
 class _CashLedgerCopy {
   const _CashLedgerCopy({required this.amountLabel});
@@ -24,6 +24,7 @@ class CashTransactionFormPage extends StatefulWidget {
     this.holdingClientId,
     this.item,
     this.defaultName,
+    this.defaultType,
     this.assetsFutureForTesting,
   });
 
@@ -32,6 +33,7 @@ class CashTransactionFormPage extends StatefulWidget {
   final String? holdingClientId;
   final TransactionItem? item;
   final String? defaultName;
+  final String? defaultType;
   final Future<List<AssetItem>>? assetsFutureForTesting;
 
   @override
@@ -53,13 +55,19 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
   late bool includeInCalculations;
   bool isSaving = false;
   String? selectedTransferTargetClientId;
+  final _inputErrors = <TextEditingController, String>{};
 
   @override
   void initState() {
     super.initState();
     final item = widget.item;
+    final defaultType = widget.defaultType;
     dateController = TextEditingController(text: item?.date ?? _todayText());
-    typeController = TextEditingController(text: item?.type ?? '입금');
+    typeController = TextEditingController(
+      text:
+          item?.type ??
+          (_cashTransactionTypes.contains(defaultType) ? defaultType : '입금'),
+    );
     nameController = TextEditingController(
       text: item?.name ?? widget.defaultName ?? '',
     );
@@ -96,31 +104,50 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     }
   }
 
+  Widget _inputField(
+    TextEditingController controller,
+    String label, {
+    String? unit,
+    TextInputType? keyboardType,
+  }) {
+    return MoneyfyFormField(
+      label: label,
+      unit: unit,
+      controller: controller,
+      keyboardType: keyboardType,
+      errorText: _inputErrors[controller],
+      onChanged: (_) {
+        if (_inputErrors.containsKey(controller)) {
+          setState(() => _inputErrors.remove(controller));
+        }
+      },
+    );
+  }
+
   Future<void> _save() async {
     if (isSaving || typeController.text.trim().isEmpty) return;
     final transactionType = typeController.text.trim();
     final dateValidation = MoneyfyInputValidators.date(dateController.text);
-    if (!dateValidation.isValid) {
-      _showValidationMessage(dateValidation.message!);
-      return;
-    }
-
     final nameValidation = MoneyfyInputValidators.requiredText(
       nameController.text,
       fieldName: '이름',
     );
-    if (!nameValidation.isValid) {
-      _showValidationMessage(nameValidation.message!);
-      return;
-    }
-
     final amountValidation = MoneyfyInputValidators.decimal(
       amountController.text,
       fieldName: '금액',
       allowZero: false,
     );
-    if (!amountValidation.isValid) {
-      _showValidationMessage(amountValidation.message!);
+    final errors = <TextEditingController, String>{
+      dateController: ?dateValidation.message,
+      nameController: ?nameValidation.message,
+      amountController: ?amountValidation.message,
+    };
+    if (errors.isNotEmpty) {
+      if (transactionType == '이자') {
+        setState(() => _inputErrors.addAll(errors));
+      } else {
+        _showValidationMessage(errors.values.first);
+      }
       return;
     }
 
@@ -277,7 +304,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
 
   String _cashTransactionAmountPreview() {
     final amount = _parseFormNumber(amountController.text);
-    if (amount == null || amount <= 0) return '-';
+    if (amount == null || !amount.isFinite || amount <= 0) return '-';
     return MoneyfyDisplayCurrencySettings.formatAmountFromSource(
       amount,
       sourceCurrency: sourceCurrencyCode,
@@ -313,6 +340,8 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
         break;
       case '입금':
       case 'deposit':
+      case '이자':
+      case 'interest':
         balance -= existingAmount;
         break;
     }
@@ -538,6 +567,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
   _CashLedgerCopy _ledgerCopyFor(String type) {
     return switch (type) {
       '입금' => const _CashLedgerCopy(amountLabel: '입금 금액'),
+      '이자' => const _CashLedgerCopy(amountLabel: '이자 금액'),
       '출금' => const _CashLedgerCopy(amountLabel: '출금 금액'),
       '이체' => const _CashLedgerCopy(amountLabel: '이체 금액'),
       '환전' => const _CashLedgerCopy(amountLabel: '환전할 원천 금액'),
@@ -548,10 +578,12 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
   @override
   Widget build(BuildContext context) {
     final transactionType = typeController.text.trim();
+    final isInterest = transactionType == '이자';
     final ledgerCopy = _ledgerCopyFor(transactionType);
     final sourceOptions = _sourceAccountOptions();
     final targetOptions = _transferTargetOptions();
     final sourceOption = _selectedSourceOption;
+    final amountPreview = _cashTransactionAmountPreview();
     final shortcutBalance = switch (transactionType) {
       '출금' || '이체' || '환전' => _cashShortcutAvailableBalance(),
       _ => 0.0,
@@ -559,7 +591,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
 
     return MoneyfyFormScaffold(
       title: widget.item == null ? '현금 거래 추가' : '현금 거래 수정',
-      actionLabel: '저장',
+      actionLabel: isInterest ? '이자 기록 저장' : '저장',
       isSaving: isSaving,
       onSave: _save,
       children: [
@@ -583,6 +615,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
                 onChanged: (value) {
                   setState(() {
                     typeController.text = value;
+                    _inputErrors.clear();
                     if (value != '이체') {
                       selectedTransferTargetHoldingId = null;
                       selectedTransferTargetClientId = null;
@@ -608,7 +641,9 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '입금, 출금, 이체, 환전을 기록할 현금 계좌를 선택해 주세요.',
+                isInterest
+                    ? '이자가 입금된 현금 계좌를 선택해 주세요.'
+                    : '입금, 출금, 이체, 환전을 기록할 현금 계좌를 선택해 주세요.',
                 style: context.typography.meta,
               ),
               SizedBox(height: context.spacing.sm),
@@ -644,11 +679,12 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
           title: '거래 내용',
           child: Column(
             children: [
-              MoneyfyFormField(label: '날짜', controller: dateController),
-              MoneyfyFormField(label: '이름', controller: nameController),
-              MoneyfyFormField(
-                label: ledgerCopy.amountLabel,
-                controller: amountController,
+              _inputField(dateController, '날짜'),
+              _inputField(nameController, '이름'),
+              _inputField(
+                amountController,
+                ledgerCopy.amountLabel,
+                unit: isInterest ? sourceOption?.currencyCode : null,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -664,22 +700,37 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
                         _applyCashAmountRatio(shortcutBalance, ratio),
                   ),
                 ),
-              MoneyfyLedgerPreview(
-                rows: [
-                  MoneyfyLedgerPreviewRow(
-                    label: '거래 유형',
-                    value: transactionType,
-                  ),
-                  MoneyfyLedgerPreviewRow(
-                    label: '현금 계좌',
-                    value: sourceOption?.title ?? '현금 계좌 선택',
-                  ),
-                  MoneyfyLedgerPreviewRow(
-                    label: '거래금액',
-                    value: _cashTransactionAmountPreview(),
-                  ),
-                ],
-              ),
+              if (isInterest)
+                MoneyfyLedgerPreview.income(
+                  incomeAmount: amountPreview,
+                  depositAccount: includeInCalculations
+                      ? sourceOption?.title ?? '현금 계좌 선택'
+                      : '입금 없음',
+                  depositAmount: includeInCalculations
+                      ? (sourceOption == null ? '-' : amountPreview)
+                      : MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+                          0,
+                          sourceCurrency: sourceCurrencyCode,
+                          exchangeRate: sourceExchangeRate,
+                        ),
+                )
+              else
+                MoneyfyLedgerPreview(
+                  rows: [
+                    MoneyfyLedgerPreviewRow(
+                      label: '거래 유형',
+                      value: transactionType,
+                    ),
+                    MoneyfyLedgerPreviewRow(
+                      label: '현금 계좌',
+                      value: sourceOption?.title ?? '현금 계좌 선택',
+                    ),
+                    MoneyfyLedgerPreviewRow(
+                      label: '거래금액',
+                      value: amountPreview,
+                    ),
+                  ],
+                ),
               SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
               if (includeInCalculations && transactionType == '환전') ...[
                 MoneyfyFormField(

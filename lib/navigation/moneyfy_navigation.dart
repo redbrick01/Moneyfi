@@ -103,6 +103,7 @@ extension MoneyfyNavigation on BuildContext {
     required int holdingId,
     String? holdingClientId,
     String? defaultName,
+    String? defaultType,
   }) {
     if (!_hasRouter) {
       return Navigator.of(this).push<bool>(
@@ -115,6 +116,7 @@ extension MoneyfyNavigation on BuildContext {
             holdingId: holdingId,
             holdingClientId: holdingClientId,
             defaultName: defaultName,
+            defaultType: defaultType,
           ),
         ),
       );
@@ -125,6 +127,7 @@ extension MoneyfyNavigation on BuildContext {
         holdingId: holdingId,
         holdingClientId: holdingClientId,
         defaultName: defaultName,
+        defaultType: defaultType,
       ),
     );
   }

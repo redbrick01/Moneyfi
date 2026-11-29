@@ -67,6 +67,8 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
   _HoldingSortOption _holdingSortOption = _HoldingSortOption.custom;
   bool _isHeroDetailExpanded = false;
   bool _showHoldingMarketQuote = false;
+  final _instrumentSearchKey = GlobalKey();
+  bool _wasWaitingForFirstFunding = false;
   final Map<String, Future<HoldingMarketSnapshot>> _holdingMarketSnapshots = {};
   late Future<_AssetDetailData?> _detailFuture;
   int _missingAssetRetryCount = 0;
@@ -616,6 +618,26 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
               ? _formatSignedCurrency(dailyProfit)
               : '-';
           final isCashAssetGroup = item.assetType == '현금';
+          final isBeforeFirstBuy =
+              !isCashAssetGroup && holdings.every(_isCashLikeHolding);
+          final hasFunding = cashLikeHoldings.any(
+            (account) => account.quantity > 0,
+          );
+          if (_wasWaitingForFirstFunding && isBeforeFirstBuy && hasFunding) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final searchContext = _instrumentSearchKey.currentContext;
+              if (searchContext == null ||
+                  ModalRoute.of(searchContext)?.isCurrent == false) {
+                return;
+              }
+              Scrollable.ensureVisible(
+                searchContext,
+                alignmentPolicy:
+                    ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+              );
+            });
+          }
+          _wasWaitingForFirstFunding = isBeforeFirstBuy && !hasFunding;
 
           return SafeArea(
             child: AppRefreshIndicator(
@@ -838,6 +860,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                     ),
                     if (!isCashAssetGroup) ...[
                       PortfolioInstrumentSearch(
+                        key: _instrumentSearchKey,
                         assetType: item.assetType,
                         assets: [item],
                         onHoldingClosed: _reloadDetail,

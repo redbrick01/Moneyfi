@@ -4,14 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
+import 'package:moneyfy/components/forms/form_design.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/components/transaction_history_list.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/design_system/app_theme.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
-import 'package:moneyfy/features/portfolio/screens/cash_account_detail_page.dart';
 import 'package:moneyfy/features/portfolio/screens/holding_detail_page.dart';
+import 'package:moneyfy/features/transactions/screens/forms/cash_transaction_form_page.dart';
 import 'package:moneyfy/features/transactions/screens/forms/transaction_form_page.dart';
+import 'package:moneyfy/navigation/moneyfy_router.dart';
+import 'package:moneyfy/navigation/moneyfy_routes.dart';
 
 void main() {
   testWidgets('holding and cash history show recent transactions', (
@@ -241,10 +244,23 @@ void main() {
         );
       }
       tester.view.physicalSize = const Size(800, 900);
+      final router = buildMoneyfyRouter(
+        initialLocation: MoneyfyRoutePaths.cashAccountDetail(cashId),
+        useStartupGate: false,
+      );
+      addTearDown(router.dispose);
       await tester.pumpWidget(
-        MaterialApp(
+        MaterialApp.router(
           theme: AppTheme.light,
-          home: CashAccountDetailPage(holdingId: cashId),
+          routerConfig: router,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: MediaQuery.sizeOf(context).width <= 360
+                  ? const TextScaler.linear(1.3)
+                  : TextScaler.noScaling,
+            ),
+            child: child!,
+          ),
         ),
       );
       for (
@@ -274,6 +290,53 @@ void main() {
       expect(find.text('거래 금액'), findsOneWidget);
       expect(find.text('수량 × 단가'), findsNothing);
       expect(find.byTooltip('거래 옵션'), findsNWidgets(5));
+
+      tester.view.physicalSize = const Size(360, 800);
+      await tester.pump();
+      for (final type in ['입금', '출금', '이체', '환전']) {
+        final button = find.widgetWithText(FilledButton, type);
+        expect(button.hitTestable(), findsOneWidget);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        final form = tester.widget<CashTransactionFormPage>(
+          find.byType(CashTransactionFormPage),
+        );
+        expect(form.holdingId, cashId);
+        expect(form.assetId, assetId);
+        final typePicker = tester.widget<MoneyfyChoiceWrap<String>>(
+          find.byType(MoneyfyChoiceWrap<String>),
+        );
+        expect(typePicker.value, type);
+        final sourceAccount = find.byType(MoneyfySelectionField<int>).first;
+        for (
+          var attempt = 0;
+          attempt < 40 &&
+              tester
+                  .widget<MoneyfySelectionField<int>>(sourceAccount)
+                  .options
+                  .isEmpty;
+          attempt++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+        final source = tester.widget<MoneyfySelectionField<int>>(sourceAccount);
+        expect(source.value, cashId);
+        expect(source.options.map((option) => option.value), contains(cashId));
+        expect(
+          find.widgetWithText(MoneyfySelectionField<int>, '대상 현금 계좌'),
+          type == '이체' ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is MoneyfyFormField && widget.label == '환율',
+          ),
+          type == '환전' ? findsOneWidget : findsNothing,
+        );
+        router.pop();
+        await tester.pumpAndSettle();
+      }
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });

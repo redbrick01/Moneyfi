@@ -35,6 +35,16 @@ jobs:
         env:
           APP_CONFIG: ${{ secrets.MONEYFY_APP_CONFIG }}
         run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-build\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-build.NUMBER"
+            exit 1
+          fi
+          release_version="${GITHUB_REF_NAME#v}"
+          native_version="${release_version%%-*}"
+          sed -E "s/^version: .*/version: ${native_version}+${GITHUB_RUN_NUMBER}/" pubspec.yaml > pubspec.release.yaml
+          grep -Fx "version: ${native_version}+${GITHUB_RUN_NUMBER}" pubspec.release.yaml
+          mv pubspec.release.yaml pubspec.yaml
+          echo "MONEYFY_RELEASE_VERSION=$release_version" >> "$GITHUB_ENV"
           test -n "$APP_CONFIG"
           printf '%s' "$APP_CONFIG" > assets/config.json
           flutter pub get
@@ -48,20 +58,20 @@ jobs:
           export MONEYFY_ANDROID_KEYSTORE="$RUNNER_TEMP/moneyfy.p12"
           export MONEYFY_ANDROID_PASSWORD="$(printf '%s' "$MONEYFY_ANDROID_PASSWORD" | tr -d '\r\n')"
           printf '%s' "$KEYSTORE" | tr -d '\r\n' | base64 --decode > "$MONEYFY_ANDROID_KEYSTORE"
-          flutter build apk --release --build-number="$GITHUB_RUN_NUMBER"
+          flutter build apk --release --dart-define=MONEYFY_RELEASE_VERSION="$MONEYFY_RELEASE_VERSION"
           cp build/app/outputs/flutter-apk/app-release.apk out/moneyfy-android.apk
       - if: matrix.target == 'windows'
         run: |
-          flutter build windows --release
+          flutter build windows --release "--dart-define=MONEYFY_RELEASE_VERSION=$env:MONEYFY_RELEASE_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive build/windows/x64/runner/Release/* out/moneyfy-windows-x64.zip
       - if: matrix.target == 'linux'
         run: |
-          flutter build linux --release
+          flutter build linux --release --dart-define=MONEYFY_RELEASE_VERSION="$MONEYFY_RELEASE_VERSION"
           tar -C build/linux/x64/release/bundle -czf out/moneyfy-linux-x64.tar.gz .
       - if: matrix.target == 'macos'
         run: |
-          flutter build macos --release
+          flutter build macos --release --dart-define=MONEYFY_RELEASE_VERSION="$MONEYFY_RELEASE_VERSION"
           lipo build/macos/Build/Products/Release/Moneyfy.app/Contents/MacOS/Moneyfy -verify_arch arm64
           ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/Moneyfy.app out/moneyfy-macos-arm64.zip
       - uses: actions/upload-artifact@v4

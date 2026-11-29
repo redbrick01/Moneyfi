@@ -459,6 +459,85 @@ void main() {
     expect(sourceRow.read<String>('flow_category'), 'external_deposit');
   });
 
+  test(
+    'cash interest updates balance and income through edit and delete',
+    () async {
+      final asset = await createAsset('현금');
+      final account = await db.createCashAccount(
+        assetId: asset,
+        currencyCode: 'USD',
+        name: '달러 예수금',
+        note: '',
+        balance: 100,
+      );
+      final eventId = await db.createTransaction(
+        assetId: asset,
+        holdingId: account,
+        date: '2026.05.21',
+        type: '이자',
+        name: '예수금 이자',
+        amount: '12.50',
+        quantity: '',
+      );
+      final cash = await findHolding(account);
+      final interest = cash.transactions.singleWhere(
+        (item) => item.type == '이자',
+      );
+      expect(cash.quantity, 112.5);
+      expect(interest.ledgerEventId, eventId.abs());
+      expect(interest.ledgerKind, 'income');
+      expect(interest.canOpenCashFormFromLedger, isTrue);
+      expect(interest.flowCategory, TransactionFlowCategory.internal);
+      expect(interest.cashFlowAmount, 12.5);
+      final income = (await db.fetchLedgerIncomeTransactions()).single;
+      expect(income.holdingName, '달러 예수금');
+      expect(income.currencyCode, 'USD');
+      expect(income.action, 'interest');
+      expect(income.amount, 12.5);
+      expect((await db.fetchLedgerPortfolioPerformance()).incomeAmount, 12.5);
+      expect(await db.fetchExternalCashFlowKrwByDate(), isEmpty);
+
+      final replacement = await db.replaceLedgerTransactionItem(
+        TransactionItem(
+          ledgerEventId: interest.ledgerEventId,
+          holdingId: account,
+          assetId: asset,
+          date: interest.date,
+          type: '이자',
+          name: interest.name,
+          amount: '20',
+          quantity: '',
+        ),
+      );
+      expect(replacement, isNotNull);
+      expect((await findHolding(account)).quantity, 120);
+      expect((await db.fetchLedgerIncomeTransactions()).single.amount, 20);
+
+      await db.deleteTransactionItem(replacement!);
+      expect((await findHolding(account)).quantity, 100);
+      expect(await db.fetchLedgerIncomeTransactions(), isEmpty);
+
+      await db.createTransaction(
+        assetId: asset,
+        holdingId: account,
+        date: '2026.05.22',
+        type: '이자',
+        name: '기록 전용 이자',
+        amount: '4',
+        quantity: '',
+        includeInCalculations: false,
+      );
+      final updatedCash = await findHolding(account);
+      expect(updatedCash.quantity, 100);
+      final record = updatedCash.transactions.singleWhere(
+        (item) => item.type == '이자',
+      );
+      expect(record.includeInCalculations, isFalse);
+      expect(record.canOpenCashFormFromLedger, isTrue);
+      expect(record.displayTotalAmount, 4);
+    },
+  );
+
   test('cash withdrawal can use full source balance', () async {
     final assetId = await createAsset('현금');
     final cashHoldingId = await db.createCashAccount(
@@ -2011,6 +2090,52 @@ void main() {
       expect(line.read<double>('realized_pnl'), 25);
       expect(line.read<String>('realized_pnl_source'), 'manual');
       expect(line.read<double>('cost_basis_delta'), 0);
+    },
+  );
+
+  test(
+    'record-only USD sell uses a USD cost basis for automatic profit',
+    () async {
+      final assetId = await createAsset('주식');
+      final cashId = await db.createCashAccount(
+        assetId: assetId,
+        currencyCode: 'USD',
+        name: '달러 예수금',
+        note: '',
+        balance: 1000,
+      );
+      final holdingId = await db.createHoldingWithInitialBuy(
+        assetId: assetId,
+        currencyCode: 'USD',
+        exchangeCode: 'NASDAQ',
+        holdingName: '애플',
+        symbol: 'AAPL',
+        currentPrice: 200,
+        note: '',
+        date: '2026.05.21',
+        transactionName: '매수',
+        amount: '190',
+        quantity: '5',
+        tradeFxRate: 1450,
+      );
+
+      await db.createTransaction(
+        assetId: assetId,
+        holdingId: holdingId,
+        date: '2026.05.22',
+        type: '매도',
+        name: '기록 전용 매도',
+        amount: '200',
+        quantity: '2.5',
+        includeInCalculations: false,
+      );
+
+      final holding = await findHolding(holdingId);
+      final sell = holding.transactions.singleWhere((tx) => tx.type == '매도');
+      expect(sell.realizedProfitAmount, 25);
+      expect(sell.includeInCalculations, isFalse);
+      expect(holding.quantity, 5);
+      expect((await findHolding(cashId)).quantity, 50);
     },
   );
 

@@ -1431,9 +1431,9 @@ class AppDatabase extends _$AppDatabase {
             WHEN COALESCE(a.alias, '') != '' THEN a.alias
             ELSE COALESCE(a.title, '')
           END AS asset_name,
-          COALESCE(h.name, '') AS holding_name,
+          COALESCE(h.name, ca.name, '') AS holding_name,
           COALESCE(h.symbol, '') AS symbol,
-          COALESCE(NULLIF(tl.currency_code, ''), h.currency_code, 'KRW') AS currency_code,
+          COALESCE(NULLIF(tl.currency_code, ''), h.currency_code, ca.currency_code, 'KRW') AS currency_code,
           CASE
             WHEN ABS(COALESCE(tl.gross_amount, 0)) > 0 THEN ABS(tl.gross_amount)
             ELSE ABS(COALESCE(tl.cash_delta, 0))
@@ -1445,13 +1445,21 @@ class AppDatabase extends _$AppDatabase {
           AND te.source NOT IN ('snapshot_restore', 'history_display')
         LEFT JOIN holdings h
           ON h.id = tl.holding_id
+        LEFT JOIN cash_accounts ca
+          ON ca.id = tl.cash_account_id
         LEFT JOIN assets a
-          ON a.id = COALESCE(tl.asset_id, h.asset_id)
+          ON a.id = COALESCE(tl.asset_id, h.asset_id, ca.asset_id)
         WHERE tl.deleted_at IS NULL
           AND tl.action IN ('dividend', 'interest')
         ORDER BY te.occurred_at DESC, tl.gross_amount DESC, tl.id DESC
       ''',
-      readsFrom: {transactionEvents, transactionLines, holdings, assets},
+      readsFrom: {
+        transactionEvents,
+        transactionLines,
+        holdings,
+        cashAccounts,
+        assets,
+      },
     ).get();
 
     return rows
@@ -2043,7 +2051,7 @@ class AppDatabase extends _$AppDatabase {
         dirty: const Value(true),
         lastModifiedAt: Value(timestamp),
         occurredAt: date,
-        kind: 'cash_flow',
+        kind: normalizedType == '이자' ? 'income' : 'cash_flow',
         title: Value(name),
         source: const Value('ledger'),
         flowCategory: Value(
@@ -2068,6 +2076,7 @@ class AppDatabase extends _$AppDatabase {
         action: switch (normalizedType) {
           '입금' => 'deposit',
           '출금' => 'withdrawal',
+          '이자' => 'interest',
           _ => 'adjustment',
         },
         currencyCode: Value(cashAccount.currencyCode),
@@ -2126,6 +2135,7 @@ class AppDatabase extends _$AppDatabase {
         action: switch (normalizedType) {
           '입금' => 'deposit',
           '출금' => 'withdrawal',
+          '이자' => 'interest',
           '이체' => 'transfer_out',
           '환전' => 'fx_out',
           _ => 'adjustment',
@@ -2499,7 +2509,9 @@ class AppDatabase extends _$AppDatabase {
       type: normalizedType,
       amount: amount,
       quantity: quantity,
-      averageCostBasis: holding.averagePrice,
+      averageCostBasis: holding.currencyCode == 'USD'
+          ? holding.averagePriceSource
+          : holding.averagePrice,
       manualRealizedProfitAmount: manualRealizedProfitAmount,
     );
     final action = switch (normalizedType) {
@@ -2907,7 +2919,10 @@ class AppDatabase extends _$AppDatabase {
     final cashAccountRows =
         await (select(cashAccounts)
               ..where((table) => table.deletedAt.isNull())
-              ..orderBy([(table) => OrderingTerm.asc(table.sortOrder)]))
+              ..orderBy([
+                (table) => OrderingTerm.asc(table.sortOrder),
+                (table) => OrderingTerm.asc(table.id),
+              ]))
             .get();
     final ledgerCashTransactions =
         await _fetchLedgerCashTransactionsByCashAccountId();
@@ -3146,32 +3161,43 @@ class AppDatabase extends _$AppDatabase {
     required String averageLabel,
     required String averageValue,
     required String note,
+    Set<String> defaultCashCurrencies = const {},
   }) async {
-    final maxQuery = selectOnly(assets)..addColumns([assets.sortOrder.max()]);
-    final currentMax =
-        (await maxQuery.getSingleOrNull())?.read(assets.sortOrder.max()) ?? -1;
+    final insertedId = await transaction(() async {
+      final maxQuery = selectOnly(assets)..addColumns([assets.sortOrder.max()]);
+      final currentMax =
+          (await maxQuery.getSingleOrNull())?.read(assets.sortOrder.max()) ??
+          -1;
 
-    final insertedId = await into(assets).insert(
-      AssetsCompanion.insert(
-        clientId: Value(_uuid.v4()),
-        dirty: const Value(true),
-        lastModifiedAt: Value(_syncTimestamp()),
-        assetType: Value(assetType),
-        title: title,
-        alias: Value(alias),
-        hidden: Value(hidden),
-        currencyCode: Value(currencyCode),
-        value: value,
-        change: change,
-        iconCodePoint: icon.codePoint,
-        quantityLabel: quantityLabel,
-        quantityValue: quantityValue,
-        averageLabel: averageLabel,
-        averageValue: averageValue,
-        note: note,
-        sortOrder: currentMax + 1,
-      ),
-    );
+      final assetId = await into(assets).insert(
+        AssetsCompanion.insert(
+          clientId: Value(_uuid.v4()),
+          dirty: const Value(true),
+          lastModifiedAt: Value(_syncTimestamp()),
+          assetType: Value(assetType),
+          title: title,
+          alias: Value(alias),
+          hidden: Value(hidden),
+          currencyCode: Value(currencyCode),
+          value: value,
+          change: change,
+          iconCodePoint: icon.codePoint,
+          quantityLabel: quantityLabel,
+          quantityValue: quantityValue,
+          averageLabel: averageLabel,
+          averageValue: averageValue,
+          note: note,
+          sortOrder: currentMax + 1,
+        ),
+      );
+      for (final currency in defaultCashCurrencies) {
+        await _ensureSettlementCashAccount(
+          assetId: assetId,
+          currencyCode: currency,
+        );
+      }
+      return assetId;
+    });
     await refreshTodaySnapshot();
     return insertedId;
   }
@@ -3615,8 +3641,9 @@ class AppDatabase extends _$AppDatabase {
       requested: sellQuantity,
       available: availableQuantity,
     )) {
-      throw StateError(
-        '매도 수량이 보유 수량보다 많습니다. 매도 ${formatPlainQuantity(sellQuantity)} / 보유 ${formatPlainQuantity(availableQuantity)}',
+      throw InsufficientSellQuantityError(
+        requested: sellQuantity,
+        available: availableQuantity,
       );
     }
   }

@@ -42,6 +42,31 @@ double _tradeSettlementAmount({
   return parsedAmount * parsedQuantity;
 }
 
+double _calculateSellRealizedProfit(
+  double unitPrice,
+  double quantity,
+  double averageCostBasis,
+) => (unitPrice - averageCostBasis) * quantity;
+
+({double proceeds, double? realizedProfit}) estimateSellTrade({
+  required double unitPrice,
+  required double quantity,
+  required double? averageCostBasis,
+}) {
+  final storedPrice = double.parse(_formatPlainAmount(unitPrice));
+  final storedQuantity = double.parse(formatPlainQuantity(quantity));
+  return (
+    proceeds: storedPrice * storedQuantity,
+    realizedProfit: averageCostBasis == null
+        ? null
+        : _calculateSellRealizedProfit(
+            storedPrice,
+            storedQuantity,
+            averageCostBasis,
+          ),
+  );
+}
+
 _NormalizedTransactionValues _normalizedTransactionValues({
   required String type,
   required String amount,
@@ -68,7 +93,11 @@ _NormalizedTransactionValues _normalizedTransactionValues({
   final realizedProfitAmount = normalizedType == '매도'
       ? (usesManualRealizedProfit
             ? manualRealizedProfitAmount
-            : (unitPrice - averageCostBasis) * quantityValue)
+            : _calculateSellRealizedProfit(
+                unitPrice,
+                quantityValue,
+                averageCostBasis,
+              ))
       : 0.0;
 
   return _NormalizedTransactionValues(
@@ -110,6 +139,7 @@ double _cashTransactionBalanceDelta({
   switch (normalizedType) {
     case '입금':
     case '매도':
+    case '이자':
       return absoluteAmount;
     case '출금':
     case '매수':
@@ -134,6 +164,7 @@ String _storedCashTransactionAmount({
     case '출금':
     case '매수':
     case '매도':
+    case '이자':
       return _formatPlainNumber(absoluteAmount);
     case '환전':
     case '이체':

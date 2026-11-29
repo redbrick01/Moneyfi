@@ -152,6 +152,28 @@ void main() {
     });
   }
 
+  testWidgets(
+    'asset creation updates the default alias and keeps a custom alias',
+    (tester) async {
+      await pumpRouter(tester, initialLocation: '/assets/new');
+
+      final alias = find.byType(TextField).first;
+      final controller = tester.widget<TextField>(alias).controller!;
+      expect(controller.text, '주식');
+
+      await tester.tap(find.widgetWithText(InkWell, '펀드'));
+      await tester.pump();
+      expect(controller.text, '펀드');
+
+      await tester.enterText(alias, '코인');
+      await tester.tap(find.widgetWithText(InkWell, '코인'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(InkWell, '현금'));
+      await tester.pump();
+      expect(controller.text, '코인');
+    },
+  );
+
   testWidgets('shows invalid route page for missing transaction asset id', (
     tester,
   ) async {

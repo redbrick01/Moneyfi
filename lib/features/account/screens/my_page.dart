@@ -1,3 +1,4 @@
+import 'package:moneyfy/features/account/widgets/app_update_setting.dart';
 import 'package:moneyfy/features/account/widgets/monthly_pivot_setting.dart';
 import 'package:moneyfy/utils/monthly_pivot.dart';
 import 'package:flutter/material.dart';
@@ -25,9 +26,10 @@ import 'package:moneyfy/ui_scaffold/app_page_scaffold.dart';
 import 'package:moneyfy/utils/input_validators.dart';
 
 class MyPage extends StatelessWidget {
-  const MyPage({super.key, this.scrollController});
+  const MyPage({super.key, this.scrollController, this.isActive = true});
 
   final ScrollController? scrollController;
+  final bool isActive;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +37,14 @@ class MyPage extends StatelessWidget {
       title: 'My',
       hasFloatingNavInset: true,
       scrollController: scrollController,
-      body: const _MyPageBody(),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppUpdateSetting(isActive: isActive),
+          SizedBox(height: context.spacing.sectionGap),
+          const _MyPageBody(),
+        ],
+      ),
     );
   }
 }
