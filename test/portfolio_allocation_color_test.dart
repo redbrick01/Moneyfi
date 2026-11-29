@@ -208,7 +208,10 @@ void main() {
     expect(stateSource, contains('MarketDataService.instance.fetchSnapshot'));
     expect(stateSource, contains('_HoldingDisplayModeToggle'));
     expect(holdingRow, contains('marketSnapshotFuture'));
-    expect(holdingRow, contains('currentPrice'));
+    expect(
+      holdingRow,
+      contains('quote?.currentPrice ?? holding.primaryMetricValue'),
+    );
     expect(holdingRow, contains('_HoldingMarketQuoteLine'));
     expect(quoteLine, contains('dayChange'));
     expect(quoteLine, contains('dayChangeRate'));

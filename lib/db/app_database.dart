@@ -86,6 +86,7 @@ class AppDatabase extends _$AppDatabase {
     onUpgrade: (migrator, from, to) async {
       await _createCurrentTablesIfNeeded();
       if (from < 41 &&
+          await _tableExists('holdings') &&
           !await _columnExists('holdings', 'instrument_asset_type')) {
         await migrator.addColumn(holdings, holdings.instrumentAssetType);
       }

@@ -8,7 +8,7 @@ void main() {
       'lib/features/portfolio/screens/holding_detail_page.dart',
     ).readAsStringSync();
     final innerComponentSource = [
-      _classSource(source, '_WeekRangeBar'),
+      _classSource(source, 'WeekRangeBar'),
       _classSource(source, '_MetricTile'),
     ].join('\n');
 
@@ -51,7 +51,8 @@ void main() {
 }
 
 String _classSource(String source, String className) {
-  final start = source.indexOf('class $className');
+  final start = source.indexOf('class $className ');
+  expect(start, isNonNegative, reason: 'Missing class $className');
   final nextClass = source.indexOf('\nclass ', start + 1);
   return source.substring(start, nextClass == -1 ? source.length : nextClass);
 }

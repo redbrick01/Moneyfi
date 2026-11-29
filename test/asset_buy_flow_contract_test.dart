@@ -18,7 +18,7 @@ void main() {
     ).readAsStringSync();
 
     expect(source, contains('openAssetBuyCreate'));
-    expect(source, contains("actionLabel: '종목 매수'"));
+    expect(source, contains("label: '매수 종목 선택'"));
     expect(
       source,
       contains('HoldingFormPage(assetId: currentAssetId, item: item)'),

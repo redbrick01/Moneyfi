@@ -1814,7 +1814,7 @@ class _HoldingRow extends StatelessWidget {
         holding: holding,
         subtitle: subtitle,
         amountText: showMarketQuote
-            ? holding.primaryMetricValue
+            ? quote?.currentPrice ?? holding.primaryMetricValue
             : holding.hasCurrentPrice
             ? holding.value
             : '-',
