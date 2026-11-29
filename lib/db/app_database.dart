@@ -6045,31 +6045,21 @@ class AppDatabase extends _$AppDatabase {
 
   Future<BenchmarkPeriodComparisonResult?> compareBenchmarkPeriodReturn({
     required String benchmarkCode,
-    String localUserId = 'local',
-    String? from,
-    String? to,
+    required String from,
+    required String to,
+    required double portfolioCumulativeReturn,
   }) async {
-    final portfolioRows = await fetchPortfolioDailyReturns(
-      localUserId: localUserId,
-      from: from,
-      to: to,
-    );
-    final portfolioReturns = portfolioRows
-        .map((row) => row.dailyReturn)
-        .whereType<double>()
-        .toList(growable: false);
-    final portfolioCumulativeReturn = calculateCumulativeReturn(
-      portfolioReturns,
-    );
-    if (portfolioCumulativeReturn == null) return null;
-
     final benchmarkRows = await fetchBenchmarkPrices(
       benchmarkCode: benchmarkCode,
       from: from,
       to: to,
     );
     final boundary = _benchmarkPeriodBoundary(benchmarkRows);
-    if (boundary == null) return null;
+    if (boundary == null ||
+        boundary.start.priceDate != from ||
+        boundary.end.priceDate != to) {
+      return null;
+    }
 
     final startValue = _benchmarkEffectiveKrwValue(boundary.start);
     final endValue = _benchmarkEffectiveKrwValue(boundary.end);
@@ -6167,11 +6157,10 @@ class AppDatabase extends _$AppDatabase {
     final usablePrices = prices
         .where((price) => _benchmarkEffectiveKrwValue(price) != null)
         .toList(growable: false);
-    if (usablePrices.length < 2) return null;
+    if (usablePrices.isEmpty) return null;
     usablePrices.sort((a, b) => a.priceDate.compareTo(b.priceDate));
     final start = usablePrices.first;
     final end = usablePrices.last;
-    if (start.priceDate == end.priceDate) return null;
     return _BenchmarkBoundary(start: start, end: end);
   }
 
@@ -6320,6 +6309,60 @@ class AppDatabase extends _$AppDatabase {
     return result;
   }
 
+  /// Net capital crossing between visible and hidden positions within an event.
+  Future<Map<String, double>> fetchVisibilityBoundaryFlows({
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    final rows = await customSelect(
+      '''
+      WITH legs AS (
+        SELECT tl.event_id, REPLACE(SUBSTR(te.occurred_at, 1, 10), '.', '-') AS day,
+          tl.currency_code, tl.fx_rate,
+          CASE WHEN 1 = 1 ${_visibleLedgerLineWhereClause()} THEN 1 ELSE 0 END AS visible,
+          CASE tl.action
+            WHEN 'buy' THEN ABS(tl.gross_amount)
+            WHEN 'sell' THEN -ABS(tl.gross_amount)
+            WHEN 'dividend' THEN -ABS(tl.gross_amount)
+            WHEN 'interest' THEN -ABS(tl.gross_amount)
+            ELSE tl.cash_delta
+          END AS amount
+        FROM transaction_lines tl JOIN transaction_events te ON te.id = tl.event_id
+        LEFT JOIN holdings h ON h.id = tl.holding_id
+        LEFT JOIN cash_accounts ca ON ca.id = tl.cash_account_id
+        LEFT JOIN assets a ON a.id = COALESCE(tl.asset_id, h.asset_id, ca.asset_id)
+        WHERE tl.deleted_at IS NULL AND te.deleted_at IS NULL
+          AND te.source NOT IN ('snapshot_restore', 'history_display', 'record_only')
+          AND tl.action IN ('transfer_in','transfer_out','fx_in','fx_out',
+                            'buy','sell','dividend','interest','settlement')
+          ${_ledgerDateWhereClause(from: from, to: to)}
+      )
+      SELECT day, currency_code, fx_rate, amount FROM legs WHERE visible = 1
+        AND event_id IN (SELECT event_id FROM legs WHERE visible = 0)
+      ''',
+      variables: _ledgerDateVariables(from: from, to: to),
+      readsFrom: {
+        transactionLines,
+        transactionEvents,
+        holdings,
+        cashAccounts,
+        assets,
+      },
+    ).get();
+    final result = <String, double>{};
+    for (final row in rows) {
+      final day = row.read<String>('day');
+      final amount = await _toKrwCashFlow(
+        row.read<double>('amount'),
+        currencyCode: row.read<String>('currency_code'),
+        fxRate: row.readNullable<double>('fx_rate'),
+        date: day,
+      );
+      result[day] = (result[day] ?? 0) + amount;
+    }
+    return result;
+  }
+
   Future<Set<String>> _fetchExternalCashFlowFallbackFxDates({
     String? from,
     String? to,
@@ -6367,7 +6410,7 @@ class AppDatabase extends _$AppDatabase {
         LEFT JOIN cash_accounts ca ON ca.id = tl.cash_account_id
         LEFT JOIN assets a ON a.id = COALESCE(tl.asset_id, ca.asset_id)
         WHERE ${whereClauses.join(' AND ')}
-          ${visibleOnly ? 'AND a.hidden = 0 AND ca.hidden = 0 AND a.deleted_at IS NULL AND ca.deleted_at IS NULL' : ''}
+          ${visibleOnly ? 'AND COALESCE(a.hidden, 0) = 0 AND COALESCE(ca.hidden, 0) = 0 AND a.deleted_at IS NULL AND ca.deleted_at IS NULL' : ''}
       ''',
       variables: variables,
       readsFrom: {transactionEvents, transactionLines},

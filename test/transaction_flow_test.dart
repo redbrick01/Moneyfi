@@ -4104,7 +4104,7 @@ void main() {
         symbol: 'DIV',
         quantity: 1,
         averagePrice: 100,
-        currentPrice: 100,
+        currentPrice: 120,
         note: '',
       );
       final cash = await db.createCashAccount(
@@ -4135,6 +4135,46 @@ void main() {
           incomeCashAccountId: cash.abs(),
         );
       }
+      Future<double?> netPerformance() async => loadMonthInvestmentPerformance(
+        db,
+        DateTime(2026, 5, 31),
+        await db.fetchAssets(),
+      );
+      expect(await netPerformance(), isNull);
+      await db.customStatement("""
+        INSERT INTO daily_portfolio_snapshots
+        (snapshot_date,total_purchase_amount,total_valuation_amount,profit_amount,profit_rate,exchange_rate,created_at)
+        VALUES ('2026-04-30',100,120,20,20,1,'2026-04-30')
+      """);
+      await db.customStatement(
+        """
+        INSERT INTO daily_portfolio_snapshot_holding_items
+        (snapshot_id,holding_id,asset_title,holding_name,holding_symbol,currency_code,quantity,total_purchase_amount,total_valuation_amount,profit_amount,profit_rate)
+        VALUES ((SELECT id FROM daily_portfolio_snapshots WHERE snapshot_date='2026-04-30'),?,'주식','주식','DIV','KRW',1,100,120,20,20)
+      """,
+        [id],
+      );
+      expect(await netPerformance(), 100);
+      final bought = await db.createHolding(
+        assetId: asset,
+        currencyCode: 'KRW',
+        exchangeCode: '',
+        name: '신규',
+        symbol: 'NEW',
+        quantity: 0,
+        averagePrice: 0,
+        currentPrice: 120,
+        note: '',
+      );
+      await db.createTransaction(
+        assetId: asset,
+        holdingId: bought,
+        date: '2026.05.02',
+        type: '매수',
+        name: '신규 매수',
+        amount: '100',
+        quantity: '1',
+      );
       final flows = await db.fetchExternalCashFlowKrwByDate(
         from: '2026-05-01',
         to: '2026-05-31',
@@ -4142,12 +4182,63 @@ void main() {
       );
       expect(flows, {'2026-05-01': 400.0});
       expect(
-        await loadMonthInvestmentPerformance(
-          db,
-          DateTime(2026, 5, 31),
-          await db.fetchAssets(),
-        ),
-        100,
+        await netPerformance(),
+        100 + (await findHolding(bought)).profitAmount,
+      );
+    },
+  );
+
+  test(
+    'recovers a missing position in an existing opening snapshot from its ledger and dated close',
+    () async {
+      final asset = await createAsset('주식');
+      final id = await db.createHolding(
+        assetId: asset,
+        currencyCode: 'KRW',
+        exchangeCode: '',
+        name: 'ETF',
+        symbol: '487230',
+        quantity: 0,
+        averagePrice: 0,
+        currentPrice: 20000,
+        note: '',
+      );
+      await db.createCashAccount(
+        assetId: asset,
+        currencyCode: 'KRW',
+        name: '현금',
+        note: '',
+        balance: 1000000,
+      );
+      await db.createTransaction(
+        assetId: asset,
+        holdingId: id,
+        date: '2026.08.31',
+        type: '매수',
+        name: '매수',
+        amount: '18980',
+        quantity: '31',
+      );
+      await db.customStatement("""
+      INSERT INTO daily_portfolio_snapshots(snapshot_date,total_purchase_amount,total_valuation_amount,profit_amount,profit_rate,exchange_rate,created_at)
+      VALUES ('2026-08-31',1000000,1000000,0,0,1,'2026-08-31')
+    """);
+      final assets = await db.fetchAssets();
+      Future<double?> result(double? price) => loadMonthInvestmentPerformance(
+        db,
+        DateTime(2026, 9, 30),
+        assets,
+        historicalClose: (holding, day) async {
+          expect(holding.id, id);
+          expect(day, DateTime.utc(2026, 8, 31));
+          return price;
+        },
+      );
+      expect(await result(null), isNull);
+      final openingProfit = 31 * (19145 - 18980);
+      expect(
+        await result(19145),
+        (await findHolding(id)).profitAmount - openingProfit,
       );
     },
   );

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/states/inline_error.dart';
-import 'package:moneyfy/components/states/retry_row.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 
@@ -160,16 +159,11 @@ class SyncOverlay extends StatelessWidget {
                                     ? errorDetail
                                     : '재시도하면 실패한 단계부터 다시 진행할 수 있어요.',
                               ),
-                              if (onRetry != null) ...[
-                                SizedBox(height: context.spacing.xs),
-                                RetryRow(
-                                  message:
-                                      (retryMessage ?? '').trim().isNotEmpty
-                                      ? retryMessage!
-                                      : '실패한 단계를 다시 시도할 수 있어요.',
-                                  onRetry: onRetry!,
+                              if (onRetry != null && retryMessage != null)
+                                Text(
+                                  retryMessage!,
+                                  style: context.typography.meta,
                                 ),
-                              ],
                             ],
                             SizedBox(height: context.spacing.md),
                             Row(
@@ -190,13 +184,15 @@ class SyncOverlay extends StatelessWidget {
                                       expand: true,
                                     ),
                                   ),
-                                  SizedBox(width: context.spacing.sm),
-                                  Expanded(
-                                    child: AppPrimaryButton(
-                                      label: CopySpec.retry,
-                                      onPressed: onRetry,
+                                  if (onRetry != null) ...[
+                                    SizedBox(width: context.spacing.sm),
+                                    Expanded(
+                                      child: AppPrimaryButton(
+                                        label: CopySpec.retry,
+                                        onPressed: onRetry,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ],
                                 if (isSuccess)
                                   Expanded(

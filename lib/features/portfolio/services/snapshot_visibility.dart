@@ -214,6 +214,11 @@ class SnapshotVisibility {
 
       result.add(
         SnapshotDisplayItem(
+          hasVisibleTotal:
+              asset?.holdings.any((h) => h.isHidden) != true ||
+              (relatedHoldings.length + relatedCash.length >=
+                      item.holdingCount &&
+                  (relatedHoldings.isNotEmpty || relatedCash.isNotEmpty)),
           assetKey: key,
           assetTitle: item.assetTitle,
           holdings: visibleHoldings,
@@ -229,6 +234,7 @@ class SnapshotVisibility {
 
 class SnapshotDisplayItem {
   const SnapshotDisplayItem({
+    this.hasVisibleTotal = true,
     required this.assetKey,
     required this.assetTitle,
     required this.holdings,
@@ -237,6 +243,7 @@ class SnapshotDisplayItem {
     required this.totalValuationAmount,
   });
 
+  final bool hasVisibleTotal;
   final String assetKey;
   final String assetTitle;
   final List<DailyPortfolioSnapshotHoldingItem> holdings;

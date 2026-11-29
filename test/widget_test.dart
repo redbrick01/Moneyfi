@@ -36,7 +36,10 @@ void main() {
       3100000,
     );
     expect(
-      calculatePeriodUnrealizedProfit(currentUnrealizedProfit: 5600000),
+      calculatePeriodUnrealizedProfit(
+        currentUnrealizedProfit: 5600000,
+        baselineUnrealizedProfit: 0,
+      ),
       5600000,
     );
   });

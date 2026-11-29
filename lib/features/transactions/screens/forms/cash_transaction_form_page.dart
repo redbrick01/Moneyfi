@@ -535,25 +535,6 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     });
   }
 
-  String _cashLineActionLabel(String type) {
-    return switch (type) {
-      '입금' => 'deposit',
-      '출금' => 'withdrawal',
-      '이체' => 'transfer_out / transfer_in',
-      '환전' => 'fx_out / fx_in',
-      _ => 'adjustment',
-    };
-  }
-
-  String _cashEventKindLabel(String type) {
-    return switch (type) {
-      '입금' || '출금' => 'cash_flow',
-      '이체' => 'cash_transfer',
-      '환전' => 'fx_exchange',
-      _ => 'adjustment',
-    };
-  }
-
   _CashLedgerCopy _ledgerCopyFor(String type) {
     return switch (type) {
       '입금' => const _CashLedgerCopy(amountLabel: '입금 금액'),
@@ -583,7 +564,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
       onSave: _save,
       children: [
         MoneyfyFormSection(
-          title: '원장 이벤트',
+          title: '거래 설정',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -686,15 +667,11 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
               MoneyfyLedgerPreview(
                 rows: [
                   MoneyfyLedgerPreviewRow(
-                    label: 'event.kind',
-                    value: _cashEventKindLabel(transactionType),
+                    label: '거래 유형',
+                    value: transactionType,
                   ),
                   MoneyfyLedgerPreviewRow(
-                    label: 'line.action',
-                    value: _cashLineActionLabel(transactionType),
-                  ),
-                  MoneyfyLedgerPreviewRow(
-                    label: 'source',
+                    label: '현금 계좌',
                     value: sourceOption?.title ?? '현금 계좌 선택',
                   ),
                   MoneyfyLedgerPreviewRow(

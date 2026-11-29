@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:moneyfy/navigation/moneyfy_routes.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
@@ -28,6 +30,7 @@ class _LoginPageState extends State<LoginPage> {
   final TextEditingController _passwordController = TextEditingController();
 
   bool _isSubmitting = false;
+  bool _needsAccountReview = false;
   bool _showSyncOverlay = false;
   String? _errorMessage;
 
@@ -72,6 +75,7 @@ class _LoginPageState extends State<LoginPage> {
       _syncErrorDetail = null;
       _syncRetryMessage = null;
       _syncFailureStage = null;
+      _needsAccountReview = false;
     });
 
     AppDataLifecycleService.beginReplacement(message: '로그인 정보를 불러오고 있어요.');
@@ -144,6 +148,7 @@ class _LoginPageState extends State<LoginPage> {
       _syncErrorDetail = null;
       _syncRetryMessage = null;
       _syncFailureStage = null;
+      _needsAccountReview = false;
       _coreState = SyncStepState.active;
       _newsState = SyncStepState.pending;
       _snapshotState = SyncStepState.pending;
@@ -162,16 +167,14 @@ class _LoginPageState extends State<LoginPage> {
       final pending = await AppDatabase.instance.hasPendingSyncChanges();
       final hasLocalData = await AppDatabase.instance.hasLocalCoreData();
       if (!mounted) return false;
-      if (owner == null && hasLocalData) {
+      if (owner != AuthService.currentUser?.id && (hasLocalData || pending)) {
         setState(() {
-          _syncErrorDetail =
-              '이 Mac에 기존 자산·거래 데이터가 있지만 소유 계정을 확인할 수 없어 자동으로 덮어쓰지 않았어요. 닫기를 누른 뒤 My에서 서버 데이터 가져오기를 선택해 기존 로컬 데이터 교체 여부를 확인해 주세요. 소유자 정보가 없는 투자 일지는 My에서 교체 전에 백업할 수 있어요.';
-          _syncRetryMessage = '소유 계정이 확인되기 전에는 재시도해도 같은 상태가 반복됩니다.';
-        });
-      } else if (pending || (owner != null && owner != AuthService.currentUser?.id)) {
-        setState(() {
-          _syncErrorDetail =
-              '이 기기에 다른 계정 또는 소유 계정을 확인할 수 없는 로컬 데이터가 있습니다. 닫기를 누르고 My에서 서버 데이터 가져오기를 선택해 확인해 주세요.';
+          _needsAccountReview = true;
+          _syncErrorMessage = '로그인됐어요. 이 기기의 데이터를 확인해 주세요.';
+          _syncErrorDetail = pending && owner != null
+              ? '이전 계정에 아직 저장하지 않은 변경사항이 있어요. My에서 이전 계정으로 다시 로그인해 먼저 동기화해 주세요.'
+              : 'My에서 ‘코어 데이터 가져오기’를 누르면 기존 데이터 처리 방법을 확인할 수 있어요.';
+          _syncRetryMessage = null;
         });
       }
       return false;
@@ -236,7 +239,35 @@ class _LoginPageState extends State<LoginPage> {
       _syncFailureStage == _LoginSyncFailureStage.news ||
       _syncFailureStage == _LoginSyncFailureStage.snapshots;
 
+  Future<void> _retrySync() async {
+    if (_isSubmitting) return;
+    setState(() => _isSubmitting = true);
+    try {
+      final success = await _runPostLoginSync();
+      if (!mounted || !success) return;
+      AppDataLifecycleService.completeReplacement(
+        refreshReason: 'login_sync_complete',
+      );
+      AppSnackBar.showSuccess(context, '로그인됐어요.');
+      Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
   void _closeSyncOverlay() {
+    if (_needsAccountReview) {
+      AppDataLifecycleService.beginReplacement(
+        message: 'My에서 계정 데이터를 확인해 주세요.',
+      );
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        router.go(MoneyfyRoutePaths.my);
+      } else {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
     if (_syncFailureStage == _LoginSyncFailureStage.core &&
         AuthService.currentUser != null) {
       AppDataLifecycleService.completeReplacement(
@@ -306,8 +337,11 @@ class _LoginPageState extends State<LoginPage> {
     return null;
   }
 
-  String get _syncOverlayCloseLabel =>
-      _canContinueAfterSyncFailure ? '앱으로 이동' : '닫기';
+  String get _syncOverlayCloseLabel => _needsAccountReview
+      ? 'My에서 확인'
+      : _canContinueAfterSyncFailure
+      ? '앱으로 이동'
+      : '닫기';
 
   @override
   Widget build(BuildContext context) {
@@ -432,7 +466,7 @@ class _LoginPageState extends State<LoginPage> {
               errorDetail: _syncErrorDetail,
               retryMessage: _syncRetryMessage,
               closeLabel: _syncOverlayCloseLabel,
-              onRetry: _runPostLoginSync,
+              onRetry: _needsAccountReview ? null : _retrySync,
               onClose: _closeSyncOverlay,
               onBackground: () {
                 setState(() {

@@ -46,23 +46,34 @@ class BenchmarkPriceService {
 
     final cached = await _database.fetchBenchmarkPrices(
       benchmarkCode: benchmarkCode,
-      from: normalizedFrom,
+      from: _sessionClose(benchmarkCode, normalizedFrom),
       to: normalizedTo,
     );
-    if (_hasBoundaryPrices(cached)) return 0;
+    if (_hasBoundaryPrices(benchmarkCode, cached, normalizedFrom, normalizedTo)) {
+      return 0;
+    }
+    return (await _refreshPrices(
+      benchmarkCode,
+      normalizedFrom,
+      normalizedTo,
+    )).length;
+  }
 
+  Future<List<_FetchedBenchmarkPrice>> _refreshPrices(
+    String benchmarkCode,
+    String from,
+    String to,
+  ) async {
     final provider = _providerFor(benchmarkCode);
-    if (provider == null) return 0;
-
+    if (provider == null) return [];
     final fetchFrom = _dateKey(
-      DateTime.parse(normalizedFrom).subtract(const Duration(days: 10)),
+      DateTime.parse(from).subtract(const Duration(days: 10)),
     );
     final prices = await _fetchYahooChartPrices(
       provider: provider,
       from: fetchFrom,
-      to: normalizedTo,
+      to: to,
     );
-    var saved = 0;
     for (final price in prices) {
       await _database.saveBenchmarkPrice(
         benchmarkCode: benchmarkCode,
@@ -71,9 +82,8 @@ class BenchmarkPriceService {
         currencyCode: provider.currencyCode,
         source: provider.source,
       );
-      saved += 1;
     }
-    return saved;
+    return prices;
   }
 
   Future<int> ensureRiskFreeRates({
@@ -197,13 +207,86 @@ class BenchmarkPriceService {
     return prices;
   }
 
-  bool _hasBoundaryPrices(List<BenchmarkPrice> prices) {
-    final usable = prices
-        .where((price) => price.closePrice > 0)
-        .toList(growable: false);
-    if (usable.length < 2) return false;
-    usable.sort((a, b) => a.priceDate.compareTo(b.priceDate));
-    return usable.first.priceDate != usable.last.priceDate;
+  bool _hasBoundaryPrices(
+    String benchmarkCode,
+    List<BenchmarkPrice> prices,
+    String from,
+    String to,
+  ) {
+    final dates = prices
+        .where((p) => p.closePrice > 0)
+        .map((p) => p.priceDate)
+        .toSet();
+    return [
+      from,
+      to,
+    ].every((date) => dates.contains(_sessionClose(benchmarkCode, date)));
+  }
+
+  String _sessionClose(String benchmarkCode, String key) {
+    var date = DateTime.parse('${key}T00:00:00Z');
+    final isSp500 = benchmarkCode.trim().toUpperCase() == 'SP500';
+    while (date.weekday > DateTime.friday ||
+        (isSp500 && _nyseClosures.contains(_dateKey(date)))) {
+      date = date.subtract(const Duration(days: 1));
+    }
+    return _dateKey(date);
+  }
+
+  Future<BenchmarkPeriodComparisonResult?> compareObservedPeriod({
+    required String benchmarkCode,
+    required String from,
+    required String to,
+    required double portfolioReturn,
+  }) async {
+    final cached = await _database.fetchBenchmarkPrices(
+      benchmarkCode: benchmarkCode,
+      from: _sessionClose(benchmarkCode, from),
+      to: to,
+    );
+    var dates = cached
+        .where((p) => p.closePrice > 0)
+        .map((p) => p.priceDate)
+        .toList();
+    if (!_hasBoundaryPrices(benchmarkCode, cached, from, to)) {
+      // The next published session confirms a weekday holiday at the end.
+      final afterEnd = _dateKey(
+        DateTime.parse(to).add(const Duration(days: 5)),
+      );
+      final refreshed = await _refreshPrices(benchmarkCode, from, afterEnd);
+      dates = refreshed.map((p) => p.priceDate).toList();
+    }
+    dates.sort();
+    String? closeOnOrBefore(String key) {
+      final session = _sessionClose(benchmarkCode, key);
+      if (dates.contains(session)) return session;
+      // A scheduled trading day requires its own close, including half days.
+      if (benchmarkCode.trim().toUpperCase() == 'SP500' &&
+          key.compareTo('2026-01-01') >= 0 &&
+          key.compareTo('2028-12-31') <= 0) {
+        return null;
+      }
+      if (dates.isEmpty || dates.last.compareTo(key) <= 0) return null;
+      // A prior close can span a long holiday weekend between two sessions.
+      final earliest = _dateKey(
+        DateTime.parse(key).subtract(const Duration(days: 4)),
+      );
+      return dates
+          .where(
+            (date) => date.compareTo(key) <= 0 && date.compareTo(earliest) >= 0,
+          )
+          .lastOrNull;
+    }
+
+    final start = closeOnOrBefore(from);
+    final end = closeOnOrBefore(to);
+    if (start == null || end == null) return null;
+    return _database.compareBenchmarkPeriodReturn(
+      benchmarkCode: benchmarkCode,
+      from: start,
+      to: end,
+      portfolioCumulativeReturn: portfolioReturn,
+    );
   }
 
   bool _hasRecentRiskFreePrice(List<BenchmarkPrice> prices, String to) {
@@ -281,6 +364,40 @@ class _FetchedBenchmarkPrice {
   final String priceDate;
   final double closePrice;
 }
+
+// Published full-day closures only. Early-close days still have a closing price.
+// https://www.nyse.com/trade/hours-calendars
+const _nyseClosures = {
+  '2026-01-01',
+  '2026-01-19',
+  '2026-02-16',
+  '2026-04-03',
+  '2026-05-25',
+  '2026-06-19',
+  '2026-07-03',
+  '2026-09-07',
+  '2026-11-26',
+  '2026-12-25',
+  '2027-01-01',
+  '2027-01-18',
+  '2027-02-15',
+  '2027-03-26',
+  '2027-05-31',
+  '2027-06-18',
+  '2027-07-05',
+  '2027-09-06',
+  '2027-11-25',
+  '2027-12-24',
+  '2028-01-17',
+  '2028-02-21',
+  '2028-04-14',
+  '2028-05-29',
+  '2028-06-19',
+  '2028-07-04',
+  '2028-09-04',
+  '2028-11-23',
+  '2028-12-25',
+};
 
 String? _normalizeDateKey(String value) {
   final parsed = DateTime.tryParse(value.trim());

@@ -1,3 +1,4 @@
+import { replaySnapshotBuys } from "../_shared/snapshot_buy_replay.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.110.7";
 import { authenticateUser } from "../_shared/auth.ts";
 
@@ -1148,6 +1149,12 @@ Deno.serve(async (req) => {
       )
       ? ledgerResult["accepted_holding_client_ids"] as string[]
       : [];
+
+    if (transactionEventRows.length || rawTransactionLineRows.length) {
+      // The ledger commit has succeeded even if the historical repair needs a retry.
+      await replaySnapshotBuys(adminClient, userId, req.headers.get("Authorization")!)
+        .catch(error => console.warn("Snapshot buy replay deferred", String(error)));
+    }
 
     const snapshotNoteRows = attachUserId(rawSnapshotNoteRows, userId)
       .map((row) =>

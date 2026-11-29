@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/analysis/services/portfolio_drawdown.dart';
+import 'package:moneyfy/features/analysis/screens/investment_performance_page.dart';
 
 void main() {
   late AppDatabase db;
@@ -52,6 +53,87 @@ void main() {
       [date, valuation, valuation, 0, 0, 1, '${date}T00:00:00'],
     );
   }
+
+  test(
+    'scoreboard includes opening loss and bridges missing snapshots',
+    () async {
+      await insertSnapshot(date: '2026-04-30', valuation: 100);
+      await insertSnapshot(date: '2026-05-01', valuation: 80);
+      await insertSnapshot(date: '2026-05-03', valuation: 120);
+      final snapshots = await loadInvestmentPeriodSnapshots(
+        db,
+        from: DateTime(2026, 5),
+        to: '2026-05-03',
+      );
+      final metrics = await loadPortfolioPerformanceMetrics(db, snapshots);
+      expect(metrics.periodReturn, closeTo(.2, 1e-12));
+      expect(metrics.drawdown!.percent, -20);
+      expect(metrics.dailyReturnCount, 1);
+    },
+  );
+
+  test(
+    'performance uses current visibility for history and transfer flows',
+    () async {
+      final shown = await createAsset();
+      final hidden = await createAsset();
+      final source = await db.createCashAccount(
+        assetId: hidden,
+        currencyCode: 'KRW',
+        name: 'source',
+        note: '',
+        balance: 1000,
+      );
+      final target = await db.createCashAccount(
+        assetId: shown,
+        currencyCode: 'KRW',
+        name: 'target',
+        note: '',
+        balance: 100,
+      );
+      await db.createCashTransfer(
+        assetId: hidden,
+        sourceHoldingId: source,
+        targetHoldingId: target,
+        date: '2026.05.02',
+        name: 'transfer',
+        amount: '50',
+      );
+      for (final (date, visible, other) in [
+        ('2026-05-01', 100, 1000),
+        ('2026-05-02', 150, 2000),
+      ]) {
+        await insertSnapshot(
+          date: date,
+          valuation: (visible + other).toDouble(),
+        );
+        for (final (id, value) in [(shown, visible), (hidden, other)]) {
+          await db.customStatement(
+            """
+          INSERT INTO daily_portfolio_snapshot_items(snapshot_id,asset_id,asset_title,total_purchase_amount,total_valuation_amount,profit_amount,profit_rate,holding_count)
+          VALUES ((SELECT id FROM daily_portfolio_snapshots WHERE snapshot_date=?),?, '주식', ?, ?, 0,0,1)
+        """,
+            [date, id, value, value],
+          );
+        }
+      }
+      await db.updateAssetHidden(hidden, true);
+      final snapshots = await loadInvestmentPeriodSnapshots(db);
+      expect(snapshots.map((s) => s.totalValuationAmount), [100, 150]);
+      final flows = await db.fetchVisibilityBoundaryFlows();
+      expect(flows, {'2026-05-02': 50.0});
+      expect(
+        calculatePortfolioPerformanceMetrics(snapshots, flows).periodReturn,
+        0,
+      );
+      await db.updateAssetHidden(hidden, false);
+      expect(
+        (await loadInvestmentPeriodSnapshots(db)).last.totalValuationAmount,
+        2150,
+      );
+      expect(await db.fetchVisibilityBoundaryFlows(), isEmpty);
+    },
+  );
 
   Future<void> insertExternalCashFlow({
     required String date,

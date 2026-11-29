@@ -451,13 +451,8 @@ String _visibleLedgerLineWhereClause({
         AND (
           (
             $lineAlias.holding_id IS NOT NULL
-            AND (
-              $holdingAlias.id IS NULL
-              OR (
-                $holdingAlias.hidden = 0
-                AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0)
-              )
-            )
+            AND ($holdingAlias.id IS NULL OR $holdingAlias.hidden = 0)
+            AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0)
           )
           OR (
             $lineAlias.holding_id IS NULL

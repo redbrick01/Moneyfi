@@ -2,6 +2,11 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 import { authenticateUser } from "../_shared/auth.ts";
 import {
+  kisProviderErrorCode,
+  kisTokenExpiresAt,
+  shouldRefreshKisToken,
+} from "../_shared/kis_auth_response.ts";
+import {
   defaultCoinoneTickerTemplate,
   fetchCoinoneTicker,
   isCoinMarketMode,
@@ -53,8 +58,19 @@ const KIS_TOKEN_PROVIDER = "kis";
 
 let kisAccessToken: string | null = null;
 let kisAccessTokenExpiresAt: Date | null = null;
+let pendingKisToken: Promise<string> | null = null;
 
 const jsonHeaders = { "Content-Type": "application/json" };
+
+class KisRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly providerCode: string,
+  ) {
+    super(message);
+  }
+}
 
 function isCashLikeHolding(row: HoldingRow) {
   const symbol = row.symbol.trim().toUpperCase();
@@ -97,18 +113,6 @@ function isKisSuccess(json: Record<string, unknown>) {
   const rtCd = typeof json.rt_cd === "string" ? json.rt_cd.trim() : "";
   if (!rtCd) return true;
   return rtCd === "0" || rtCd === "0000";
-}
-
-function isKisAuthError(json: Record<string, unknown>) {
-  const msgCd = typeof json.msg_cd === "string"
-    ? json.msg_cd.toUpperCase()
-    : "";
-  const msg = typeof json.msg1 === "string" ? json.msg1.toLowerCase() : "";
-  if (msgCd.startsWith("EGW")) return true;
-  return msg.includes("token") ||
-    msg.includes("auth") ||
-    msg.includes("appkey") ||
-    msg.includes("appsecret");
 }
 
 function kisOutput(json: Record<string, unknown>): Record<string, unknown> {
@@ -164,32 +168,38 @@ async function saveKisAccessToken(
   }
 }
 
-async function clearStoredKisAccessToken(
+async function issueKisAccessToken(
   supabase: SupabaseClient<any>,
+  rejectedToken?: string,
 ) {
-  kisAccessToken = null;
-  kisAccessTokenExpiresAt = null;
-
-  const { error } = await supabase
-    .from("api_tokens")
-    .delete()
-    .eq("provider", KIS_TOKEN_PROVIDER);
-
-  if (error) {
-    throw new Error(`Failed to clear KIS token: ${error.message}`);
-  }
-}
-
-async function issueKisAccessToken(supabase: SupabaseClient<any>) {
   requireEnv("KIS_APP_KEY", KIS_APP_KEY);
   requireEnv("KIS_APP_SECRET", KIS_APP_SECRET);
 
-  if (isUsableToken(kisAccessToken, kisAccessTokenExpiresAt)) {
+  while (pendingKisToken) {
+    const token = await pendingKisToken;
+    if (token !== rejectedToken) return token;
+  }
+  if (kisAccessToken && kisAccessToken !== rejectedToken &&
+      isUsableToken(kisAccessToken, kisAccessTokenExpiresAt)) {
     return kisAccessToken;
   }
 
+  const request = loadOrIssueKisAccessToken(supabase, rejectedToken);
+  pendingKisToken = request;
+  try {
+    return await request;
+  } finally {
+    pendingKisToken = null;
+  }
+}
+
+async function loadOrIssueKisAccessToken(
+  supabase: SupabaseClient<any>,
+  rejectedToken?: string,
+) {
   const storedToken = await loadStoredKisAccessToken(supabase);
-  if (storedToken && isUsableToken(storedToken.token, storedToken.expiresAt)) {
+  if (storedToken && storedToken.token !== rejectedToken &&
+      isUsableToken(storedToken.token, storedToken.expiresAt)) {
     kisAccessToken = storedToken.token;
     kisAccessTokenExpiresAt = storedToken.expiresAt;
     return storedToken.token;
@@ -206,6 +216,14 @@ async function issueKisAccessToken(supabase: SupabaseClient<any>) {
   });
 
   if (!response.ok) {
+    // Another Edge instance may have refreshed the shared token concurrently.
+    const updated = await loadStoredKisAccessToken(supabase);
+    if (updated && updated.token !== rejectedToken &&
+        isUsableToken(updated.token, updated.expiresAt)) {
+      kisAccessToken = updated.token;
+      kisAccessTokenExpiresAt = updated.expiresAt;
+      return updated.token;
+    }
     throw new Error(
       `KIS auth failed: ${response.status} ${await response.text()}`,
     );
@@ -217,12 +235,10 @@ async function issueKisAccessToken(supabase: SupabaseClient<any>) {
     throw new Error("KIS auth returned no access_token");
   }
 
+  const expiresAt = kisTokenExpiresAt(json);
+  await saveKisAccessToken(supabase, token, expiresAt);
   kisAccessToken = token;
-  const expiresIn = parseNumber(json["expires_in"]);
-  kisAccessTokenExpiresAt = expiresIn
-    ? new Date(Date.now() + expiresIn * 1000)
-    : new Date(Date.now() + 23 * 60 * 60 * 1000);
-  await saveKisAccessToken(supabase, token, kisAccessTokenExpiresAt);
+  kisAccessTokenExpiresAt = expiresAt;
 
   return token;
 }
@@ -232,10 +248,10 @@ async function kisGet(
   path: string,
   trId: string,
   query: Record<string, string>,
-  allowAuthRetry = true,
   allowNoDailyData = false,
+  rejectedToken?: string,
 ) {
-  const token = await issueKisAccessToken(supabase);
+  const token = await issueKisAccessToken(supabase, rejectedToken);
   const url = new URL(`${KIS_BASE_URL}${path}`);
   for (const [key, value] of Object.entries(query)) {
     url.searchParams.set(key, value);
@@ -253,31 +269,42 @@ async function kisGet(
   });
 
   if (!response.ok) {
-    if (
-      allowAuthRetry && (response.status === 401 || response.status === 403)
-    ) {
-      await clearStoredKisAccessToken(supabase);
-      return await kisGet(supabase, path, trId, query, false, allowNoDailyData);
+    const details = await response.text();
+    let providerCode = "";
+    try {
+      const error = JSON.parse(details);
+      providerCode = kisProviderErrorCode(error?.msg_cd ?? error?.error_code);
+    } catch {
+      // Some upstream failures return a non-JSON body.
     }
-    throw new Error(
-      `KIS request failed: ${response.status} ${await response.text()}`,
+    if (rejectedToken === undefined &&
+        shouldRefreshKisToken(response.status, providerCode)) {
+      return await kisGet(supabase, path, trId, query, allowNoDailyData, token);
+    }
+    throw new KisRequestError(
+      `KIS request failed: ${response.status} ${details}`,
+      response.status,
+      providerCode,
     );
   }
 
   const json = await response.json() as Record<string, unknown>;
   if (!isKisSuccess(json)) {
+    const providerCode = kisProviderErrorCode(json.msg_cd ?? json.error_code);
+    if (rejectedToken === undefined &&
+        shouldRefreshKisToken(response.status, providerCode)) {
+      return await kisGet(supabase, path, trId, query, allowNoDailyData, token);
+    }
     if (allowNoDailyData &&
         /(조회|해당).*(자료|데이터|내역).*(없|존재하지)/.test(String(json.msg1 ?? ""))) {
       return { output2: [] };
     }
-    if (allowAuthRetry && isKisAuthError(json)) {
-      await clearStoredKisAccessToken(supabase);
-      return await kisGet(supabase, path, trId, query, false, allowNoDailyData);
-    }
-    throw new Error(
+    throw new KisRequestError(
       `KIS business failed: rt_cd=${String(json.rt_cd ?? "")} msg_cd=${
-        String(json.msg_cd ?? "")
+        providerCode
       } msg1=${String(json.msg1 ?? "")}`,
+      response.status,
+      providerCode,
     );
   }
 
@@ -432,7 +459,7 @@ Deno.serve(async (req) => {
           body.mode,
           body,
           (path, trId, query, allowNoDailyData) =>
-            kisGet(supabase, path, trId, query, true, allowNoDailyData),
+            kisGet(supabase, path, trId, query, allowNoDailyData),
           {
             domestic: { path: KIS_STOCK_QUOTE_PATH, trId: KIS_STOCK_QUOTE_TR_ID },
             overseas: {
@@ -444,7 +471,19 @@ Deno.serve(async (req) => {
               "11216",
           },
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof KisRequestError) {
+          console.warn("KIS market detail request failed", {
+            mode: body.mode,
+            status: error.status,
+            providerCode: error.providerCode,
+          });
+        } else {
+          console.warn("KIS market detail could not be loaded", {
+            mode: body.mode,
+            errorType: error instanceof Error ? error.name : typeof error,
+          });
+        }
         return Response.json({ ok: false, error: "market_data_unavailable" }, {
           status: 502,
         });

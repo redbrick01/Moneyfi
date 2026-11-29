@@ -1344,7 +1344,7 @@ class _TransactionEntryRow extends StatelessWidget {
 
 enum _TransactionCreateKind {
   investment(
-    '일반 거래',
+    '종목 거래',
     '보유 종목의 매수, 매도, 배당, 이자를 기록합니다.',
     Icons.trending_up_rounded,
   ),

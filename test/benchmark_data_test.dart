@@ -125,6 +125,7 @@ void main() {
     );
 
     final result = await db.compareBenchmarkPeriodReturn(
+      portfolioCumulativeReturn: 1.1 * 1.1 - 1,
       benchmarkCode: 'SP500',
       from: '2026-05-01',
       to: '2026-05-31',
@@ -159,9 +160,10 @@ void main() {
       );
 
       final periodResult = await db.compareBenchmarkPeriodReturn(
+        portfolioCumulativeReturn: 0.03,
         benchmarkCode: 'SP500',
         from: '2026-05-01',
-        to: '2026-05-31',
+        to: '2026-05-30',
       );
       final seriesResult = await db.compareBenchmarkToPortfolioReturns(
         benchmarkCode: 'SP500',

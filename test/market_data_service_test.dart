@@ -280,7 +280,7 @@ void main() {
       );
       await db.saveBenchmarkPrice(
         benchmarkCode: 'SP500',
-        priceDate: '2026-05-31',
+        priceDate: '2026-05-29',
         closePrice: 110,
         currencyCode: 'POINTS',
       );
@@ -302,6 +302,119 @@ void main() {
       expect(saved, 0);
       expect(requestCount, 0);
     });
+
+    test(
+      'Thanksgiving uses the cached previous close on either boundary',
+      () async {
+        var requests = 0;
+        final service = BenchmarkPriceService.test(
+          database: db,
+          client: MockClient((_) async {
+            requests++;
+            return http.Response('', 503);
+          }),
+        );
+        Future<void> close(String date, double price) => db.saveBenchmarkPrice(
+          benchmarkCode: 'SP500',
+          priceDate: date,
+          closePrice: price,
+          currencyCode: 'POINTS',
+        );
+        Future<BenchmarkPeriodComparisonResult?> compare(
+          String from,
+          String to,
+        ) => service.compareObservedPeriod(
+          benchmarkCode: 'SP500',
+          from: from,
+          to: to,
+          portfolioReturn: .1,
+        );
+        await close('2026-11-24', 100);
+        await close('2026-11-25', 110);
+        final holiday = await compare('2026-11-24', '2026-11-26');
+        expect(holiday!.benchmarkEndDate, '2026-11-25');
+        expect(holiday.excessReturn, closeTo(0, 1e-12));
+        expect(requests, 0);
+        expect(await compare('2026-11-26', '2026-11-27'), isNull);
+        expect(requests, 1);
+        await close('2026-11-27', 115);
+        final weekend = await compare('2026-11-26', '2026-11-29');
+        expect(weekend!.benchmarkStartDate, '2026-11-25');
+        expect(weekend.benchmarkEndDate, '2026-11-27');
+        expect(requests, 1);
+      },
+    );
+
+    test('compares matching closes and refetches a stale period end', () async {
+      var requests = 0;
+      final service = BenchmarkPriceService.test(
+        database: db,
+        client: MockClient((_) async {
+          requests++;
+          return http.Response('', 500);
+        }),
+      );
+      for (final entry in {'2026-05-04': 100.0, '2026-05-05': 110.0}.entries) {
+        await db.saveBenchmarkPrice(
+          benchmarkCode: 'SP500',
+          priceDate: entry.key,
+          closePrice: entry.value,
+          currencyCode: 'POINTS',
+        );
+      }
+      final aligned = await service.compareObservedPeriod(
+        benchmarkCode: 'SP500',
+        from: '2026-05-04',
+        to: '2026-05-05',
+        portfolioReturn: .1,
+      );
+      expect(aligned!.excessReturn, closeTo(0, 1e-12));
+      expect(requests, 0);
+      final stale = await service.compareObservedPeriod(
+        benchmarkCode: 'SP500',
+        from: '2026-05-04',
+        to: '2026-05-29',
+        portfolioReturn: .1,
+      );
+      expect(requests, 1);
+      expect(stale, isNull);
+    });
+
+    test(
+      'a short provider response cannot stand in for a missing weekday close',
+      () async {
+        final service = BenchmarkPriceService.test(
+          database: db,
+          client: MockClient((_) async {
+            return jsonResponse({
+              'chart': {
+                'result': [
+                  {
+                    'timestamp': [1777852800, 1777939200],
+                    'indicators': {
+                      'quote': [
+                        {
+                          'close': [100, 110],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            });
+          }),
+        );
+        expect(
+          await service.compareObservedPeriod(
+            benchmarkCode: 'SP500',
+            from: '2026-05-04',
+            to: '2026-05-06',
+            portfolioReturn: .1,
+          ),
+          isNull,
+        );
+      },
+    );
 
     test('treats API failure as empty fetch result', () async {
       final service = BenchmarkPriceService.test(

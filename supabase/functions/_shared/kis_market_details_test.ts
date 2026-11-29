@@ -137,20 +137,40 @@ Deno.test("stock details expose market, valuation, and 52-week fields for both e
 
   const overseas = await readMarketDetail(
     "stock_details",
-    { symbol: "aapl", exchange: "nas" },
+    { symbol: "tqqq", exchange: "nas" },
     (path, trId, query) => {
-      assert.equal(path, endpoints.overseas.path);
-      assert.equal(trId, endpoints.overseas.trId);
-      assert.equal(query.EXCD, "NAS");
-      assert.equal(query.SYMB, "AAPL");
+      assert.equal(path, "/uapi/overseas-price/v1/quotations/price-detail");
+      assert.equal(trId, "HHDFS76200200");
+      assert.deepEqual(query, { AUTH: "", EXCD: "NAS", SYMB: "TQQQ" });
       return Promise.resolve({
-        output: { open: "250", h52p: "350", perx: "30", other: "discarded" },
+        output: {
+          last: "45.2800",
+          base: "46.1900",
+          open: "41.6050",
+          high: "45.4799",
+          low: "39.5900",
+          tvol: "192851292",
+          h52p: "87.7178",
+          l52p: "37.1623",
+          perx: "0.00",
+          other: "discarded",
+        },
       });
     },
     endpoints,
   );
   assert.deepEqual(await overseas.json(), {
     ok: true,
-    output: { open: "250", h52p: "350", perx: "30" },
+    output: {
+      last: "45.2800",
+      base: "46.1900",
+      open: "41.6050",
+      high: "45.4799",
+      low: "39.5900",
+      tvol: "192851292",
+      h52p: "87.7178",
+      l52p: "37.1623",
+      perx: "0.00",
+    },
   });
 });

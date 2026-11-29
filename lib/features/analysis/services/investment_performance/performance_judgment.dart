@@ -5,6 +5,8 @@ enum BenchmarkDeltaStatus { outperforming, similar, lagging, unavailable }
 enum RiskStatus { low, normal, elevated, unavailable }
 
 const minimumRiskObservationCount = 20;
+const elevatedVolatilityThreshold = 0.22;
+const elevatedDrawdownThreshold = -0.12;
 
 class PerformanceJudgment {
   const PerformanceJudgment({
@@ -23,7 +25,7 @@ class PerformanceJudgment {
 }
 
 PerformanceJudgment resolvePerformanceJudgment({
-  required double netPerformance,
+  required double? netPerformance,
   required double? periodReturn,
   required double? benchmarkDelta,
   required double? volatility,
@@ -61,12 +63,12 @@ PerformanceJudgment resolvePerformanceJudgment({
 }
 
 PerformanceStatus _resolvePerformanceStatus({
-  required double netPerformance,
+  required double? netPerformance,
   required double? periodReturn,
   required BenchmarkDeltaStatus benchmarkDeltaStatus,
   required List<String> unavailableReasons,
 }) {
-  if (periodReturn == null) {
+  if (periodReturn == null || netPerformance == null) {
     unavailableReasons.add('performance');
     return PerformanceStatus.unavailable;
   }
@@ -124,7 +126,8 @@ RiskStatus _resolveRiskStatus({
     return RiskStatus.low;
   }
 
-  if (volatility >= 0.22 || maxDrawdown <= -0.12) {
+  if (volatility >= elevatedVolatilityThreshold ||
+      maxDrawdown <= elevatedDrawdownThreshold) {
     return RiskStatus.elevated;
   }
 

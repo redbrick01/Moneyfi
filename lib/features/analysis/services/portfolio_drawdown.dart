@@ -22,12 +22,14 @@ const minimumSharpeObservations = 60;
 class PortfolioPerformanceMetrics {
   const PortfolioPerformanceMetrics._({
     required this.cagr,
+    required this.periodReturn,
     required this.annualizedVolatility,
     required this.drawdown,
     required List<double> dailyReturns,
   }) : _dailyReturns = dailyReturns;
 
   final double? cagr;
+  final double? periodReturn;
   final double? annualizedVolatility;
   final PortfolioDrawdown? drawdown;
   final List<double> _dailyReturns;
@@ -71,27 +73,23 @@ PortfolioPerformanceMetrics calculatePortfolioPerformanceMetrics(
     0,
     (sum, interval) => sum + interval.days,
   );
-  double? cagr;
-  if (elapsedDays >= _calendarDaysPerYear &&
-      intervals.every(
-        (interval) => interval.rate != null && interval.rate! >= -1,
-      )) {
-    // Each interval includes the cash flows between its two snapshots, even
-    // when one or more daily snapshots are missing.
-    final cumulative = calculateCumulativeReturn(
-      intervals.map((interval) => interval.rate!),
-    );
-    if (cumulative != null && cumulative.isFinite) {
-      cagr =
-          math
-              .pow(1 + cumulative, _calendarDaysPerYear / elapsedDays)
-              .toDouble() -
-          1;
-    }
-  }
+  final valid = intervals.every((i) => i.rate != null && i.rate! >= -1);
+  final cumulative = valid
+      ? calculateCumulativeReturn(intervals.map((i) => i.rate!))
+      : null;
+  final periodReturn = cumulative != null && cumulative.isFinite
+      ? cumulative
+      : null;
+  final cagr = periodReturn != null && elapsedDays >= _calendarDaysPerYear
+      ? math
+                .pow(1 + periodReturn, _calendarDaysPerYear / elapsedDays)
+                .toDouble() -
+            1
+      : null;
 
   return PortfolioPerformanceMetrics._(
     cagr: cagr,
+    periodReturn: periodReturn,
     annualizedVolatility: dailyReturns.length < minimumVolatilityObservations
         ? null
         : calculateAnnualizedVolatility(

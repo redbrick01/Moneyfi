@@ -5,12 +5,13 @@ import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
+import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
+import 'package:moneyfy/features/portfolio/services/snapshot_visibility.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/analysis/services/benchmark_price_service.dart';
 import 'package:moneyfy/features/analysis/services/investment_performance/performance_judgment.dart';
 import 'package:moneyfy/features/analysis/services/portfolio_drawdown.dart';
 import 'package:moneyfy/utils/display_currency.dart';
-import 'package:moneyfy/utils/risk_adjusted_performance_calculator.dart';
 import 'package:moneyfy/widgets/moneyfy_ui.dart';
 
 class InvestmentPerformancePage extends StatefulWidget {
@@ -47,6 +48,7 @@ class _InvestmentPerformancePageState extends State<InvestmentPerformancePage> {
       title: '투자성과 분석',
       children: [
         FutureBuilder<_InvestmentPerformanceReport>(
+          key: ValueKey(_selectedRange.preset),
           future: _reportFuture,
           builder: (context, snapshot) {
             final report =
@@ -104,20 +106,17 @@ class _DateRangeSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ranges = _PerformanceDateRange.presets(DateTime.now());
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (var index = 0; index < ranges.length; index++) ...[
-            _InvestmentChoiceChip(
-              label: ranges[index].label,
-              selected: ranges[index].preset == selectedRange.preset,
-              onSelected: () => onSelected(ranges[index]),
-            ),
-            if (index != ranges.length - 1) SizedBox(width: context.spacing.xs),
-          ],
-        ],
-      ),
+    return Wrap(
+      spacing: context.spacing.xs,
+      runSpacing: context.spacing.xs,
+      children: [
+        for (final range in ranges)
+          _InvestmentChoiceChip(
+            label: range.label,
+            selected: range.preset == selectedRange.preset,
+            onSelected: () => onSelected(range),
+          ),
+      ],
     );
   }
 }
@@ -137,25 +136,20 @@ class _PerformanceScoreboardHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionCard(
       title: '성과 스코어보드',
-      headerTrailing: _StatusPill(label: viewModel.performanceStatusLabel),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            viewModel.judgment.headlineReason,
-            style: context.typography.meta.copyWith(
-              color: context.colors.neutralTextMuted,
-            ),
-          ),
-          SizedBox(height: context.spacing.md),
           _DateRangeSelector(
             selectedRange: selectedRange,
             onSelected: onRangeSelected,
           ),
+          if (viewModel.report.advancedPerformance.observedDates
+              case final dates?) ...[
+            SizedBox(height: context.spacing.xs),
+            _EvidenceSubtitle('수익률 관측 기간  $dates'),
+          ],
           SizedBox(height: context.spacing.md),
           _PerformanceScoreboardGrid(viewModel: viewModel),
-          SizedBox(height: context.spacing.md),
-          _BenchmarkSnapshotStrip(viewModel: viewModel),
         ],
       ),
     );
@@ -172,32 +166,36 @@ class _PerformanceScoreboardGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final columnCount = constraints.maxWidth < 520 ? 2 : 4;
-        final tileHeight = columnCount == 2 ? 132.0 : 124.0;
+        final tileHeight = MediaQuery.textScalerOf(context).scale(146) + 12;
         final tiles = [
           _PerformanceScoreboardTile(
             label: '순 투자성과',
-            value: _formatSignedCurrency(
-              viewModel.report.pureInvestmentPerformance,
-            ),
-            caption: '입출금과 이체를 제외한 성과',
+            value: viewModel.report.pureInvestmentPerformance == null
+                ? _missingOpening
+                : _formatSignedCurrency(
+                    viewModel.report.pureInvestmentPerformance!,
+                  ),
+            caption: viewModel.report.missingOpeningReason ?? '입출금과 이체를 제외한 성과',
             numericValue: viewModel.report.pureInvestmentPerformance,
           ),
           _PerformanceScoreboardTile(
             label: '수익률',
             value: viewModel.periodReturn.displayText,
-            caption: viewModel.periodCaption,
+            caption: viewModel.periodReturn.reasonText ?? '입출금 보정 누적수익률',
             numericValue: viewModel.periodReturn.value,
           ),
           _PerformanceScoreboardTile(
-            label: '벤치마크 대비',
+            label: '${viewModel.report.advancedPerformance.benchmarkLabel} 대비',
             value: viewModel.excessReturn.displayText,
-            caption: viewModel.excessCaption,
+            caption:
+                viewModel.excessReturn.reasonText ??
+                '지수 수익률 ${viewModel.benchmarkReturn.displayText}',
             numericValue: viewModel.excessReturn.value,
           ),
           _PerformanceScoreboardTile(
             label: '리스크',
             value: viewModel.riskStatusLabel,
-            caption: '변동성과 낙폭 기준',
+            caption: viewModel.riskCaption,
           ),
         ];
         return GridView.builder(
@@ -279,72 +277,6 @@ class _PerformanceScoreboardTile extends StatelessWidget {
   }
 }
 
-class _BenchmarkSnapshotStrip extends StatelessWidget {
-  const _BenchmarkSnapshotStrip({required this.viewModel});
-
-  final _InvestmentPerformanceViewModel viewModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final report = viewModel.report.advancedPerformance;
-    return Container(
-      padding: EdgeInsets.all(context.spacing.sm),
-      decoration: BoxDecoration(
-        color: context.colors.neutralSurfaceOverlay.withValues(alpha: 0.56),
-        borderRadius: BorderRadius.circular(context.radius.rMd),
-        border: Border.all(
-          color: context.colors.neutralOutline.withValues(alpha: 0.52),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '참고 벤치마크',
-            style: context.typography.meta.copyWith(
-              color: context.colors.neutralTextMuted,
-              fontWeight: AppFontWeights.semibold,
-            ),
-          ),
-          SizedBox(height: context.spacing.xs),
-          _MetricRow(
-            label: report.benchmarkLabel,
-            value: viewModel.benchmarkReturn.displayText,
-            trailing: viewModel.excessReturn.displayText,
-          ),
-          SizedBox(height: context.spacing.xs),
-          Text(
-            viewModel.benchmarkCaption,
-            style: context.typography.caption.copyWith(
-              color: context.colors.neutralTextMuted,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return MoneyfyBadge(
-      label: label,
-      size: MoneyfyPillSize.md,
-      variant: MoneyfyPillVariant.outline,
-      backgroundColor: context.colors.neutralSurfaceOverlay.withValues(
-        alpha: 0.56,
-      ),
-      borderColor: context.colors.neutralOutline.withValues(alpha: 0.52),
-      textColor: context.colors.neutralTextMuted,
-    );
-  }
-}
-
 class _EvidenceSubtitle extends StatelessWidget {
   const _EvidenceSubtitle(this.text);
 
@@ -371,7 +303,8 @@ class _PerformanceAttributionCard extends StatelessWidget {
     final report = viewModel.report;
     final entries = [
       _AttributionData(label: '실현손익', amount: report.realizedProfit),
-      _AttributionData(label: '미실현손익', amount: report.unrealizedProfit),
+      if (report.unrealizedProfit != null)
+        _AttributionData(label: '미실현손익', amount: report.unrealizedProfit!),
       _AttributionData(label: '배당/이자', amount: report.incomeAmount),
     ];
     final expenseEntries = [
@@ -387,7 +320,10 @@ class _PerformanceAttributionCard extends StatelessWidget {
         children: [
           const _EvidenceSubtitle('순성과를 만든 실현, 평가, 배당/이자, 비용 요인입니다.'),
           SizedBox(height: context.spacing.md),
-          _AttributionInterpretation(entries: entries),
+          if (report.unrealizedProfit == null)
+            Text(report.missingOpeningReason ?? _missingOpening)
+          else
+            _AttributionInterpretation(entries: entries),
           SizedBox(height: context.spacing.md),
           _AttributionComposition(
             entries: entries,
@@ -428,7 +364,7 @@ class _AttributionComposition extends StatelessWidget {
   const _AttributionComposition({required this.entries, required this.total});
 
   final List<_AttributionData> entries;
-  final double total;
+  final double? total;
 
   @override
   Widget build(BuildContext context) {
@@ -457,7 +393,7 @@ class _AttributionComposition extends StatelessWidget {
         SizedBox(height: context.spacing.sm),
         Divider(height: context.spacing.sm),
         SizedBox(height: context.spacing.sm),
-        _AttributionTotalRow(total: total),
+        if (total != null) _AttributionTotalRow(total: total!),
       ],
     );
   }
@@ -467,7 +403,7 @@ class _AttributionCompositionRow extends StatelessWidget {
   const _AttributionCompositionRow({required this.item, required this.total});
 
   final _AttributionData item;
-  final double total;
+  final double? total;
 
   @override
   Widget build(BuildContext context) {
@@ -671,7 +607,7 @@ Widget buildPerformanceAttributionForTesting(Map<String, double> amounts) =>
         for (final entry in amounts.entries)
           _AttributionData(label: entry.key, amount: entry.value),
       ],
-      total: amounts.values.fold(0.0, (sum, amount) => sum + amount),
+      total: amounts.values.fold<double>(0.0, (sum, amount) => sum + amount),
     );
 
 class _PerformanceReconciliationCard extends StatelessWidget {
@@ -707,6 +643,11 @@ class _PerformanceReconciliationCard extends StatelessWidget {
             if (index != rows.length - 1) const Divider(height: 20),
           ],
           const Divider(height: 24),
+          if (report.boundaryFlow != 0)
+            _MetricRow(
+              label: '숨김 자산과의 순이동',
+              value: _formatSignedCurrency(report.boundaryFlow),
+            ),
           _MetricRow(
             label: '외부 입출금 합계',
             value: _formatSignedCurrency(report.externalCashFlowAmount),
@@ -737,6 +678,9 @@ class _DataBasisCard extends StatelessWidget {
     final report = viewModel.report;
     final items = [
       '기간: ${viewModel.rangeLabel}',
+      '현재 숨김 설정을 과거 평가액과 거래에도 적용합니다.',
+      if (report.unrealizedProfit == null)
+        '기초 평가손익을 확인할 수 없는 종목은 기여도에서 제외했습니다.',
       '입출금 보정 수익률과 매수 원금 대비 수익률은 서로 다른 기준입니다.',
       '월별 확정 성과에는 미실현 평가 변화가 포함되지 않습니다.',
       '수수료와 세금은 종목별로 배분하지 않고 전체 비용으로 표시합니다.',
@@ -950,7 +894,7 @@ class _HoldingContributionCard extends StatelessWidget {
   });
 
   final List<_HoldingPerformance> items;
-  final double totalPerformanceBasis;
+  final double? totalPerformanceBasis;
   final _HoldingFilterMode filterMode;
   final _HoldingSortMode sortMode;
   final ValueChanged<_HoldingFilterMode> onFilterModeChanged;
@@ -967,7 +911,9 @@ class _HoldingContributionCard extends StatelessWidget {
             const _EvidenceSubtitle('상위와 하위 기여 종목을 기준으로 판단 근거를 확인합니다.'),
             SizedBox(height: context.spacing.md),
             Text(
-              '분석할 투자 거래가 아직 없습니다.',
+              totalPerformanceBasis == null
+                  ? _missingOpening
+                  : '분석할 투자 거래가 아직 없습니다.',
               style: context.typography.meta.copyWith(
                 color: context.colors.neutralTextMuted,
               ),
@@ -1057,7 +1003,7 @@ class _HoldingContributionRow extends StatelessWidget {
   });
 
   final _HoldingPerformance item;
-  final double totalPerformanceBasis;
+  final double? totalPerformanceBasis;
 
   @override
   Widget build(BuildContext context) {
@@ -1246,16 +1192,18 @@ class _MetricRow extends StatelessWidget {
   }
 }
 
-Future<double> loadMonthInvestmentPerformance(
+Future<double?> loadMonthInvestmentPerformance(
   AppDatabase db,
   DateTime today,
-  List<AssetItem> assets,
-) async {
+  List<AssetItem> assets, {
+  Future<double?> Function(HoldingItem, DateTime)? historicalClose,
+}) async {
   final report = await _loadInvestmentPerformanceReport(
     _PerformanceDateRange.monthToDate(today),
     database: db,
     loadedAssets: assets,
     includeBenchmarks: false,
+    historicalClose: historicalClose,
   );
   return report.pureInvestmentPerformance;
 }
@@ -1265,6 +1213,7 @@ Future<_InvestmentPerformanceReport> _loadInvestmentPerformanceReport(
   bool includeBenchmarks = true,
   AppDatabase? database,
   List<AssetItem>? loadedAssets,
+  Future<double?> Function(HoldingItem, DateTime)? historicalClose,
 }) async {
   final db = database ?? AppDatabase.instance;
   final assets = loadedAssets ?? await db.fetchAssets();
@@ -1278,9 +1227,18 @@ Future<_InvestmentPerformanceReport> _loadInvestmentPerformanceReport(
   final ledgerMonthlyPerformanceByCurrency = await db
       .fetchLedgerMonthlyPerformanceByCurrency(from: range.from, to: range.to);
   final usdKrwRate = await db.fetchLatestExchangeRate() ?? 1.0;
-  final reconciliationSnapshots = await _loadReconciliationSnapshots(db, range);
-  final baselineUnrealizedByHoldingId =
-      await _fetchBaselineUnrealizedProfitByHoldingId(db, range.from);
+  final snapshots = includeBenchmarks
+      ? await loadInvestmentPeriodSnapshots(
+          db,
+          from: range.from,
+          to: range.to == null ? null : _dateKey(range.to!),
+          assets: assets,
+        )
+      : const <DailyPortfolioSnapshot>[];
+  final boundaryFlows = includeBenchmarks && _hasHiddenAssets(assets)
+      ? await db.fetchVisibilityBoundaryFlows(from: range.from, to: range.to)
+      : const <String, double>{};
+
   final holdings = assets
       .where((asset) => !asset.isHidden && asset.assetType != '현금')
       .expand((asset) => asset.holdings)
@@ -1295,20 +1253,88 @@ Future<_InvestmentPerformanceReport> _loadInvestmentPerformanceReport(
       )
       .toList(growable: false);
 
-  final items =
-      holdings
-          .map(
-            (holding) => _analyzeHoldingPerformance(
-              holding,
-              ledgerPerformanceByHoldingId[holding.id],
-              baselineUnrealizedProfit:
-                  baselineUnrealizedByHoldingId[holding.id],
-            ),
-          )
-          .toList()
-        ..sort((a, b) => b.totalPerformance.compareTo(a.totalPerformance));
+  final from = range.from;
+  final baselineDate = from == null
+      ? null
+      : _dateKey(DateTime(from.year, from.month, from.day - 1));
+  final openingProfits = await _fetchBaselineUnrealizedProfitByHoldingId(
+    db,
+    baselineDate,
+    holdings,
+  );
+  final items = <_HoldingPerformance>[];
+  final missingNames = <String>[];
+  Map<int, LedgerHoldingPerformanceRecord>? openingLedger;
+  DailyPortfolioSnapshot? baselineSnapshot;
+  var checkedBaseline = false;
+  for (final holding in holdings) {
+    final ledger = ledgerPerformanceByHoldingId[holding.id];
+    final startedEmpty =
+        ledger != null &&
+        (holding.quantity - ledger.quantity).abs() <=
+            holding.quantity.abs() * 1e-12;
+    var openingProfit = range.from == null
+        ? 0.0
+        : openingProfits[holding.id] ?? (startedEmpty ? 0.0 : null);
+    if (openingProfit == null && baselineDate != null) {
+      if (!checkedBaseline) {
+        baselineSnapshot = await db.fetchPortfolioSnapshotByDate(baselineDate);
+        checkedBaseline = true;
+      }
+      if (baselineSnapshot != null) {
+        final day = DateTime.parse('${baselineDate}T00:00:00Z');
+        openingLedger ??= await db.fetchLedgerHoldingPerformanceByHoldingId(
+          to: day,
+        );
+        final position = openingLedger[holding.id];
+        final quantity = holding.quantity - (ledger?.quantity ?? 0);
+        final fx = holding.currencyCode == 'USD'
+            ? baselineSnapshot.exchangeRate
+            : 1.0;
+        if (position != null &&
+            quantity > 0 &&
+            position.remainingCost > 0 &&
+            fx.isFinite &&
+            fx > 0 &&
+            (position.quantity - quantity).abs() <= quantity * 1e-10) {
+          final price = await (historicalClose ?? _historicalClose)(
+            holding,
+            day,
+          );
+          if (price != null && price.isFinite && price > 0) {
+            openingProfit =
+                position.quantity * price * fx - position.remainingCost;
+          }
+        }
+      }
+    }
+    if (openingProfit == null) {
+      missingNames.add(holding.name);
+      continue;
+    }
+    items.add(
+      _analyzeHoldingPerformance(
+        holding,
+        ledger,
+        baselineUnrealizedProfit: openingProfit,
+      ),
+    );
+  }
+  items.sort((a, b) => b.totalPerformance.compareTo(a.totalPerformance));
 
+  String? missingReason;
+  if (missingNames.isNotEmpty && baselineDate != null) {
+    final date = baselineDate.replaceAll('-', '.');
+    final additional = missingNames.length - 1;
+    final names = additional == 0
+        ? missingNames.first
+        : '${missingNames.first} 외 $additional개';
+    missingReason = baselineSnapshot == null
+        ? '$date 기초 스냅샷 없음'
+        : '$date $names 기초 평가 확인 불가';
+  }
   return _InvestmentPerformanceReport(
+    missingOpeningReason: missingReason,
     holdings: items,
     monthlyPerformance: _mergeMonthlyPerformanceAsKrw(
       ledgerMonthlyPerformanceByCurrency,
@@ -1319,10 +1345,9 @@ Future<_InvestmentPerformanceReport> _loadInvestmentPerformanceReport(
       usdKrwRate,
       (record) => record.realizedPnl,
     ),
-    unrealizedProfit: items.fold<double>(
-      0,
-      (sum, item) => sum + item.unrealizedProfit,
-    ),
+    unrealizedProfit: missingNames.isNotEmpty
+        ? null
+        : items.fold<double>(0, (sum, item) => sum + item.unrealizedProfit),
     incomeAmount: _sumLedgerPortfolioFieldAsKrw(
       ledgerPortfolioPerformanceByCurrency,
       usdKrwRate,
@@ -1374,88 +1399,133 @@ Future<_InvestmentPerformanceReport> _loadInvestmentPerformanceReport(
       (record) => record.sellAmount,
     ),
     advancedPerformance: includeBenchmarks
-        ? await _loadAdvancedPerformanceReport(db, range)
+        ? await _loadAdvancedPerformanceReport(db, snapshots, boundaryFlows)
         : const _AdvancedPerformanceReport.empty(),
-    startSnapshot: reconciliationSnapshots.start,
-    endSnapshot: reconciliationSnapshots.end,
+    startSnapshot: snapshots.firstOrNull,
+    endSnapshot: snapshots.lastOrNull,
+    boundaryFlow: boundaryFlows.values.fold<double>(
+      0,
+      (sum, flow) => sum + flow,
+    ),
   );
+}
+
+Future<List<DailyPortfolioSnapshot>> loadInvestmentPeriodSnapshots(
+  AppDatabase db, {
+  DateTime? from,
+  String? to,
+  List<AssetItem>? assets,
+}) async {
+  final snapshots = await db.fetchAllPortfolioSnapshots(
+    from: from == null
+        ? null
+        : _dateKey(DateTime(from.year, from.month, from.day - 1)),
+    to: to,
+  );
+  final currentAssets = assets ?? await db.fetchAssets();
+  if (!_hasHiddenAssets(currentAssets)) return snapshots;
+  final visibility = SnapshotVisibility(currentAssets);
+  final result = <DailyPortfolioSnapshot>[];
+  // Keep date and ID lists within SQLite's bound-parameter limit.
+  for (var offset = 0; offset < snapshots.length; offset += 400) {
+    final batch = snapshots.skip(offset).take(400);
+    final dates = batch.map((s) => s.snapshotDate).toList();
+    final (items, holdings, cash) = await (
+      db.fetchPortfolioSnapshotItemsByDates(dates),
+      db.fetchPortfolioSnapshotHoldingItemsByDates(dates),
+      db.fetchPortfolioSnapshotCashAccountsByDates(dates),
+    ).wait;
+    final groups = _bySnapshot(items, (row) => row.snapshotId);
+    final positions = _bySnapshot(holdings, (row) => row.snapshotId);
+    final accounts = _bySnapshot(cash, (row) => row.snapshotId);
+    for (final snapshot in batch) {
+      final rows = groups[snapshot.id];
+      if (rows == null) continue;
+      final displayed = visibility.buildItems(
+        snapshot: snapshot,
+        items: rows,
+        holdings: positions[snapshot.id] ?? const [],
+        cashAccounts: accounts[snapshot.id] ?? const [],
+      );
+      if (displayed.any((item) => !item.hasVisibleTotal)) continue;
+      final purchase = displayed.fold<double>(
+        0,
+        (v, item) => v + item.totalPurchaseAmount,
+      );
+      final value = displayed.fold<double>(
+        0,
+        (v, item) => v + item.totalValuationAmount,
+      );
+      result.add(
+        snapshot.copyWith(
+          totalPurchaseAmount: purchase,
+          totalValuationAmount: value,
+          profitAmount: value - purchase,
+          profitRate: purchase == 0 ? 0 : (value - purchase) / purchase * 100,
+        ),
+      );
+    }
+  }
+  return result;
+}
+
+bool _hasHiddenAssets(List<AssetItem> assets) => assets.any(
+  (asset) =>
+      asset.isHidden || asset.holdings.any((holding) => holding.isHidden),
+);
+
+Map<int, List<T>> _bySnapshot<T>(List<T> rows, int Function(T) id) {
+  final grouped = <int, List<T>>{};
+  for (final row in rows) {
+    (grouped[id(row)] ??= []).add(row);
+  }
+  return grouped;
 }
 
 Future<_AdvancedPerformanceReport> _loadAdvancedPerformanceReport(
   AppDatabase db,
-  _PerformanceDateRange range,
+  List<DailyPortfolioSnapshot> snapshots,
+  Map<String, double> boundaryFlows,
 ) async {
-  final from = range.from == null ? null : _dateKey(range.from!);
-  final to = range.to == null ? null : _dateKey(range.to!);
-
-  await db.rebuildPortfolioDailyReturns(from: from, to: to);
-  final returnRows = await db.fetchPortfolioDailyReturns(from: from, to: to);
-  final dailyReturns = returnRows
-      .map((r) => r.dailyReturn)
-      .whereType<double>()
-      .toList();
-  final snapshots = await db.fetchAllPortfolioSnapshots(from: from, to: to);
-  final metrics = await loadPortfolioPerformanceMetrics(db, snapshots);
-  final drawdown = metrics.drawdown;
-  final benchmarkFrom =
-      from ?? (returnRows.isEmpty ? null : returnRows.first.returnDate);
-  final benchmarkTo =
-      to ?? (returnRows.isEmpty ? null : returnRows.last.returnDate);
-  if (benchmarkFrom != null && benchmarkTo != null) {
-    await BenchmarkPriceService.instance.ensureBenchmarkPrices(
-      benchmarkCode: _defaultBenchmarkCode,
-      from: benchmarkFrom,
-      to: benchmarkTo,
-    );
+  final flows = snapshots.length < 2
+      ? <String, double>{}
+      : await db.fetchExternalCashFlowKrwByDate(
+          from: snapshots.first.snapshotDate,
+          to: snapshots.last.snapshotDate,
+          visibleOnly: true,
+        );
+  for (final entry in boundaryFlows.entries) {
+    flows[entry.key] = (flows[entry.key] ?? 0) + entry.value;
   }
-  final benchmarkComparison = await db.compareBenchmarkPeriodReturn(
-    benchmarkCode: _defaultBenchmarkCode,
-    from: from,
-    to: to,
-  );
+  final metrics = calculatePortfolioPerformanceMetrics(snapshots, flows);
+  final drawdown = metrics.drawdown;
+  final benchmarkComparison = metrics.periodReturn == null
+      ? null
+      : await BenchmarkPriceService.instance.compareObservedPeriod(
+          benchmarkCode: _defaultBenchmarkCode,
+          from: snapshots.first.snapshotDate,
+          to: snapshots.last.snapshotDate,
+          portfolioReturn: metrics.periodReturn!,
+        );
   return _AdvancedPerformanceReport(
     benchmarkCode: _defaultBenchmarkCode,
     benchmarkLabel: _defaultBenchmarkLabel,
-    periodReturn: calculateCumulativeReturn(dailyReturns),
+    observedDates: snapshots.length < 2
+        ? null
+        : '${snapshots.first.snapshotDate} ~ ${snapshots.last.snapshotDate}',
+    periodReturn: metrics.periodReturn,
     benchmarkReturn: benchmarkComparison?.benchmarkPeriodReturn,
     excessReturn: benchmarkComparison?.excessReturn,
-    dailyReturnCount: dailyReturns.length,
+    dailyReturnCount: metrics.dailyReturnCount,
     annualizedVolatility: metrics.annualizedVolatility,
     maxDrawdown: drawdown == null ? null : drawdown.percent / 100,
   );
 }
 
-Future<_ReconciliationSnapshots> _loadReconciliationSnapshots(
-  AppDatabase db,
-  _PerformanceDateRange range,
-) async {
-  if (range.from == null && range.to == null) {
-    final snapshots = await db.fetchAllPortfolioSnapshots();
-    if (snapshots.length < 2) return const _ReconciliationSnapshots();
-    return _ReconciliationSnapshots(
-      start: snapshots.first,
-      end: snapshots.last,
-    );
-  }
-
-  final fromKey = range.from == null ? null : _dateKey(range.from!);
-  final toKey = range.to == null ? null : _dateKey(range.to!);
-  final start = fromKey == null
-      ? null
-      : await db.fetchPreviousPortfolioSnapshot(fromKey);
-  final end = toKey == null
-      ? null
-      : await db.fetchPreviousPortfolioSnapshot(toKey);
-  if (start == null || end == null || start.snapshotDate == end.snapshotDate) {
-    return _ReconciliationSnapshots(start: start, end: end);
-  }
-  return _ReconciliationSnapshots(start: start, end: end);
-}
-
 _HoldingPerformance _analyzeHoldingPerformance(
   HoldingItem holding,
   LedgerHoldingPerformanceRecord? ledgerPerformance, {
-  double? baselineUnrealizedProfit,
+  required double baselineUnrealizedProfit,
 }) {
   final realizedProfit = _toKrw(
     ledgerPerformance?.realizedPnl ?? 0,
@@ -1495,23 +1565,39 @@ _HoldingPerformance _analyzeHoldingPerformance(
   );
 }
 
+Future<double?> _historicalClose(HoldingItem holding, DateTime day) async {
+  try {
+    final closes = await MarketDataService.instance.fetchDailyCloses(
+      holding,
+      from: day,
+      through: day,
+    );
+    return closes.where((close) => close.date == day).singleOrNull?.price;
+  } on Exception {
+    return null;
+  } on StateError {
+    return null;
+  }
+}
+
 Future<Map<int, double>> _fetchBaselineUnrealizedProfitByHoldingId(
   AppDatabase db,
-  DateTime? from,
+  String? baselineDate,
+  List<HoldingItem> holdings,
 ) async {
-  if (from == null) return const {};
-
-  final baselineSnapshot = await db.fetchPreviousPortfolioSnapshot(
-    _dateKey(from),
-  );
-  if (baselineSnapshot == null) return const {};
-
+  if (baselineDate == null) return const {};
   final rows = await db.fetchPortfolioSnapshotHoldingItemsByDates([
-    baselineSnapshot.snapshotDate,
+    baselineDate,
   ]);
+  final idsByClient = {
+    for (final h in holdings)
+      if (h.clientId?.isNotEmpty == true) h.clientId!: h.id,
+  };
   final result = <int, double>{};
   for (final row in rows) {
-    final holdingId = row.holdingId;
+    final holdingId = row.holdingClientId?.isNotEmpty == true
+        ? idsByClient[row.holdingClientId]
+        : row.holdingId;
     if (holdingId == null) continue;
     result[holdingId] = (result[holdingId] ?? 0) + row.profitAmount;
   }
@@ -1521,9 +1607,9 @@ Future<Map<int, double>> _fetchBaselineUnrealizedProfitByHoldingId(
 @visibleForTesting
 double calculatePeriodUnrealizedProfit({
   required double currentUnrealizedProfit,
-  double? baselineUnrealizedProfit,
+  required double baselineUnrealizedProfit,
 }) {
-  return currentUnrealizedProfit - (baselineUnrealizedProfit ?? 0);
+  return currentUnrealizedProfit - baselineUnrealizedProfit;
 }
 
 @visibleForTesting
@@ -1542,6 +1628,7 @@ String _dateKey(DateTime date) {
 
 class _InvestmentPerformanceReport {
   const _InvestmentPerformanceReport({
+    required this.missingOpeningReason,
     required this.holdings,
     required this.monthlyPerformance,
     required this.advancedPerformance,
@@ -1557,16 +1644,18 @@ class _InvestmentPerformanceReport {
     required this.internalCashMovementAmount,
     required this.buyAmount,
     required this.sellAmount,
+    required this.boundaryFlow,
     required this.startSnapshot,
     required this.endSnapshot,
   });
 
   const _InvestmentPerformanceReport.empty()
-    : holdings = const [],
+    : missingOpeningReason = null,
+      holdings = const [],
       monthlyPerformance = const [],
       advancedPerformance = const _AdvancedPerformanceReport.empty(),
       realizedProfit = 0,
-      unrealizedProfit = 0,
+      unrealizedProfit = null,
       incomeAmount = 0,
       feeAmount = 0,
       taxAmount = 0,
@@ -1577,14 +1666,16 @@ class _InvestmentPerformanceReport {
       internalCashMovementAmount = 0,
       buyAmount = 0,
       sellAmount = 0,
+      boundaryFlow = 0,
       startSnapshot = null,
       endSnapshot = null;
 
+  final String? missingOpeningReason;
   final List<_HoldingPerformance> holdings;
   final List<_MonthlyPerformance> monthlyPerformance;
   final _AdvancedPerformanceReport advancedPerformance;
   final double realizedProfit;
-  final double unrealizedProfit;
+  final double? unrealizedProfit;
   final double incomeAmount;
   final double feeAmount;
   final double taxAmount;
@@ -1595,20 +1686,19 @@ class _InvestmentPerformanceReport {
   final double internalCashMovementAmount;
   final double buyAmount;
   final double sellAmount;
+  final double boundaryFlow;
   final DailyPortfolioSnapshot? startSnapshot;
   final DailyPortfolioSnapshot? endSnapshot;
 
   double get pureRealizedPerformance =>
       realizedProfit + incomeAmount - feeAmount - taxAmount;
 
-  double get pureInvestmentPerformance =>
-      pureRealizedPerformance + unrealizedProfit;
+  double? get pureInvestmentPerformance => unrealizedProfit == null
+      ? null
+      : pureRealizedPerformance + unrealizedProfit!;
 
   double? get pureRealizedPerformanceRate =>
       calculatePerformanceRate(pureRealizedPerformance, buyAmount);
-
-  double? get pureInvestmentPerformanceRate =>
-      calculatePerformanceRate(pureInvestmentPerformance, buyAmount);
 
   double get totalExpenseAmount => feeAmount + taxAmount;
 
@@ -1622,6 +1712,7 @@ class _InvestmentPerformanceReport {
 
 class _AdvancedPerformanceReport {
   const _AdvancedPerformanceReport({
+    required this.observedDates,
     required this.benchmarkCode,
     required this.benchmarkLabel,
     required this.periodReturn,
@@ -1633,7 +1724,8 @@ class _AdvancedPerformanceReport {
   });
 
   const _AdvancedPerformanceReport.empty()
-    : benchmarkCode = _defaultBenchmarkCode,
+    : observedDates = null,
+      benchmarkCode = _defaultBenchmarkCode,
       benchmarkLabel = _defaultBenchmarkLabel,
       periodReturn = null,
       benchmarkReturn = null,
@@ -1642,6 +1734,7 @@ class _AdvancedPerformanceReport {
       annualizedVolatility = null,
       maxDrawdown = null;
 
+  final String? observedDates;
   final String benchmarkCode;
   final String benchmarkLabel;
   final double? periodReturn;
@@ -1926,8 +2019,8 @@ List<_HoldingPerformance> _sortHoldingPerformance(
   return sorted;
 }
 
-String? _formatContribution(double amount, double basis) {
-  if (basis.abs() < 0.000001) return null;
+String? _formatContribution(double amount, double? basis) {
+  if (basis == null || basis.abs() < 0.000001) return null;
   final percent = amount / basis * 100;
   return '${percent.toStringAsFixed(1)}%';
 }
@@ -2033,20 +2126,6 @@ class _InvestmentPerformanceViewModel {
 
   String get rangeLabel => selectedRange.label;
 
-  String get performanceStatusLabel => switch (judgment.performanceStatus) {
-    PerformanceStatus.good => '양호',
-    PerformanceStatus.neutral => '보통',
-    PerformanceStatus.caution => '주의',
-    PerformanceStatus.unavailable => '계산 불가',
-  };
-
-  String get benchmarkStatusLabel => switch (judgment.benchmarkDeltaStatus) {
-    BenchmarkDeltaStatus.outperforming => '시장 대비 우위',
-    BenchmarkDeltaStatus.similar => '시장과 유사',
-    BenchmarkDeltaStatus.lagging => '시장 대비 열위',
-    BenchmarkDeltaStatus.unavailable => '비교 불가',
-  };
-
   String get riskStatusLabel => switch (judgment.riskStatus) {
     RiskStatus.low => '낮음',
     RiskStatus.normal => '보통',
@@ -2054,22 +2133,21 @@ class _InvestmentPerformanceViewModel {
     RiskStatus.unavailable => '계산 불가',
   };
 
-  String get periodCaption {
-    if (!periodReturn.isAvailable) return periodReturn.reasonText!;
-    return rangeLabel;
-  }
-
-  String get excessCaption {
-    if (!excessReturn.isAvailable) return excessReturn.reasonText!;
-    return benchmarkStatusLabel;
-  }
-
-  String get benchmarkCaption {
-    if (!benchmarkReturn.isAvailable) return benchmarkReturn.reasonText!;
-    if (!excessReturn.isAvailable) {
-      return '포트폴리오 수익률 데이터가 부족해 벤치마크 참고 수익률만 표시합니다.';
+  String get riskCaption {
+    final metrics = report.advancedPerformance;
+    if (metrics.dailyReturnCount < minimumRiskObservationCount) {
+      return '일간 수익률 ${metrics.dailyReturnCount}/$minimumRiskObservationCount개';
     }
-    return '벤치마크는 시장 전체를 대표하지 않는 참고 기준입니다.';
+    final volatility = metrics.annualizedVolatility;
+    final drawdown = metrics.maxDrawdown;
+    if (volatility == null || drawdown == null) return '변동성·낙폭 자료 부족';
+    final elevated = judgment.riskStatus == RiskStatus.elevated;
+    return [
+      if (!elevated || volatility >= elevatedVolatilityThreshold)
+        '연환산 변동성 ${(volatility * 100).toStringAsFixed(1)}%',
+      if (!elevated || drawdown <= elevatedDrawdownThreshold)
+        '최대 낙폭 ${(drawdown * 100).toStringAsFixed(1)}%',
+    ].join('\n');
   }
 }
 
@@ -2121,6 +2199,15 @@ class _ReconciliationState {
   const _ReconciliationState({required this.rows, required this.caption});
 
   factory _ReconciliationState.fromReport(_InvestmentPerformanceReport report) {
+    if (report.pureInvestmentPerformance == null) {
+      return _ReconciliationState(
+        rows: const [],
+        caption: report.missingOpeningReason ?? _missingOpening,
+      );
+    }
+    final explainedLabel = report.boundaryFlow == 0
+        ? '성과 + 외부 입출금'
+        : '성과 + 외부 입출금 + 표시 범위 간 이동';
     final start = report.startSnapshot;
     final end = report.endSnapshot;
     if (start != null &&
@@ -2128,7 +2215,9 @@ class _ReconciliationState {
         start.snapshotDate != end.snapshotDate) {
       final assetChange = end.totalValuationAmount - start.totalValuationAmount;
       final explainedChange =
-          report.pureInvestmentPerformance + report.externalCashFlowAmount;
+          report.pureInvestmentPerformance! +
+          report.externalCashFlowAmount +
+          report.boundaryFlow;
       final difference = assetChange - explainedChange;
       return _ReconciliationState(
         rows: [
@@ -2145,7 +2234,7 @@ class _ReconciliationState {
             signed: false,
           ),
           _ReconciliationRow(label: '총자산 변화', value: assetChange),
-          _ReconciliationRow(label: '성과 + 외부 입출금', value: explainedChange),
+          _ReconciliationRow(label: explainedLabel, value: explainedChange),
           _ReconciliationRow(label: '차이', value: difference),
         ],
         caption: '스냅샷 기준 총자산 변화와 성과/현금흐름을 연결했습니다.',
@@ -2156,16 +2245,18 @@ class _ReconciliationState {
       rows: [
         _ReconciliationRow(
           label: '순 투자성과',
-          value: report.pureInvestmentPerformance,
+          value: report.pureInvestmentPerformance!,
         ),
         _ReconciliationRow(
           label: '외부 입출금',
           value: report.externalCashFlowAmount,
         ),
         _ReconciliationRow(
-          label: '성과 + 외부 입출금',
+          label: explainedLabel,
           value:
-              report.pureInvestmentPerformance + report.externalCashFlowAmount,
+              report.pureInvestmentPerformance! +
+              report.externalCashFlowAmount +
+              report.boundaryFlow,
         ),
       ],
       caption: _MetricUnavailableReason.snapshotMissing.label,
@@ -2193,13 +2284,7 @@ class _ReconciliationRow {
       signed ? _formatSignedCurrency(value) : _formatCurrency(value);
 }
 
-class _ReconciliationSnapshots {
-  const _ReconciliationSnapshots({this.start, this.end});
-
-  final DailyPortfolioSnapshot? start;
-  final DailyPortfolioSnapshot? end;
-}
-
+const _missingOpening = '기초 데이터 부족';
 const String _defaultBenchmarkCode = 'SP500';
 const String _defaultBenchmarkLabel = 'S&P 500';
 

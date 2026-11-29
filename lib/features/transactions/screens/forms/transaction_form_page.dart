@@ -897,24 +897,6 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     ];
   }
 
-  String _investmentLineActionLabel(String type) {
-    return switch (type) {
-      '매수' => 'buy',
-      '매도' => 'sell',
-      '배당' => 'dividend',
-      '이자' => 'interest',
-      _ => 'adjustment',
-    };
-  }
-
-  String _investmentEventKindLabel(String type) {
-    return switch (type) {
-      '매수' || '매도' => 'trade',
-      '배당' || '이자' => 'income',
-      _ => 'adjustment',
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<List<AssetItem>>(
@@ -980,7 +962,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
           children: [
             if (!widget.assetBuyMode && fixed == null)
               MoneyfyFormSection(
-                title: '원장 이벤트',
+                title: '거래 설정',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1245,16 +1227,13 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                     ),
                   MoneyfyLedgerPreview(
                     rows: [
+                      if (fixed == null)
+                        MoneyfyLedgerPreviewRow(
+                          label: '거래 유형',
+                          value: transactionType,
+                        ),
                       MoneyfyLedgerPreviewRow(
-                        label: 'event.kind',
-                        value: _investmentEventKindLabel(transactionType),
-                      ),
-                      MoneyfyLedgerPreviewRow(
-                        label: 'line.action',
-                        value: _investmentLineActionLabel(transactionType),
-                      ),
-                      MoneyfyLedgerPreviewRow(
-                        label: 'line.holding',
+                        label: '종목',
                         value: targetHoldingLabel,
                       ),
                       MoneyfyLedgerPreviewRow(

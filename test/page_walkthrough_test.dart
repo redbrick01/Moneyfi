@@ -478,7 +478,9 @@ void main() {
     expect(find.text('성과 스코어보드'), findsWidgets);
     expect(find.text('순 투자성과'), findsWidgets);
     expect(find.text('수익률'), findsWidgets);
-    expect(find.text('벤치마크 대비'), findsWidgets);
+    expect(find.text('S&P 500 대비'), findsOneWidget);
+    expect(find.text('참고 벤치마크'), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, '올해').hitTestable(), findsOneWidget);
     expect(find.text('리스크'), findsWidgets);
     expect(find.text('성과 구성'), findsWidgets);
     expect(find.text('자산 변화 대조'), findsWidgets);

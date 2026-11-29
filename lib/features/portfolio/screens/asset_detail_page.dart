@@ -615,9 +615,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
           final dailyDisplayValue = hasDailyComparison
               ? _formatSignedCurrency(dailyProfit)
               : '-';
-          final isCashAssetGroup =
-              item.displayName == '현금' ||
-              (investmentHoldings.isEmpty && cashLikeHoldings.isNotEmpty);
+          final isCashAssetGroup = item.assetType == '현금';
 
           return SafeArea(
             child: AppRefreshIndicator(
@@ -838,15 +836,13 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                     SizedBox(
                       height: context.spacing.md + context.spacing.xs / 2,
                     ),
-                    if (!isCashAssetGroup || item.assetType == '코인') ...[
+                    if (!isCashAssetGroup) ...[
                       PortfolioInstrumentSearch(
                         assetType: item.assetType,
                         assets: [item],
                         onHoldingClosed: _reloadDetail,
                       ),
                       SizedBox(height: context.spacing.md),
-                    ],
-                    if (!isCashAssetGroup) ...[
                       _DetailSection(
                         title: '보유 정보',
                         wrapBodyWithInnerCard: false,

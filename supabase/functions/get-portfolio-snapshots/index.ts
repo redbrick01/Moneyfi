@@ -1,3 +1,4 @@
+import { replaySnapshotBuys } from "../_shared/snapshot_buy_replay.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { authenticateUser } from "../_shared/auth.ts";
 
@@ -139,6 +140,7 @@ Deno.serve(async (req) => {
     );
 
     if (body?.mode === "manifest") {
+      await replaySnapshotBuys(supabase, targetUserId, req.headers.get("Authorization")!);
       const { data, error } = await supabase.rpc("portfolio_snapshot_manifest", { p_user_id: targetUserId });
       if (error) throw new Error(error.message);
       return Response.json({ ok: true, user_id: targetUserId, revisions: data });
