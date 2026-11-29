@@ -75,17 +75,16 @@ Deno.serve(async (req) => {
       loadSyncRows(supabase, "assets", userId, () => supabase
         .from("assets")
         .select(
-          "id, client_id, last_modified_at, asset_type, title, alias, currency_code, value, change, icon_code_point, quantity_label, quantity_value, average_label, average_value, note, sort_order",
+          "id, client_id, last_modified_at, deleted_at, asset_type, title, alias, currency_code, value, change, icon_code_point, quantity_label, quantity_value, average_label, average_value, note, sort_order",
           { count: "exact" },
         )
         .eq("user_id", userId)
-        .is("deleted_at", null)
         .order("sort_order", { ascending: true })
         .order("id", { ascending: true })),
       loadSyncRows(supabase, "holdings", userId, () => supabase
         .from("holdings_with_quote_checks")
         .select(
-          "id, client_id, last_modified_at, asset_id, currency_code, market_updated_at:quote_checked_at, exchange_code, name, symbol, quantity, average_price, average_price_source, average_price_krw, average_purchase_fx_rate, cost_basis_krw, current_price, note, sort_order",
+          "id, client_id, last_modified_at, asset_id, instrument_asset_type, currency_code, market_updated_at:quote_checked_at, exchange_code, name, symbol, quantity, average_price, average_price_source, average_price_krw, average_purchase_fx_rate, cost_basis_krw, current_price, note, sort_order",
           { count: "exact" },
         )
         .eq("user_id", userId)
@@ -105,7 +104,7 @@ Deno.serve(async (req) => {
       loadSyncRows(supabase, "transaction_events", userId, () => supabase
         .from("transaction_events")
         .select(
-          "id, client_id, last_modified_at, occurred_at, kind, title, memo, source, flow_category, legacy_source_table, legacy_source_id, sort_order",
+          "id, client_id, last_modified_at, occurred_at, kind, related_move_client_id, title, memo, source, flow_category, legacy_source_table, legacy_source_id, sort_order",
           { count: "exact" },
         )
         .eq("user_id", userId)
@@ -131,6 +130,7 @@ Deno.serve(async (req) => {
       last_modified_at: row.last_modified_at == null
         ? null
         : String(row.last_modified_at),
+      deleted_at: row.deleted_at == null ? null : String(row.deleted_at),
       asset_type: String(row.asset_type ?? "주식"),
       title: String(row.title ?? ""),
       alias: String(row.alias ?? ""),
@@ -162,6 +162,7 @@ Deno.serve(async (req) => {
         : String(row.last_modified_at),
       asset_client_id:
         assetClientByServerId.get(parseNumber(row.asset_id, -1)) ?? null,
+      instrument_asset_type: row.instrument_asset_type ?? null,
       currency_code: String(row.currency_code ?? "KRW"),
       market_updated_at: row.market_updated_at == null
         ? null
@@ -222,6 +223,7 @@ Deno.serve(async (req) => {
         : String(row.last_modified_at),
       occurred_at: String(row.occurred_at ?? ""),
       kind: String(row.kind ?? ""),
+      related_move_client_id: row.related_move_client_id ?? null,
       title: String(row.title ?? ""),
       memo: String(row.memo ?? ""),
       source: String(row.source ?? "manual"),
@@ -283,12 +285,20 @@ Deno.serve(async (req) => {
       sort_order: parseNumber(row.sort_order),
     }));
 
+    const referencedAssetClientIds = new Set(
+      transactionLineRows.filter((row) => row.holding_client_id != null)
+        .map((row) => row.asset_client_id),
+    );
+
     return jsonResponse({
       ok: true,
       payload_version: 4,
       schema_mode: "ledger_only_delta",
       user_id: userId,
-      assets: assetRows,
+      assets: assetRows.filter((row) => row.deleted_at == null),
+      historical_assets: assetRows.filter((row) =>
+        row.deleted_at != null && referencedAssetClientIds.has(row.client_id)
+      ),
       holdings: holdingRows,
       cash_accounts: cashAccountRows,
       transaction_events: transactionEventRows,

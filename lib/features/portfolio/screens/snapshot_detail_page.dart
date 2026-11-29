@@ -602,7 +602,7 @@ class _SnapshotAssetTransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return TransactionRow(
       typeLabel: transaction.type,
-      title: transaction.name,
+      title: transaction.holdingName,
       subtitle: '',
       showSubtitle: false,
       amountText: transaction.amount,
@@ -619,7 +619,7 @@ class _SnapshotCashTransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return TransactionRow(
       typeLabel: transaction.type,
-      title: transaction.name,
+      title: transaction.cashAccountName,
       subtitle: '',
       showSubtitle: false,
       amountText: _formatSnapshotMoney(

@@ -341,6 +341,12 @@ async function preserveUsdHoldingCurrencyBasis(
   }
 
   const preserved: PreserveSummary[] = [];
+  const basisFields = [
+    "average_price_source",
+    "average_price_krw",
+    "average_purchase_fx_rate",
+    "cost_basis_krw",
+  ];
   const mergedRows = rows.map((row) => {
     const clientId = asClientId(row["client_id"]);
     if (!clientId) return row;
@@ -350,16 +356,15 @@ async function preserveUsdHoldingCurrencyBasis(
     const currentCurrency = String(current["currency_code"] ?? "");
     if (incomingCurrency !== "USD" && currentCurrency !== "USD") return row;
 
+    // A closed position sends explicit zeroes. The atomic RPC validates them
+    // against the ledger, including the outgoing leg of a full merge.
+    if (["quantity", ...basisFields].every((field) =>
+      asFiniteNumber(row[field]) === 0
+    )) return row;
+
     const merged = { ...row };
     const fields: string[] = [];
-    for (
-      const field of [
-        "average_price_source",
-        "average_price_krw",
-        "average_purchase_fx_rate",
-        "cost_basis_krw",
-      ]
-    ) {
+    for (const field of basisFields) {
       if (shouldPreservePositiveServerValue(merged[field], current[field])) {
         merged[field] = current[field];
         fields.push(field);
@@ -996,6 +1001,7 @@ Deno.serve(async (req) => {
             "last_modified_at",
             "asset_id",
             "deleted_at",
+            "instrument_asset_type",
             "currency_code",
             "market_updated_at",
             "exchange_code",
@@ -1059,6 +1065,7 @@ Deno.serve(async (req) => {
           "deleted_at",
           "occurred_at",
           "kind",
+          "related_move_client_id",
           "title",
           "memo",
           "source",

@@ -11,6 +11,8 @@ import 'package:moneyfy/features/portfolio/screens/asset_detail_page.dart';
 import 'package:moneyfy/features/portfolio/screens/holding_detail_page.dart';
 import 'package:moneyfy/features/portfolio/services/market_instrument_search.dart';
 import 'package:moneyfy/features/portfolio/widgets/portfolio_instrument_search.dart';
+import 'package:moneyfy/features/transactions/screens/forms/cash_transaction_form_page.dart';
+import 'package:moneyfy/features/transactions/screens/forms/transaction_form_page.dart';
 
 void main() {
   testWidgets(
@@ -54,7 +56,11 @@ void main() {
         matching: find.byType(TextField),
       );
 
-      for (final (assetType, symbol) in [('주식', '005930'), ('코인', 'BTC')]) {
+      for (final (assetType, symbol) in [
+        ('주식', '005930'),
+        ('코인', 'BTC'),
+        ('펀드', '005930'),
+      ]) {
         final assetId = (await tester.runAsync(() {
           return db.createAsset(
             assetType: assetType,
@@ -84,7 +90,10 @@ void main() {
         });
         final searchField = find.byType(MarketSearchField<MarketSearchResult>);
         expect(searchField.hitTestable(), findsOneWidget);
-        final addCashAccount = find.text('현금 계좌 추가');
+        expect(find.text('등록된 현금 계좌가 없어요'), findsOneWidget);
+        expect(find.text('+ 버튼을 눌러 현금 계좌를 추가하세요.'), findsOneWidget);
+        expect(find.text('현금 계좌 추가'), findsNothing);
+        final addCashAccount = find.byTooltip('현금 계좌 추가');
         await tester.ensureVisible(addCashAccount);
         await tester.tap(addCashAccount);
         await tester.pumpAndSettle();
@@ -114,17 +123,28 @@ void main() {
           await tester.tap(addTransaction);
           await tester.pumpAndSettle();
           final amount = formField('입금 금액');
-          await tester.ensureVisible(amount);
+          await tester.scrollUntilVisible(
+            amount,
+            150,
+            scrollable: find
+                .descendant(
+                  of: find.byType(CashTransactionFormPage),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
           await tester.enterText(amount, '1000');
           await tester.runAsync(() async {
             await tester.tap(find.text('저장'));
             await pumpUntilVisible(find.text('거래 내역'));
           });
+          final savedCashAccount = (await tester.runAsync(
+            () => db.fetchAssetById(assetId),
+          ))!.holdings.single;
+          expect(savedCashAccount.quantity, 1000);
           expect(
-            (await tester.runAsync(
-              () => db.fetchAssetById(assetId),
-            ))!.holdings.single.quantity,
-            1000,
+            savedCashAccount.transactions.single.name,
+            savedCashAccount.name,
           );
           await tester.runAsync(() async {
             final back = find.byIcon(Icons.arrow_back_rounded);
@@ -136,7 +156,9 @@ void main() {
         }
         expect(searchField.hitTestable(), findsOneWidget);
         expect(find.text('종목 검색'), findsOneWidget);
-        expect(find.text('종목 매수'), findsOneWidget);
+        expect(find.text('등록된 보유 종목이 없어요'), findsOneWidget);
+        expect(find.text('종목을 검색하고 매수하세요.'), findsOneWidget);
+        expect(find.text('종목 매수'), findsNothing);
         expect(find.text('현금 계좌'), findsOneWidget);
         final search = tester.widget<MarketSearchField<MarketSearchResult>>(
           searchField,
@@ -148,6 +170,13 @@ void main() {
         final instrument = results.firstWhere(
           (result) => result.symbol == symbol,
         );
+        if (assetType == '펀드') {
+          expect(instrument.assetType, '주식');
+          final funds = (await tester.runAsync(
+            () async => search.localSearch('KODEX 200'),
+          ))!;
+          expect(funds.any((result) => result.assetType == '펀드'), isTrue);
+        }
         search.onSelected(instrument);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
@@ -169,6 +198,23 @@ void main() {
           );
         } else {
           expect(find.text('매수'), findsOneWidget);
+        }
+        if (assetType == '펀드') {
+          final buy = find.text('매수');
+          final tradeForm = find.byType(TransactionFormPage);
+          final accountTitle = find.text('테스트 계좌 · ${instrument.name}');
+          await tester.ensureVisible(buy);
+          await tester.runAsync(() async {
+            await tester.tap(buy);
+            await pumpUntilVisible(accountTitle);
+          });
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<TransactionFormPage>(tradeForm).assetId,
+            assetId,
+          );
+          expect(accountTitle, findsOneWidget);
+          expect(find.text('거래할 자산군'), findsNothing);
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());

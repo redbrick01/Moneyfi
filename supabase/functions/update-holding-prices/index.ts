@@ -452,7 +452,7 @@ function normalizeHoldingRow(row: Record<string, unknown>): HoldingRow {
     id: row.id as string | number,
     client_id: typeof row.client_id === "string" ? row.client_id : null,
     user_id: String(row.user_id ?? ""),
-    asset_type: String(asset.asset_type ?? ""),
+    asset_type: String(row.instrument_asset_type ?? asset.asset_type ?? ""),
     symbol: String(row.symbol ?? "").trim().toUpperCase(),
     currency_code: String(row.currency_code ?? "").trim().toUpperCase(),
     exchange_code: String(row.exchange_code ?? "").trim().toUpperCase(),
@@ -587,12 +587,11 @@ Deno.serve(async (req) => {
       let query = supabase
         .from(useQuoteChecks ? "holdings_with_quote_checks" : "holdings")
         .select(
-          `id, asset_id, client_id, user_id, symbol, currency_code, exchange_code, deleted_at, current_price, ${useQuoteChecks ? "market_updated_at:quote_checked_at" : "market_updated_at"}, assets!inner(asset_type)`,
+          `id, asset_id, client_id, user_id, symbol, currency_code, exchange_code, deleted_at, current_price, instrument_asset_type, ${useQuoteChecks ? "market_updated_at:quote_checked_at" : "market_updated_at"}, assets!inner(asset_type)`,
           { count: "exact" },
         )
         .is("deleted_at", null)
         .is("assets.deleted_at", null)
-        .in("assets.asset_type", ["주식", "펀드", "코인"])
         .gt("quantity", 0);
 
       if (targetUserId) {
@@ -604,14 +603,17 @@ Deno.serve(async (req) => {
       return query.order("id");
     });
 
-    const holdings = (data ?? []).map((row) =>
-      normalizeHoldingRow(row as Record<string, unknown>)
-    );
+    const candidates = (data ?? [])
+      .map((source) => ({
+        source,
+        holding: normalizeHoldingRow(source as Record<string, unknown>),
+      }))
+      .filter(({ holding }) => ["주식", "펀드", "코인"].includes(holding.asset_type));
 
     if (readOnly) {
       return Response.json({
         ok: true,
-        prices: holdings.filter((holding) =>
+        prices: candidates.map(({ holding }) => holding).filter((holding) =>
           holding.client_id && holding.market_updated_at &&
           holding.current_price != null && holding.current_price > 0
         ).map((holding) => ({
@@ -636,7 +638,7 @@ Deno.serve(async (req) => {
       string,
       Promise<{ price: number | null; fetchedAt: string }>
     >();
-    for (const [index, holding] of holdings.entries()) {
+    for (const { holding, source } of candidates) {
       try {
         const coin = holding.asset_type === "코인";
         const market = stockMarket(holding.currency_code, holding.exchange_code);
@@ -667,7 +669,6 @@ Deno.serve(async (req) => {
           continue;
         }
 
-        const source = data[index];
         const batch = batches.get(holding.user_id) ?? [];
         batch.push({
           id: holding.id, asset_id: source.asset_id, symbol: source.symbol,
@@ -703,7 +704,7 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         ok: failures.length === 0,
-        processed_count: holdings.length,
+        processed_count: candidates.length,
         updated_count: updatedCount,
         refreshed_count: refreshedCount,
         skipped_count: skippedCount,

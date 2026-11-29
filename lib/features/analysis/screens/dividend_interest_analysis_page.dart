@@ -502,12 +502,6 @@ Future<_IncomeAnalysisReport> _loadIncomeAnalysisReport() async {
       .whereType<_IncomeTransaction>()
       .toList(growable: false);
 
-  transactions.sort((a, b) {
-    final dateCompare = _dateSortKey(b.date).compareTo(_dateSortKey(a.date));
-    if (dateCompare != 0) return dateCompare;
-    return b.amountKrw.compareTo(a.amountKrw);
-  });
-
   final monthTotals = _buildPeriodTotals(
     transactions,
     keyOf: (item) => item.monthKey,

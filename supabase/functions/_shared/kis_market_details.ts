@@ -209,6 +209,7 @@ export async function readMarketDetail(
       ok: true,
       output: {
         ...selectFields(quote.output, [
+          "stck_prpr",
           "nav",
           "nav_prdy_ctrt",
           "nav_prdy_vrss_sign",

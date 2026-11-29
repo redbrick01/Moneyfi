@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
+import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 import 'package:moneyfy/components/panels/app_sheet_surface.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
+import 'package:moneyfy/utils/display_currency.dart';
+import 'package:moneyfy/utils/number_formatters.dart';
 
 class MoneyfyFormScaffold extends StatelessWidget {
   const MoneyfyFormScaffold({
@@ -81,7 +84,7 @@ class MoneyfyFormSection extends StatelessWidget {
     this.caption,
   });
 
-  final String title;
+  final String? title;
   final String? caption;
   final Widget child;
 
@@ -94,13 +97,15 @@ class MoneyfyFormSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: AppFontWeights.semibold,
+          if (title case final sectionTitle?) ...[
+            Text(
+              sectionTitle,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: AppFontWeights.semibold,
+              ),
             ),
-          ),
-          SizedBox(height: context.spacing.sm),
+            SizedBox(height: context.spacing.sm),
+          ],
           child,
         ],
       ),
@@ -167,90 +172,155 @@ class MoneyfyFormInfoPanel extends StatelessWidget {
   }
 }
 
-class MoneyfyLedgerPreview extends StatelessWidget {
-  const MoneyfyLedgerPreview({super.key, required this.rows});
+typedef MoneyfyFlowEndpoint = ({
+  Widget summary,
+  MoneyfyBalanceEquation? equation,
+});
 
-  MoneyfyLedgerPreview.income({
-    super.key,
-    required String incomeAmount,
-    required String depositAccount,
-    required String depositAmount,
-  }) : rows = [
-         MoneyfyLedgerPreviewRow(label: '수입 금액', value: incomeAmount),
-         MoneyfyLedgerPreviewRow(label: '입금 계좌', value: depositAccount),
-         MoneyfyLedgerPreviewRow(label: '실제 입금액', value: depositAmount),
-       ];
+class MoneyfyFlowRow extends StatelessWidget {
+  const MoneyfyFlowRow({super.key, required this.source, required this.target});
 
-  final List<MoneyfyLedgerPreviewRow> rows;
+  final MoneyfyFlowEndpoint source;
+  final MoneyfyFlowEndpoint target;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.all(context.spacing.sm + context.spacing.xs / 4),
-      decoration: BoxDecoration(
-        color: context.colors.neutralSurfaceRaised,
-        borderRadius: BorderRadius.circular(context.radius.rLg),
-        border: Border.all(color: context.colors.neutralOutline),
-      ),
-      child: Column(
-        children: [
-          for (var index = 0; index < rows.length; index++) ...[
-            _MoneyfyLedgerPreviewRowView(row: rows[index]),
-            if (index != rows.length - 1)
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  vertical: context.spacing.xs + context.spacing.xs / 4,
-                ),
-                child: const Divider(height: 1),
+    const arrowSize = 24.0;
+    final gutter = arrowSize + context.spacing.sm * 2;
+    final sourceLines = source.equation?._lines(context);
+    final targetLines = target.equation?._lines(context);
+    TableRow row(Widget? left, Widget? right) => TableRow(
+      children: [
+        Align(alignment: Alignment.topLeft, child: left),
+        const SizedBox.shrink(),
+        Align(alignment: Alignment.topRight, child: right),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columnWidth = (constraints.maxWidth - gutter) / 2;
+        final split =
+            _needsSplit(context, sourceLines?.operands, columnWidth) ||
+            _needsSplit(context, targetLines?.operands, columnWidth);
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            Table(
+              columnWidths: {1: FixedColumnWidth(gutter)},
+              children: [
+                row(source.summary, target.summary),
+                if (sourceLines != null || targetLines != null) ...[
+                  row(SizedBox(height: context.spacing.xs), null),
+                  if (split) ...[
+                    row(sourceLines?.balance, targetLines?.balance),
+                    row(sourceLines?.change, targetLines?.change),
+                  ] else
+                    row(sourceLines?.operands, targetLines?.operands),
+                  row(sourceLines?.result, targetLines?.result),
+                ],
+              ],
+            ),
+            IgnorePointer(
+              child: Icon(
+                Icons.arrow_forward_rounded,
+                size: arrowSize,
+                color: context.colors.primary,
               ),
+            ),
           ],
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-class MoneyfyLedgerPreviewRow {
-  const MoneyfyLedgerPreviewRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
+bool _needsSplit(BuildContext context, Text? operands, double width) {
+  if (operands == null) return false;
+  return TextPainter.computeWidth(
+        text: TextSpan(
+          text: operands.data,
+          style: DefaultTextStyle.of(context).style.merge(operands.style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      ) >
+      width;
 }
 
-class _MoneyfyLedgerPreviewRowView extends StatelessWidget {
-  const _MoneyfyLedgerPreviewRowView({required this.row});
+class MoneyfyBalanceEquation extends StatelessWidget {
+  const MoneyfyBalanceEquation({
+    super.key,
+    required this.balance,
+    required this.change,
+    this.currency,
+    this.changeMagnitudeText,
+    this.alignment = Alignment.centerLeft,
+  });
 
-  final MoneyfyLedgerPreviewRow row;
+  final double balance;
+  final double change;
+  final String? currency;
+  final String? changeMagnitudeText;
+  final Alignment alignment;
+
+  ({Text balance, Text change, Text operands, Text result}) _lines(
+    BuildContext context,
+  ) {
+    final sourceCurrency = currency;
+    String format(double value) => sourceCurrency == null
+        ? ThousandsInputFormatter.format(formatPlainQuantity(value))
+        : MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+            value,
+            sourceCurrency: sourceCurrency,
+            exchangeRate: 1,
+          );
+    final operator = change < 0 ? '-' : '+';
+    final magnitude = changeMagnitudeText ?? format(change.abs());
+    final alignRight = alignment == Alignment.centerRight;
+    final textAlign = alignRight ? TextAlign.right : TextAlign.left;
+    final style = context.typography.meta.copyWith(
+      color: change < 0 ? context.colors.negativeOn : context.colors.primary,
+    );
+    final initial = format(balance);
+    return (
+      balance: Text(initial, style: style, textAlign: textAlign),
+      change: Text('$operator$magnitude', style: style, textAlign: textAlign),
+      operands: Text(
+        '$initial $operator $magnitude',
+        style: style,
+        textAlign: textAlign,
+      ),
+      result: Text(
+        '= ${format(balance + change)}',
+        style: style.copyWith(fontWeight: AppFontWeights.bold),
+        textAlign: textAlign,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Text(
-            row.label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: context.colors.neutralTextMuted,
-              fontWeight: AppFontWeights.semibold,
-            ),
-          ),
-        ),
-        SizedBox(width: context.spacing.sm),
-        Expanded(
-          flex: 2,
-          child: Text(
-            row.value,
-            textAlign: TextAlign.right,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: context.colors.neutralText,
-              fontWeight: AppFontWeights.semibold,
-            ),
-          ),
-        ),
-      ],
+    final equation = _lines(context);
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: alignment == Alignment.centerRight
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
+        children: [
+          if (_needsSplit(
+            context,
+            equation.operands,
+            constraints.maxWidth,
+          )) ...[
+            equation.balance,
+            equation.change,
+          ] else
+            equation.operands,
+          equation.result,
+        ],
+      ),
     );
   }
 }
@@ -267,6 +337,7 @@ class MoneyfyFormField extends StatelessWidget {
     this.onChanged,
     this.focusNode,
     this.keyboardType,
+    this.groupThousands = false,
   });
 
   final String label;
@@ -278,6 +349,7 @@ class MoneyfyFormField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final FocusNode? focusNode;
   final TextInputType? keyboardType;
+  final bool groupThousands;
 
   @override
   Widget build(BuildContext context) {
@@ -304,6 +376,9 @@ class MoneyfyFormField extends StatelessWidget {
             onChanged: onChanged,
             maxLines: maxLines,
             keyboardType: keyboardType,
+            inputFormatters: groupThousands
+                ? const [ThousandsInputFormatter()]
+                : null,
             textInputAction: maxLines == 1
                 ? TextInputAction.done
                 : TextInputAction.newline,
@@ -346,16 +421,70 @@ class MoneyfyFormField extends StatelessWidget {
   }
 }
 
+class MoneyfyAssetTitle extends StatelessWidget {
+  const MoneyfyAssetTitle({
+    super.key,
+    required this.name,
+    this.assetName,
+    this.style,
+    this.textAlign,
+    this.maxLines,
+    this.overflow,
+  });
+
+  final String name;
+  final String? assetName;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+  final int? maxLines;
+  final TextOverflow? overflow;
+
+  @override
+  Widget build(BuildContext context) {
+    final titleStyle = style ?? context.typography.cardTitle;
+    final asset = assetName;
+    if (asset == null || asset.isEmpty) {
+      return Text(
+        name,
+        style: titleStyle,
+        textAlign: textAlign,
+        maxLines: maxLines,
+        overflow: overflow,
+      );
+    }
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: asset,
+            style: TextStyle(
+              color: context.colors.primary,
+              fontWeight: AppFontWeights.bold,
+            ),
+          ),
+          TextSpan(text: ' · $name'),
+        ],
+      ),
+      style: titleStyle,
+      textAlign: textAlign,
+      maxLines: maxLines,
+      overflow: overflow,
+    );
+  }
+}
+
 class MoneyfySelectionOption<T> {
   const MoneyfySelectionOption({
     required this.value,
     required this.title,
+    this.assetName,
     this.subtitle,
     this.meta,
   });
 
   final T value;
   final String title;
+  final String? assetName;
   final String? subtitle;
   final String? meta;
 }
@@ -368,6 +497,7 @@ class MoneyfySelectionField<T> extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.placeholder = '선택',
+    this.trigger,
   });
 
   final String label;
@@ -375,11 +505,31 @@ class MoneyfySelectionField<T> extends StatelessWidget {
   final T? value;
   final ValueChanged<T> onChanged;
   final String placeholder;
+  final Widget? trigger;
+
+  Future<void> _showOptions(BuildContext context) async {
+    final selectedValue = await showModalBottomSheet<T>(
+      context: context,
+      backgroundColor: Theme.of(
+        context,
+      ).colorScheme.surface.withValues(alpha: 0),
+      builder: (context) => _MoneyfySelectionSheet<T>(
+        title: label,
+        options: options,
+        value: value,
+      ),
+    );
+    if (context.mounted && selectedValue != null) onChanged(selectedValue);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final selected = _selectedOption;
+    final onTap = options.isEmpty ? null : () => _showOptions(context);
+    if (trigger case final trigger?) {
+      return InkWell(onTap: onTap, child: trigger);
+    }
 
     return Padding(
       padding: EdgeInsets.only(
@@ -398,22 +548,7 @@ class MoneyfySelectionField<T> extends StatelessWidget {
           SizedBox(height: context.spacing.xs),
           InkWell(
             borderRadius: BorderRadius.circular(context.radius.rPill),
-            onTap: options.isEmpty
-                ? null
-                : () async {
-                    final selectedValue = await showModalBottomSheet<T>(
-                      context: context,
-                      backgroundColor: Theme.of(
-                        context,
-                      ).colorScheme.surface.withValues(alpha: 0),
-                      builder: (context) => _MoneyfySelectionSheet<T>(
-                        title: label,
-                        options: options,
-                        value: value,
-                      ),
-                    );
-                    if (selectedValue != null) onChanged(selectedValue);
-                  },
+            onTap: onTap,
             child: Ink(
               padding: EdgeInsets.symmetric(
                 horizontal: context.spacing.md + context.spacing.xs / 4,
@@ -430,8 +565,9 @@ class MoneyfySelectionField<T> extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          selected?.title ?? placeholder,
+                        MoneyfyAssetTitle(
+                          name: selected?.title ?? placeholder,
+                          assetName: selected?.assetName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium?.copyWith(
@@ -542,6 +678,10 @@ class _MoneyfySelectionOptionTile<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final subtitle = [
+      if (option.assetName case final asset?) asset,
+      if (option.subtitle case final details?) details,
+    ].join(' · ');
 
     return InkWell(
       borderRadius: BorderRadius.circular(context.radius.rLg),
@@ -577,7 +717,7 @@ class _MoneyfySelectionOptionTile<T> extends StatelessWidget {
                       fontWeight: AppFontWeights.semibold,
                     ),
                   ),
-                  if (option.subtitle case final subtitle?) ...[
+                  if (subtitle.isNotEmpty) ...[
                     SizedBox(height: context.spacing.xs / 2 - 1),
                     Text(
                       subtitle,
@@ -680,55 +820,6 @@ class MoneyfyChoiceWrap<T> extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-class MoneyfyPercentageShortcutButtons extends StatelessWidget {
-  const MoneyfyPercentageShortcutButtons({
-    super.key,
-    required this.onSelected,
-    this.enabled = true,
-    this.keyPrefix = 'percentage-shortcut',
-  });
-
-  final ValueChanged<double> onSelected;
-  final bool enabled;
-  final String keyPrefix;
-
-  static const _options = <double>[0.25, 0.5, 0.75, 1.0];
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Wrap(
-        spacing: context.spacing.xs,
-        runSpacing: context.spacing.xs,
-        children: [
-          for (final ratio in _options)
-            OutlinedButton(
-              key: ValueKey('$keyPrefix-${(ratio * 100).round()}'),
-              onPressed: enabled ? () => onSelected(ratio) : null,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: context.colors.primary,
-                side: BorderSide(color: context.colors.neutralOutline),
-                minimumSize: const Size(56, 36),
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.spacing.sm,
-                  vertical: context.spacing.xs,
-                ),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                textStyle: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: AppFontWeights.semibold,
-                ),
-              ),
-              child: Text('${(ratio * 100).round()}%'),
-            ),
-        ],
-      ),
     );
   }
 }

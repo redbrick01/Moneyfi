@@ -1,8 +1,8 @@
 import 'package:moneyfy/widgets/app_refresh_indicator.dart';
 import 'package:moneyfy/utils/monthly_pivot.dart';
-import 'package:moneyfy/features/portfolio/services/market_instrument_search.dart';
+import 'package:moneyfy/features/portfolio/services/market_instrument_search.dart'
+    show MarketSearchResult;
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/components/chips/delta_chip.dart';
@@ -10,12 +10,14 @@ import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
+import 'package:moneyfy/features/portfolio/widgets/holding_move_return_dialog.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/models/market_snapshot.dart';
 import 'package:moneyfy/navigation/moneyfy_navigation.dart';
+import 'package:moneyfy/navigation/moneyfy_routes.dart';
 import 'package:moneyfy/features/analysis/services/company_news_summary_service.dart';
 import 'package:moneyfy/features/analysis/services/equity_research_service.dart';
 import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
@@ -29,6 +31,7 @@ import 'package:moneyfy/widgets/equity_research_report_card.dart';
 import 'package:moneyfy/widgets/moneyfy_ui.dart';
 import 'forms/cash_account_form_page.dart';
 import 'forms/holding_form_page.dart';
+import 'forms/holding_move_form_page.dart';
 import 'package:moneyfy/features/transactions/screens/forms/transaction_form_page.dart';
 
 const double _kComparisonValueEpsilon = 1.0;
@@ -38,6 +41,7 @@ class HoldingDetailPage extends StatefulWidget {
     super.key,
     required int this.holdingId,
     this.holdingClientId,
+    this.focusHistory = false,
   }) : instrument = null,
        preferredAssetId = null;
 
@@ -47,12 +51,14 @@ class HoldingDetailPage extends StatefulWidget {
     this.preferredAssetId,
   }) : instrument = result,
        holdingId = null,
-       holdingClientId = null;
+       holdingClientId = null,
+       focusHistory = false;
 
   final int? preferredAssetId;
   final MarketSearchResult? instrument;
   final int? holdingId;
   final String? holdingClientId;
+  final bool focusHistory;
 
   @override
   State<HoldingDetailPage> createState() => _HoldingDetailPageState();
@@ -114,13 +120,13 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
         if (holding != null &&
             (normalizedClientId.isEmpty ||
                 holding.clientId == normalizedClientId)) {
-          return holding;
+          return await _loadStoredHoldingPrice(holding);
         }
         if (normalizedClientId.isNotEmpty) {
           final byClientId = await AppDatabase.instance.fetchHoldingByClientId(
             normalizedClientId,
           );
-          if (byClientId != null) return byClientId;
+          if (byClientId != null) return await _loadStoredHoldingPrice(byClientId);
         }
       } catch (_) {
         // Transient DB/read contention can happen around app startup/sync.
@@ -130,6 +136,18 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
       }
     }
     return null;
+  }
+
+  Future<HoldingItem> _loadStoredHoldingPrice(HoldingItem holding) async {
+    final clientId = holding.clientId;
+    if (holding.hasCurrentPrice ||
+        widget.focusHistory ||
+        holding.isCashLike ||
+        clientId == null) {
+      return holding;
+    }
+    await MarketDataService.instance.recoverMissingHoldingPrices([holding]);
+    return await AppDatabase.instance.fetchHoldingByClientId(clientId) ?? holding;
   }
 
   void _reloadHolding({bool resetMissingRetry = true}) {
@@ -293,6 +311,17 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
     }
   }
 
+  Future<void> _moveHolding(HoldingItem holding) async {
+    final message = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => HoldingMoveFormPage(holding: holding)),
+    );
+    if (!mounted) return;
+    _reloadHolding();
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   Future<void> _deleteHolding(HoldingItem holding) async {
     final currentHolding = await _resolveCurrentHolding(holding);
     final holdingId = currentHolding?.id;
@@ -348,6 +377,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
   Future<void> _openTransactionForm(
     HoldingItem holding, {
     TransactionItem? item,
+    String? defaultType,
   }) async {
     final assetId = holding.assetId;
     final holdingId = holding.id;
@@ -368,6 +398,8 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
         holdingId: holdingId,
         holdingClientId: holding.clientId,
         defaultName: holding.name,
+        defaultType: defaultType,
+        lockHolding: true,
       );
     } else {
       changed = await Navigator.of(context).push<bool>(
@@ -395,7 +427,16 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
       message: '${item.date} ${item.type} 내역을 삭제하시겠습니까?',
     );
     if (confirmed != true) return;
-    await AppDatabase.instance.deleteLedgerTransactionItem(item);
+    try {
+      await AppDatabase.instance.deleteLedgerTransactionItem(item);
+    } on StateError catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+      return;
+    }
     if (SyncService.instance.canSync) {
       await SyncService.instance.syncNow(reason: 'delete_transaction');
     }
@@ -425,6 +466,28 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
             icon: Icons.delete_outline_rounded,
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _holdingHistory(HoldingItem holding) {
+    return PortfolioTransactionHistoryCard(
+      transactions: holding.transactions,
+      onAdd: () => _openTransactionForm(holding),
+      rowBuilder: (context, transaction, showColumns) => _TransactionRow(
+        key: ValueKey(
+          transaction.ledgerLineId != null
+              ? 'holding-line-${transaction.ledgerLineId}'
+              : 'holding-tx-${transaction.id ?? transaction.hashCode}',
+        ),
+        holding: holding,
+        transaction: transaction,
+        showColumns: showColumns,
+        onEdit: () => _openTransactionForm(holding, item: transaction),
+        onDelete: () => _deleteTransaction(transaction),
+        onReverse: transaction.canReverseMove ? () async {
+          if (await showHoldingMoveReturn(context, transaction)) _reloadHolding();
+        } : null,
       ),
     );
   }
@@ -484,6 +547,28 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
             );
           }
 
+          if (widget.focusHistory) {
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.all(context.contentHorizontalPadding),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _TopActionButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: Icons.arrow_back_rounded,
+                    ),
+                    SizedBox(height: context.spacing.md),
+                    Text(holding.name, style: context.typography.sectionTitle),
+                    if (holding.assetTitle case final title?) Text(title),
+                    SizedBox(height: context.spacing.md),
+                    _holdingHistory(holding),
+                  ],
+                ),
+              ),
+            );
+          }
+
           _ensureMarketRequests(holding);
           return FutureBuilder<HoldingMarketSnapshot>(
             key: ValueKey(_marketSnapshotCacheKey),
@@ -496,7 +581,14 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                   : _cachedQuote ??
                         result ??
                         HoldingMarketSnapshot.fallback(holding);
-              final displayHolding = _holdingWithMarketPrice(holding, market);
+              final displayHolding = marketOnly
+                  ? holding.withCurrentPrice(market.currentPriceValue)
+                  : holding;
+              final canMoveHolding = !marketOnly &&
+                  !displayHolding.isCashLike &&
+                  displayHolding.id != null &&
+                  displayHolding.assetId != null &&
+                  displayHolding.quantity > 0;
               final assetType =
                   displayHolding.assetType ?? displayHolding.assetTitle;
               final coinSearchAssetId = assetType == '코인'
@@ -508,9 +600,6 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                     ? null
                     : AppDatabase.instance.fetchAssetById(coinSearchAssetId);
               }
-              final quoteUpdatedAt = DateTime.tryParse(
-                displayHolding.marketUpdatedAt ?? '',
-              )?.toLocal();
               final marketLoading =
                   marketSnapshot.connectionState == ConnectionState.waiting;
 
@@ -536,6 +625,20 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                               onPressed: () => Navigator.of(context).maybePop(),
                               icon: Icons.arrow_back_rounded,
                             ),
+                            if (canMoveHolding) ...[
+                              const Spacer(),
+                              PopupMenuButton<String>(
+                                tooltip: '종목 메뉴',
+                                icon: const Icon(Icons.more_horiz_rounded),
+                                onSelected: (_) => _moveHolding(displayHolding),
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'move',
+                                    child: Text('자산군 이동'),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
                         ),
                         SizedBox(
@@ -784,13 +887,6 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                         ],
                         if (!displayHolding.isCashLike) ...[
                           SizedBox(height: context.spacing.sm),
-                          Text(
-                            quoteUpdatedAt == null
-                                ? '시세 갱신 기록 없음'
-                                : '시세 갱신 ${DateFormat('MM/dd HH:mm').format(quoteUpdatedAt)}',
-                            style: context.typography.meta,
-                          ),
-                          SizedBox(height: context.spacing.md),
                           Row(
                             children: [
                               Expanded(
@@ -816,6 +912,32 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                               ],
                             ],
                           ),
+                          if (displayHolding.id != null &&
+                              displayHolding.assetId != null) ...[
+                            SizedBox(height: context.spacing.sm),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: AppSecondaryButton(
+                                    label: '배당',
+                                    onPressed: () => _openTransactionForm(
+                                      displayHolding,
+                                      defaultType: '배당',
+                                    ),
+                                  ),
+                                ),
+                                if (canMoveHolding) ...[
+                                  SizedBox(width: context.spacing.sm),
+                                  Expanded(
+                                    child: AppSecondaryButton(
+                                      label: '이동',
+                                      onPressed: () => _moveHolding(displayHolding),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
                         ],
                         if (loadSupplemental &&
                             MarketDataService.instance.supportsPriceHistory(
@@ -827,6 +949,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                             marketData: MarketDataService.instance,
                             refreshVersion: _priceHistoryRefreshVersion,
                             showAveragePrice: !marketOnly,
+                            quoteReceivedAt: marketOnly ? market.receivedAt : null,
                           ),
                         ],
                         if (loadSupplemental &&
@@ -916,6 +1039,9 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                                     failed:
                                                         result?.isFallback ??
                                                         true,
+                                                    unavailableMessage: market.hasPrice
+                                                        ? '마지막으로 확인된 시세를 표시하고 있어요.'
+                                                        : '현재 시세를 확인할 수 없어요.',
                                                     onRetry: () => setState(
                                                       () =>
                                                           _requestMarketSnapshot(
@@ -966,27 +1092,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                           },
                         ),
                         if (!marketOnly) ...[
-                          PortfolioTransactionHistoryCard(
-                            transactions: displayHolding.transactions,
-                            onAdd: () => _openTransactionForm(displayHolding),
-                            rowBuilder: (context, transaction, showColumns) =>
-                                _TransactionRow(
-                                  key: ValueKey(
-                                    transaction.ledgerLineId != null
-                                        ? 'holding-line-${transaction.ledgerLineId}'
-                                        : 'holding-tx-${transaction.id ?? transaction.hashCode}',
-                                  ),
-                                  holding: displayHolding,
-                                  transaction: transaction,
-                                  showColumns: showColumns,
-                                  onEdit: () => _openTransactionForm(
-                                    displayHolding,
-                                    item: transaction,
-                                  ),
-                                  onDelete: () =>
-                                      _deleteTransaction(transaction),
-                                ),
-                          ),
+                          _holdingHistory(displayHolding),
                           SizedBox(height: context.spacing.md),
                           _CardSection(
                             title: '메모',
@@ -1063,11 +1169,6 @@ class _MarketQuoteHero extends StatelessWidget {
                   : CrossAxisAlignment.start,
               children: [
                 Text('현재가', style: meta),
-                if (market.receivedAt case final time?)
-                  Text(
-                    '조회 ${DateFormat('MM/dd HH:mm:ss').format(time.toLocal())}',
-                    style: meta,
-                  ),
                 Text(
                   hasPrice
                       ? market.currentPrice
@@ -1117,36 +1218,6 @@ class _MarketQuoteHero extends StatelessWidget {
   }
 }
 
-HoldingItem _holdingWithMarketPrice(
-  HoldingItem holding,
-  HoldingMarketSnapshot market,
-) {
-  final currentPrice = market.currentPriceValue;
-  if (currentPrice == null || currentPrice <= 0) return holding;
-  if (currentPrice == holding.currentPrice) return holding;
-
-  return HoldingItem(
-    id: holding.id,
-    clientId: holding.clientId,
-    assetId: holding.assetId,
-    assetTitle: holding.assetTitle,
-    assetType: holding.assetType,
-    isHidden: holding.isHidden,
-    currencyCode: holding.currencyCode,
-    exchangeRate: holding.exchangeRate,
-    marketUpdatedAt: holding.marketUpdatedAt,
-    exchangeCode: holding.exchangeCode,
-    name: holding.name,
-    symbol: holding.symbol,
-    quantity: holding.quantity,
-    averagePrice: holding.averagePrice,
-    averagePriceSource: holding.averagePriceSource,
-    currentPrice: currentPrice,
-    note: holding.note,
-    transactions: holding.transactions,
-  );
-}
-
 bool _isCashLikeHolding(HoldingItem holding) {
   return holding.isCashLike;
 }
@@ -1186,12 +1257,14 @@ class _MarketRequestStatus extends StatelessWidget {
     required this.loading,
     required this.failed,
     required this.onRetry,
+    this.unavailableMessage,
   });
 
   final String label;
   final bool loading;
   final bool failed;
   final VoidCallback onRetry;
+  final String? unavailableMessage;
 
   @override
   Widget build(BuildContext context) {
@@ -1202,7 +1275,11 @@ class _MarketRequestStatus extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: context.spacing.sm,
         children: [
-          Text(loading ? '$label 불러오는 중…' : '$label 조회에 실패했습니다.'),
+          Text(
+            loading
+                ? '$label 불러오는 중…'
+                : unavailableMessage ?? '$label 조회에 실패했습니다.',
+          ),
           if (!loading)
             TextButton(onPressed: onRetry, child: const Text('다시 시도')),
         ],
@@ -1607,10 +1684,13 @@ List<_HoldingDetailSection> _buildHoldingDetailSections({
         portfolioSection,
         _HoldingDetailSection(
           title: '52주 범위',
-          header: _WeekRangeBar(
+          header: WeekRangeBar(
             lowLabel: market.week52Low,
             highLabel: market.week52High,
             currentLabel: market.currentPrice,
+            lowPrice: market.week52LowValue,
+            highPrice: market.week52HighValue,
+            currentPrice: market.currentPriceValue,
           ),
           items: const [],
         ),
@@ -1704,10 +1784,13 @@ List<_HoldingDetailSection> _buildHoldingDetailSections({
         ),
         _HoldingDetailSection(
           title: '52주 범위',
-          header: _WeekRangeBar(
+          header: WeekRangeBar(
             lowLabel: market.week52Low,
             highLabel: market.week52High,
             currentLabel: market.currentPrice,
+            lowPrice: market.week52LowValue,
+            highPrice: market.week52HighValue,
+            currentPrice: market.currentPriceValue,
           ),
           items: const [],
         ),
@@ -1854,23 +1937,30 @@ class _MetricGridRow extends StatelessWidget {
   }
 }
 
-class _WeekRangeBar extends StatelessWidget {
-  const _WeekRangeBar({
+class WeekRangeBar extends StatelessWidget {
+  const WeekRangeBar({
+    super.key,
     required this.lowLabel,
     required this.highLabel,
     required this.currentLabel,
+    required this.lowPrice,
+    required this.highPrice,
+    required this.currentPrice,
   });
 
   final String lowLabel;
   final String highLabel;
   final String currentLabel;
+  final double? lowPrice;
+  final double? highPrice;
+  final double? currentPrice;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final low = _parseDisplayNumber(lowLabel);
-    final high = _parseDisplayNumber(highLabel);
-    final current = _parseDisplayNumber(currentLabel);
+    final low = lowPrice;
+    final high = highPrice;
+    final current = currentPrice;
     final hasRange =
         low != null && high != null && current != null && high > low;
     final position = hasRange
@@ -1891,9 +1981,17 @@ class _WeekRangeBar extends StatelessWidget {
           SizedBox(height: context.spacing.xs / 2),
           LayoutBuilder(
             builder: (context, constraints) {
-              final markerWidth = 84.0;
-              final markerLeft =
-                  (constraints.maxWidth - markerWidth) * position;
+              const endpointSize = 10.0;
+              const markerSize = 12.0;
+              const trackCenter = 40.0;
+              final width = constraints.maxWidth;
+              final markerCenter =
+                  endpointSize / 2 + (width - endpointSize) * position;
+              final pillWidth = width.clamp(0.0, 84.0);
+              final pillLeft = (markerCenter - pillWidth / 2).clamp(
+                0.0,
+                width - pillWidth,
+              );
               return SizedBox(
                 height: 64,
                 child: Stack(
@@ -1902,7 +2000,7 @@ class _WeekRangeBar extends StatelessWidget {
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: 36,
+                      top: trackCenter - 4,
                       child: Container(
                         height: 8,
                         decoration: BoxDecoration(
@@ -1916,21 +2014,21 @@ class _WeekRangeBar extends StatelessWidget {
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: 35,
+                      top: trackCenter - endpointSize / 2,
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Container(
-                            width: 10,
-                            height: 10,
+                            width: endpointSize,
+                            height: endpointSize,
                             decoration: BoxDecoration(
                               color: context.colors.neutralText,
                               shape: BoxShape.circle,
                             ),
                           ),
                           Container(
-                            width: 10,
-                            height: 10,
+                            width: endpointSize,
+                            height: endpointSize,
                             decoration: BoxDecoration(
                               color: context.colors.neutralText,
                               shape: BoxShape.circle,
@@ -1940,51 +2038,44 @@ class _WeekRangeBar extends StatelessWidget {
                       ),
                     ),
                     Positioned(
-                      left: markerLeft,
+                      left: pillLeft,
                       top: 4,
-                      child: SizedBox(
-                        width: markerWidth,
-                        height: 44,
-                        child: Stack(
-                          alignment: Alignment.topCenter,
-                          children: [
-                            Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: context.spacing.xs,
-                                vertical: context.spacing.xs / 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: context.colors.neutralText,
-                                borderRadius: BorderRadius.circular(
-                                  context.radius.rPill,
-                                ),
-                              ),
-                              child: Text(
-                                currentLabel,
-                                textAlign: TextAlign.center,
-                                maxLines: 1,
-                                overflow: TextOverflow.visible,
-                                softWrap: false,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: context.colors.neutralSurfaceBase,
-                                  fontWeight: AppFontWeights.semibold,
-                                ),
-                              ),
+                      width: pillWidth,
+                      child: Center(
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: context.spacing.xs,
+                            vertical: context.spacing.xs / 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primary,
+                            borderRadius: BorderRadius.circular(
+                              context.radius.rPill,
                             ),
-                            Positioned(
-                              top: 30,
-                              child: SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: context.colors.neutralText,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              ),
+                          ),
+                          child: Text(
+                            currentLabel,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.visible,
+                            softWrap: false,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onPrimary,
+                              fontWeight: AppFontWeights.semibold,
                             ),
-                          ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: markerCenter - markerSize / 2,
+                      top: trackCenter - markerSize / 2,
+                      width: markerSize,
+                      height: markerSize,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary,
+                          shape: BoxShape.circle,
                         ),
                       ),
                     ),
@@ -2145,6 +2236,7 @@ class _TransactionRow extends StatelessWidget {
     required this.showColumns,
     required this.onEdit,
     required this.onDelete,
+    this.onReverse,
   });
 
   final HoldingItem holding;
@@ -2152,6 +2244,7 @@ class _TransactionRow extends StatelessWidget {
   final bool showColumns;
   final VoidCallback onEdit;
   final Future<void> Function() onDelete;
+  final VoidCallback? onReverse;
 
   @override
   Widget build(BuildContext context) {
@@ -2159,16 +2252,6 @@ class _TransactionRow extends StatelessWidget {
     final canEdit =
         !transaction.isLedgerBacked ||
         transaction.canOpenInvestmentFormFromLedger;
-    final name = transaction.name.trim();
-    final holdingName = holding.name.trim();
-    final defaultNames = {
-      '',
-      holdingName,
-      type,
-      '$holdingName $type',
-      if (type == '배당') '$holdingName 분배금',
-    };
-    final showName = !defaultNames.contains(name);
     String formatAmount(double amount) =>
         MoneyfyDisplayCurrencySettings.formatAmountFromSource(
           amount,
@@ -2180,11 +2263,15 @@ class _TransactionRow extends StatelessWidget {
       date: transaction.date,
       typeLabel: type,
       description: [
-        if (showName) name,
         if (transaction.memo.trim().isNotEmpty) transaction.memo.trim(),
+        if (transaction.isHoldingMove && (transaction.quantityValue ?? 0) > 0)
+          '수량 ${transaction.quantity}',
+        if (transaction.moveReversed) '취소됨',
         if (!transaction.includeInCalculations) '기록전용',
       ].join(' · '),
-      amountText: formatAmount(transaction.displayTotalAmount),
+      amountText: transaction.isHoldingMove
+          ? '—'
+          : formatAmount(transaction.displayTotalAmount),
       amountColor: _holdingTransactionAmountColor(context, transaction),
       priceDetail: transactionHistoryPriceDetail(
         transaction,
@@ -2195,7 +2282,21 @@ class _TransactionRow extends StatelessWidget {
       showColumns: showColumns,
       groupTag: _HoldingDetailPageState._kSlidableGroupTag,
       onEdit: canEdit ? onEdit : null,
-      onDelete: onDelete,
+      onReverse: onReverse,
+      onOpenOriginal: transaction.relatedMoveClientId == null ? null :
+          () => showOriginalHoldingMove(context, transaction.relatedMoveClientId!),
+      onOpenSource:
+          transaction.moveSourceHoldingId != null &&
+              transaction.moveSourceHoldingId != holding.id
+          ? () => context.openHoldingDetail(
+              HoldingDetailRouteArgs(
+                holdingId: transaction.moveSourceHoldingId!,
+                holdingClientId: transaction.moveSourceHoldingClientId,
+                focusHistory: true,
+              ),
+            )
+          : null,
+      onDelete: transaction.isHoldingMove ? null : onDelete,
     );
   }
 }
@@ -2228,10 +2329,4 @@ Color _holdingValueStringColor(BuildContext context, String value) {
   }
   if (normalized.contains('+')) return context.colors.gainOn;
   return context.colors.neutralText;
-}
-
-double? _parseDisplayNumber(String text) {
-  final normalized = text.replaceAll(RegExp(r'[^0-9.\-]'), '');
-  if (normalized.isEmpty) return null;
-  return double.tryParse(normalized);
 }

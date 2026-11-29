@@ -1,5 +1,6 @@
 import 'package:moneyfy/navigation/moneyfy_navigation.dart';
 import 'package:moneyfy/components/forms/market_search_field.dart';
+import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 
 import 'package:flutter/material.dart';
 
@@ -14,6 +15,7 @@ import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/utils/input_validators.dart';
 import 'package:moneyfy/utils/number_formatters.dart';
 import 'package:moneyfy/components/forms/form_design.dart';
+import 'package:moneyfy/components/section_card.dart';
 
 const _transactionTypes = ['매수', '매도', '배당', '이자'];
 const _incomeTransactionTypes = {'배당', '이자'};
@@ -44,7 +46,9 @@ class TransactionFormPage extends StatefulWidget {
     this.holdingClientId,
     this.item,
     this.defaultName,
+    this.defaultType,
     this.assetBuyMode = false,
+    this.lockHolding = false,
     this.assetsFutureForTesting,
     this.buyFxRateLoaderForTesting,
   }) : fixedInstrument = null,
@@ -63,7 +67,9 @@ class TransactionFormPage extends StatefulWidget {
        tradeSide = side,
        item = null,
        assetBuyMode = false,
-       defaultName = null;
+       lockHolding = false,
+       defaultName = null,
+       defaultType = null;
 
   final MarketSearchResult? fixedInstrument;
   final InstrumentTradeSide? tradeSide;
@@ -72,7 +78,9 @@ class TransactionFormPage extends StatefulWidget {
   final String? holdingClientId;
   final TransactionItem? item;
   final String? defaultName;
+  final String? defaultType;
   final bool assetBuyMode;
+  final bool lockHolding;
   final Future<List<AssetItem>>? assetsFutureForTesting;
   final Future<double?> Function()? buyFxRateLoaderForTesting;
 
@@ -84,7 +92,6 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
   late Future<List<AssetItem>> _assetsFuture;
   late final TextEditingController dateController;
   late final TextEditingController typeController;
-  late final TextEditingController nameController;
   late final TextEditingController amountController;
   late final TextEditingController quantityController;
   late final TextEditingController buyFxRateController;
@@ -97,6 +104,10 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
   bool isSaving = false;
   String? searchMessage;
   MarketSearchResult? _selectedMarketResult;
+  MarketSearchResult? _requestedUnitPriceFor;
+  double? _loadedUnitPrice;
+  bool _hasEditedAmount = false;
+  Map<int, double> _originalCashDeltas = const {};
   int? selectedMarketAssetId;
   bool _hasFilledBuyFxRate = false;
   bool _didRequestBuyFxRate = false;
@@ -106,7 +117,6 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
   late final _inputFocusNodes = {
     for (final controller in [
       dateController,
-      nameController,
       amountController,
       quantityController,
       buyFxRateController,
@@ -125,40 +135,58 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     typeController = TextEditingController(
       text:
           widget.tradeSide?.label ??
-          (widget.assetBuyMode ? '매수' : item?.type ?? '매수'),
+          (widget.assetBuyMode
+              ? '매수'
+              : item?.type ??
+                    (_transactionTypes.contains(widget.defaultType)
+                        ? widget.defaultType
+                        : '매수')),
     );
-    nameController = TextEditingController(
-      text:
-          item?.name ??
-          widget.fixedInstrument?.name ??
-          widget.defaultName ??
-          '',
+    amountController = TextEditingController(
+      text: ThousandsInputFormatter.format(item?.amount ?? ''),
     );
-    amountController = TextEditingController(text: item?.amount ?? '');
-    quantityController = TextEditingController(text: item?.quantity ?? '');
+    quantityController = TextEditingController(
+      text: ThousandsInputFormatter.format(item?.quantity ?? ''),
+    );
     buyFxRateController = TextEditingController(
-      text: item?.fxRate == null ? '' : _numberText(item!.fxRate!),
+      text: item?.fxRate == null
+          ? ''
+          : ThousandsInputFormatter.format(_numberText(item!.fxRate!)),
     );
     realizedProfitController = TextEditingController(
       text:
           item?.realizedProfitSource == 'manual' &&
               item?.realizedProfitAmount != null
-          ? _numberText(item!.realizedProfitAmount!)
+          ? ThousandsInputFormatter.format(
+              _numberText(item!.realizedProfitAmount!),
+            )
           : '',
     );
     searchController = TextEditingController();
     amountController.addListener(_handlePreviewInputChanged);
     quantityController.addListener(_handlePreviewInputChanged);
     buyFxRateController.addListener(_handleBuyFxRateChanged);
-    realizedProfitController.addListener(_handlePreviewInputChanged);
     selectedHoldingId = item?.holdingId ?? widget.holdingId;
     if (item != null && _incomeTransactionTypes.contains(item.type.trim())) {
       selectedIncomeAccount = item.counterpartyHoldingId?.abs() ?? 0;
     }
     includeInCalculations = item?.includeInCalculations ?? true;
     useManualRealizedProfit = item?.realizedProfitSource == 'manual';
-    _assetsFuture =
-        widget.assetsFutureForTesting ?? AppDatabase.instance.fetchAssets();
+    _assetsFuture = _loadAssets();
+  }
+
+  Future<List<AssetItem>> _loadAssets() async {
+    final assets =
+        await (widget.assetsFutureForTesting ??
+            AppDatabase.instance.fetchAssets());
+    final item = widget.item;
+    final eventId = item?.ledgerEventId;
+    if (eventId != null && item!.includeInCalculations) {
+      _originalCashDeltas = await AppDatabase.instance.fetchLedgerCashDeltas(
+        eventId,
+      );
+    }
+    return assets;
   }
 
   String _todayText() {
@@ -176,11 +204,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     }
     dateController.dispose();
     typeController.dispose();
-    nameController.dispose();
     amountController.removeListener(_handlePreviewInputChanged);
     quantityController.removeListener(_handlePreviewInputChanged);
     buyFxRateController.removeListener(_handleBuyFxRateChanged);
-    realizedProfitController.removeListener(_handlePreviewInputChanged);
     amountController.dispose();
     quantityController.dispose();
     buyFxRateController.dispose();
@@ -226,6 +252,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     String? helperText,
     String? errorText,
     TextInputType? keyboardType,
+    bool groupThousands = false,
   }) {
     return MoneyfyFormField(
       key: GlobalObjectKey(controller),
@@ -235,8 +262,12 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       controller: controller,
       focusNode: _inputFocusNodes[controller],
       errorText: _inputErrors[controller] ?? errorText,
-      onChanged: (_) => _clearInputError(controller),
+      onChanged: (_) {
+        if (controller == amountController) _hasEditedAmount = true;
+        _clearInputError(controller);
+      },
       keyboardType: keyboardType,
+      groupThousands: groupThousands,
     );
   }
 
@@ -303,22 +334,13 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
   }
 
   Future<void> _save(
+    String transactionType,
     HoldingItem? displayedHolding,
     int? incomeAccountId,
   ) async {
-    if (isSaving || typeController.text.trim().isEmpty) return;
-    final transactionType = typeController.text.trim();
+    if (isSaving || transactionType.isEmpty) return;
     final requiresQuantity = transactionType == '매수' || transactionType == '매도';
     final dateValidation = MoneyfyInputValidators.date(dateController.text);
-    final nameValidation = MoneyfyInputValidators.requiredText(
-      nameController.text,
-      fieldName: '이름',
-    );
-    if (!nameValidation.isValid && widget.fixedInstrument != null) {
-      _showValidationMessage(nameValidation.message!);
-      return;
-    }
-
     final amountValidation =
         requiresQuantity && amountController.text.trim().isEmpty
         ? const InputValidationResult<double>.invalid('단가를 입력해 주세요.')
@@ -336,7 +358,6 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     final realizedProfitValidation = _validateManualRealizedProfit();
     final errors = <TextEditingController, String>{
       dateController: ?dateValidation.message,
-      nameController: ?nameValidation.message,
       amountController: ?amountValidation.message,
       if (requiresQuantity)
         quantityController:
@@ -360,31 +381,24 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     }
 
     final amountText = _numberText(amountValidation.value!);
+    final displayAmount = ThousandsInputFormatter.format(amountText);
     final quantityText = requiresQuantity
         ? _numberText(quantityValidation.value!)
         : '';
 
     if (dateController.text.trim() != dateValidation.value ||
-        amountController.text.trim() != amountText ||
-        (requiresQuantity && quantityController.text.trim() != quantityText)) {
+        amountController.text.trim() != displayAmount) {
       setState(() {
         dateController.text = dateValidation.value!;
-        amountController.text = amountText;
-        if (requiresQuantity) {
-          quantityController.text = quantityText;
-        }
-      });
-    }
-
-    if (nameController.text.trim() != nameValidation.value) {
-      setState(() {
-        nameController.text = nameValidation.value!;
+        amountController.text = displayAmount;
       });
     }
 
     final manualRealizedProfitAmount = realizedProfitValidation?.value;
     if (manualRealizedProfitAmount != null) {
-      final realizedProfitText = _numberText(manualRealizedProfitAmount);
+      final realizedProfitText = ThousandsInputFormatter.format(
+        _numberText(manualRealizedProfitAmount),
+      );
       if (realizedProfitController.text.trim() != realizedProfitText) {
         setState(() {
           realizedProfitController.text = realizedProfitText;
@@ -417,6 +431,14 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       }
       final currentHolding = await _resolveCurrentHolding(assets);
       final selectedMarketResult = _selectedMarketResult;
+      final name =
+          (item?.name ??
+                  selectedMarketResult?.name ??
+                  currentHolding?.name ??
+                  widget.defaultName ??
+                  '')
+              .trim();
+      final transactionName = name.isEmpty ? transactionType : name;
       final marketAsset = selectedMarketResult == null
           ? null
           : _assetForMarketResult(assets, selectedMarketResult);
@@ -438,7 +460,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       }
       final tradeFxRate = validatedFxRate?.value;
       if (tradeFxRate != null) {
-        final fxRateText = _numberText(tradeFxRate);
+        final fxRateText = ThousandsInputFormatter.format(
+          _numberText(tradeFxRate),
+        );
         if (buyFxRateController.text.trim() != fxRateText) {
           setState(() {
             buyFxRateController.text = fxRateText;
@@ -447,6 +471,12 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       }
       if (item == null) {
         if (currentHolding == null && selectedMarketResult != null) {
+          final initialQuote =
+              _selectedQuotePrice(selectedMarketResult) ??
+              (await MarketDataService.instance.fetchSnapshot(
+                selectedMarketResult.asMarketQuote(),
+              )).currentPriceValue;
+          if (!mounted) return;
           savedHoldingId = await AppDatabase.instance
               .createHoldingWithInitialBuy(
                 assetId: currentAssetId,
@@ -456,12 +486,10 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                     : '',
                 holdingName: selectedMarketResult.name,
                 symbol: selectedMarketResult.symbol,
-                currentPrice: fixed && selectedMarketResult.currentPrice <= 0
-                    ? amountValidation.value!
-                    : selectedMarketResult.currentPrice,
+                currentPrice: initialQuote ?? 0,
                 note: '',
                 date: dateValidation.value!,
-                transactionName: nameValidation.value!,
+                transactionName: transactionName,
                 amount: amountText,
                 quantity: quantityText,
                 includeInCalculations: includeInCalculations,
@@ -480,7 +508,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                 : null,
             date: dateValidation.value!,
             type: transactionType,
-            name: nameValidation.value!,
+            name: transactionName,
             amount: amountText,
             quantity: quantityText,
             includeInCalculations: includeInCalculations,
@@ -501,7 +529,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
             holdingId: currentHoldingId,
             date: dateValidation.value!,
             type: transactionType,
-            name: nameValidation.value!,
+            name: transactionName,
             amount: amountText,
             quantity: quantityText,
             unitPrice: item.unitPrice,
@@ -582,32 +610,61 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     return value % 1 == 0 ? value.toStringAsFixed(0) : value.toString();
   }
 
-  double? _transactionTotal(String type) {
-    final unitAmount = _parseFormNumber(amountController.text);
-    if (unitAmount == null || unitAmount <= 0) return null;
-
-    final totalAmount = switch (type) {
-      '매수' || '매도' => () {
-        final quantity = _parseFormNumber(quantityController.text);
-        if (quantity == null || quantity <= 0) return null;
-        return unitAmount * quantity;
-      }(),
-      _ => unitAmount,
-    };
-    return totalAmount != null && totalAmount.isFinite ? totalAmount : null;
-  }
-
-  String _formatTradeAmount(double? amount, String currencyCode) {
-    if (amount == null || !amount.isFinite) return '-';
-    return MoneyfyDisplayCurrencySettings.formatAmountFromSource(
-      amount,
-      sourceCurrency: currencyCode,
-      exchangeRate: 1,
-    );
-  }
-
   double? _parseFormNumber(String value) {
     return double.tryParse(value.replaceAll(',', '').trim());
+  }
+
+  double? _selectedQuotePrice(MarketSearchResult? result) {
+    final price = result?.currentPrice;
+    if (price != null && price.isFinite && price > 0) return price;
+    return identical(_requestedUnitPriceFor, result) ? _loadedUnitPrice : null;
+  }
+
+  void _updateDefaultAmount(HoldingItem? holding, {required bool isTrade}) {
+    if (widget.item != null || _hasEditedAmount) return;
+    final result = _selectedMarketResult;
+    final price = isTrade
+        ? [_selectedQuotePrice(result), holding?.currentPrice]
+              .whereType<double>()
+              .where((price) => price.isFinite && price > 0)
+              .firstOrNull
+        : null;
+    final text = price == null
+        ? ''
+        : ThousandsInputFormatter.format(_numberText(price));
+    final lookup =
+        isTrade &&
+        price == null &&
+        result != null &&
+        !identical(_requestedUnitPriceFor, result);
+    if (amountController.text == text && !lookup) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _hasEditedAmount ||
+          !identical(result, _selectedMarketResult))
+        return;
+      if (amountController.text != text) {
+        amountController.text = text;
+        if (text.isNotEmpty) _clearInputError(amountController);
+      }
+      if (lookup) _loadTradeUnitPrice(result);
+    });
+  }
+
+  Future<void> _loadTradeUnitPrice(MarketSearchResult result) async {
+    if (identical(_requestedUnitPriceFor, result)) return;
+    _requestedUnitPriceFor = result;
+    _loadedUnitPrice = null;
+    final quote = await MarketDataService.instance.fetchSnapshot(
+      result.asMarketQuote(),
+    );
+    if (!mounted ||
+        !identical(_selectedMarketResult, result) ||
+        !identical(_requestedUnitPriceFor, result) ||
+        !quote.hasPrice)
+      return;
+    setState(() => _loadedUnitPrice = quote.currentPriceValue);
   }
 
   bool _requiresBuyFxRate(HoldingItem? holding) {
@@ -635,7 +692,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     if (!mounted || _hasFilledBuyFxRate) return;
     final defaultRate = _defaultBuyFxRate;
     if (defaultRate != null) {
-      buyFxRateController.text = _numberText(defaultRate);
+      buyFxRateController.text = ThousandsInputFormatter.format(
+        _numberText(defaultRate),
+      );
       _clearInputError(buyFxRateController);
       return;
     }
@@ -673,117 +732,181 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       return asset.holdings
           .where(
             (candidate) =>
-                candidate.isCashLike && candidate.currencyCode == currencyCode,
+                (candidate.id ?? 0) < 0 &&
+                candidate.currencyCode == currencyCode,
           )
           .firstOrNull;
     }
     return null;
   }
 
-  double _buyableCashFor(HoldingItem? settlementCash, HoldingItem? holding) {
-    if (settlementCash == null) return 0;
-    var balance = settlementCash.quantity;
+  double? _settlementAmount() {
+    final unitPrice = _parseFormNumber(amountController.text);
+    final quantity = _parseFormNumber(quantityController.text);
+    if (unitPrice == null ||
+        !unitPrice.isFinite ||
+        unitPrice <= 0 ||
+        quantity == null ||
+        !quantity.isFinite ||
+        quantity <= 0)
+      return null;
+    final amount = estimateTradeSettlementAmount(
+      unitPrice: unitPrice,
+      quantity: quantity,
+    );
+    return amount.isFinite && amount > 0 ? amount : null;
+  }
+
+  double _settlementStartingBalance(
+    HoldingItem? account,
+    HoldingItem? holding,
+  ) {
+    if (account == null) return 0;
+    final originalDelta = _originalCashDeltas[account.id];
+    if (originalDelta != null) return account.quantity - originalDelta;
+
     final item = widget.item;
-    if (item == null || !item.includeInCalculations) {
-      return balance <= 0 ? 0 : balance;
-    }
-    if (item.holdingId != holding?.id) {
-      return balance <= 0 ? 0 : balance;
-    }
-    final existingAmount = _parseFormNumber(item.amount)?.abs() ?? 0;
-    final existingQuantity = _parseFormNumber(item.quantity)?.abs() ?? 0;
-    final existingTotal = existingQuantity > 0
-        ? existingAmount * existingQuantity
-        : existingAmount;
-    switch (item.type.trim()) {
-      case '매수':
-      case 'buy':
-        balance += existingTotal;
-        break;
-      case '매도':
-      case 'sell':
-        balance -= existingTotal;
-        break;
-    }
-    return balance <= 0 ? 0 : balance;
+    if (item == null ||
+        !item.includeInCalculations ||
+        item.ledgerEventId != null ||
+        holding == null ||
+        item.holdingId != holding.id)
+      return account.quantity;
+    final amount = item.displayTotalAmount.abs();
+    return switch (item.type.trim()) {
+      '매수' => account.quantity + amount,
+      '매도' => account.quantity - amount,
+      '배당' when item.counterpartyHoldingId?.abs() != account.id?.abs() =>
+        account.quantity,
+      _ => account.quantity - (item.cashFlowAmount ?? 0),
+    };
+  }
+
+  MoneyfyBalanceEquation? _dividendDepositEquation(
+    HoldingItem? account,
+    HoldingItem? holding,
+  ) {
+    if (account == null) return null;
+    final amount = _parseFormNumber(amountController.text);
+    if (amount == null || !amount.isFinite || amount <= 0) return null;
+    final balance = _settlementStartingBalance(account, holding);
+    if (!(balance + amount).isFinite) return null;
+    return MoneyfyBalanceEquation(
+      balance: balance,
+      change: amount,
+      currency: account.currencyCode,
+      alignment: Alignment.centerRight,
+    );
+  }
+
+  MoneyfyFlowEndpoint _settlementAccountSummary(
+    BuildContext context, {
+    required HoldingItem? account,
+    required HoldingItem? holding,
+    required String? assetName,
+    required String currency,
+    required bool isSell,
+  }) {
+    final amount = _settlementAmount();
+    final balance = _settlementStartingBalance(account, holding);
+    final change = amount == null
+        ? null
+        : isSell
+        ? amount
+        : -amount;
+    final hasPreview = change != null && (balance + change).isFinite;
+    return (
+      summary: _flowEndpoint(
+        context,
+        name: account?.name ?? '$currency 현금 계좌',
+        assetName: assetName,
+        alignRight: isSell,
+        details: [
+          currency,
+          if (!hasPreview && account != null)
+            MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+              balance,
+              sourceCurrency: currency,
+              exchangeRate: account.exchangeRate,
+            ),
+        ].join(' · '),
+      ),
+      equation: hasPreview
+          ? MoneyfyBalanceEquation(
+              balance: balance,
+              change: change,
+              currency: currency,
+              alignment: isSell ? Alignment.centerRight : Alignment.centerLeft,
+            )
+          : null,
+    );
+  }
+
+  Widget _flowEndpoint(
+    BuildContext context, {
+    required String name,
+    required String? assetName,
+    required String details,
+    required bool alignRight,
+    bool canSelect = false,
+  }) {
+    final textAlign = alignRight ? TextAlign.right : TextAlign.left;
+    final title = MoneyfyAssetTitle(
+      name: name,
+      assetName: assetName,
+      textAlign: textAlign,
+    );
+    return Column(
+      crossAxisAlignment: alignRight
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
+      children: [
+        if (canSelect)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (alignRight) const Icon(Icons.expand_more_rounded, size: 16),
+              Flexible(child: title),
+              if (!alignRight) const Icon(Icons.expand_more_rounded, size: 16),
+            ],
+          )
+        else
+          title,
+        if (details.isNotEmpty)
+          Text(details, style: context.typography.meta, textAlign: textAlign),
+      ],
+    );
   }
 
   double _sellableQuantityFor(HoldingItem? holding) {
-    if (holding == null || holding.isCashLike) return 0;
-    var quantity = holding.quantity;
-    final item = widget.item;
-    if (item == null || !item.includeInCalculations) {
-      return quantity <= moneyfyQuantityTolerance ? 0 : quantity;
-    }
-    if (item.holdingId != holding.id) {
-      return quantity <= moneyfyQuantityTolerance ? 0 : quantity;
-    }
-
-    final existingQuantity = _parseFormNumber(item.quantity)?.abs() ?? 0;
-    switch (item.type.trim()) {
-      case '매도':
-      case 'sell':
-      case '출금':
-      case 'withdraw':
-      case 'withdrawal':
-        quantity += existingQuantity;
-        break;
-      case '초기':
-      case 'initial':
-      case '매수':
-      case 'buy':
-      case '입금':
-      case 'deposit':
-        quantity -= existingQuantity;
-        break;
-    }
+    final quantity = _quantityBeforeTransaction(holding);
     return quantity <= moneyfyQuantityTolerance ? 0 : quantity;
   }
 
-  double? _sellAverageCostBasis(HoldingItem? holding) {
-    if (holding == null) return null;
-    final average = holding.currencyCode == 'USD'
-        ? holding.averagePriceSource
-        : holding.averagePrice;
+  double _quantityBeforeTransaction(HoldingItem? holding) {
+    if (holding == null || holding.isCashLike) return 0;
     final item = widget.item;
-    if (item != null &&
-        item.holdingId == holding.id &&
-        item.includeInCalculations &&
-        item.ledgerAction == 'sell' &&
-        item.grossAmount != null &&
-        item.realizedProfitAmount != null) {
-      final restoredQuantity = _sellableQuantityFor(holding);
-      if (restoredQuantity > 0) {
-        // The ledger restores the original sale's cost basis before replacing it.
-        final restoredCost =
-            (average ?? 0) * holding.quantity +
-            item.grossAmount! -
-            item.realizedProfitAmount!;
-        return restoredCost <= 0 ? 0 : restoredCost / restoredQuantity;
-      }
+    if (item == null ||
+        !item.includeInCalculations ||
+        item.holdingId != holding.id) {
+      return holding.quantity;
     }
-    return average != null && average.isFinite && average >= 0 ? average : null;
-  }
 
-  void _applySellQuantityRatio(double availableQuantity, double ratio) {
-    final selectedQuantity = ratio >= 1
-        ? availableQuantity
-        : availableQuantity * ratio;
-    setState(() {
-      quantityController.text = formatPlainQuantity(selectedQuantity);
-      _inputErrors.remove(quantityController);
-    });
-  }
-
-  void _applyBuyCashRatio(double availableCash, double ratio) {
-    final unitAmount = _parseFormNumber(amountController.text);
-    if (unitAmount == null || unitAmount <= 0) return;
-    final selectedAmount = ratio >= 1 ? availableCash : availableCash * ratio;
-    final selectedQuantity = selectedAmount / unitAmount;
-    setState(() {
-      quantityController.text = formatPlainQuantity(selectedQuantity);
-      _inputErrors.remove(quantityController);
-    });
+    final existingQuantity = _parseFormNumber(item.quantity)?.abs() ?? 0;
+    return switch (item.type.trim()) {
+      '매도' ||
+      'sell' ||
+      '출금' ||
+      'withdraw' ||
+      'withdrawal' => holding.quantity + existingQuantity,
+      '초기' ||
+      'initial' ||
+      '매수' ||
+      'buy' ||
+      '입금' ||
+      'deposit' => holding.quantity - existingQuantity,
+      _ => holding.quantity,
+    };
   }
 
   HoldingItem? _currentHolding(List<AssetItem> assets) {
@@ -797,7 +920,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                 : holding.id == widget.holdingId;
             if (matches &&
                 !holding.isCashLike &&
-                asset.assetType == fixed.assetType &&
+                marketSearchAssetTypes(
+                  holding.assetType ?? asset.assetType,
+                ).contains(fixed.assetType) &&
                 holding.symbol == fixed.symbol &&
                 holding.currencyCode == fixed.currencyCode) {
               return holding;
@@ -829,6 +954,10 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
         }
       }
     }
+    if (widget.lockHolding ||
+        (typeController.text.trim() == '배당' && selectedHoldingId != null)) {
+      return null;
+    }
     for (final asset in assets) {
       for (final holding in asset.holdings) {
         if (!holding.isCashLike) return holding;
@@ -842,7 +971,6 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       _selectedMarketResult = result;
       selectedMarketAssetId = _defaultAssetIdForMarketResult(assets, result);
       searchController.text = '${result.name} (${result.symbol})';
-      nameController.text = result.name;
       searchMessage = '선택됨: ${result.symbol}';
     });
     FocusScope.of(context).unfocus();
@@ -887,11 +1015,11 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
   Set<String> _searchableAssetTypes(List<AssetItem> assets) {
     if (widget.assetBuyMode) {
       final asset = _assetForMarketSearch(assets);
-      return asset == null ? const {} : {asset.assetType};
+      return asset == null ? const {} : marketSearchAssetTypes(asset.assetType);
     }
     return {
       for (final asset in assets)
-        if (asset.assetType != '현금') asset.assetType,
+        if (asset.assetType != '현금') ...marketSearchAssetTypes(asset.assetType),
     };
   }
 
@@ -901,7 +1029,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
   ) {
     if (widget.fixedInstrument != null) {
       final eligible = assets.where(
-        (a) => a.assetType == result.assetType && a.id != null,
+        (asset) =>
+            asset.id != null &&
+            marketSearchAssetTypes(asset.assetType).contains(result.assetType),
       );
       if (selectedMarketAssetId != null) {
         return eligible.where((a) => a.id == selectedMarketAssetId).firstOrNull;
@@ -1032,7 +1162,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
         if (asset.id != null &&
             asset.assetType != '현금' &&
             (widget.fixedInstrument == null ||
-                asset.assetType == result.assetType))
+                marketSearchAssetTypes(
+                  asset.assetType,
+                ).contains(result.assetType)))
           MoneyfySelectionOption<int>(
             value: asset.id!,
             title: asset.displayName,
@@ -1046,7 +1178,25 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     ];
   }
 
-  List<MoneyfySelectionOption<int>> _holdingOptions(List<AssetItem> assets) {
+  String? _dividendHoldingDetails(HoldingItem holding) {
+    final exchange = holding.exchangeCode.trim();
+    final market = exchange.isNotEmpty
+        ? exchange
+        : holding.currencyCode == 'KRW' &&
+              (holding.assetType == '주식' || holding.assetType == '펀드')
+        ? 'KRX'
+        : '';
+    final details = [
+      if (holding.symbol.trim().isNotEmpty) holding.symbol,
+      if (market.isNotEmpty) market,
+    ].join(' · ');
+    return details.isEmpty ? null : details;
+  }
+
+  List<MoneyfySelectionOption<int>> _holdingOptions(
+    List<AssetItem> assets, {
+    required bool isDividend,
+  }) {
     return [
       for (final asset in assets)
         if (!widget.assetBuyMode || asset.id == widget.assetId)
@@ -1055,12 +1205,14 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
               MoneyfySelectionOption<int>(
                 value: holding.id!,
                 title: holding.name,
-                subtitle: [
-                  asset.displayName,
-                  if (holding.symbol.trim().isNotEmpty) holding.symbol,
-                  holding.currencyCode,
-                  holding.quantityMetricValue,
-                ].join(' · '),
+                assetName: asset.displayName,
+                subtitle: isDividend
+                    ? _dividendHoldingDetails(holding)
+                    : [
+                        if (holding.symbol.trim().isNotEmpty) holding.symbol,
+                        holding.currencyCode,
+                        holding.quantityMetricValue,
+                      ].join(' · '),
                 meta: holding.currencyCode,
               ),
     ];
@@ -1072,17 +1224,44 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       future: _assetsFuture,
       builder: (context, snapshot) {
         final assets = snapshot.data ?? const <AssetItem>[];
-        final transactionType = typeController.text.trim();
+        final currentHolding = _currentHolding(assets);
+        final assetType =
+            _selectedMarketResult?.assetType ??
+            currentHolding?.assetType ??
+            assets
+                .where(
+                  (asset) =>
+                      asset.id == (currentHolding?.assetId ?? widget.assetId),
+                )
+                .firstOrNull
+                ?.assetType;
+        final canSelectInterest = assetType != null && assetType != '주식';
+        final isStockInterestEdit =
+            assetType == '주식' && widget.item?.type.trim() == '이자';
+        final selectedType = typeController.text.trim();
+        final transactionType =
+            selectedType == '이자' && !canSelectInterest && !isStockInterestEdit
+            ? ''
+            : selectedType;
+        final isDividendEntry =
+            widget.item == null && widget.defaultType == '배당';
+        final isFixedEdit =
+            widget.item != null &&
+            (transactionType == '매수' ||
+                transactionType == '매도' ||
+                transactionType == '배당' ||
+                isStockInterestEdit);
+        final showsTypePicker = !isDividendEntry && !isFixedEdit;
         final requiresQuantity =
             transactionType == '매수' || transactionType == '매도';
         final ledgerCopy = _ledgerCopyFor(transactionType);
-        final holdingOptions = _holdingOptions(assets);
+        final isDividend = transactionType == '배당';
+        final holdingOptions = _holdingOptions(assets, isDividend: isDividend);
         final marketAssetOptions = _marketAssetOptions(
           assets,
           _selectedMarketResult,
         );
-        final currentHolding = _currentHolding(assets);
-        final isBuy = transactionType == '매수';
+        _updateDefaultAmount(currentHolding, isTrade: requiresQuantity);
         final isSell = transactionType == '매도';
         final isIncome = _incomeTransactionTypes.contains(transactionType);
         final isUsdBuy = _requiresBuyFxRate(currentHolding);
@@ -1101,7 +1280,8 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                     account.currencyCode == currentHolding?.currencyCode)
                   MoneyfySelectionOption<int>(
                     value: account.id!.abs(),
-                    title: '${asset.displayName} · ${account.name}',
+                    title: account.name,
+                    assetName: asset.displayName,
                     subtitle: account.currencyCode,
                   ),
         ];
@@ -1113,8 +1293,6 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
             _ensureDefaultBuyFxRate();
           });
         }
-        final targetHoldingLabel =
-            currentHolding?.name ?? _selectedMarketResult?.name ?? '보유 종목 선택';
         final sellableQuantity = isSell
             ? _sellableQuantityFor(currentHolding)
             : 0.0;
@@ -1125,54 +1303,194 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
         final settlementAssetId = currentHolding != null
             ? currentHolding.assetId ?? widget.assetId
             : marketAsset?.id;
+        final assetName = settlementAssetId == null
+            ? null
+            : assets
+                  .where((asset) => asset.id == settlementAssetId)
+                  .firstOrNull
+                  ?.displayName;
         final settlementCash =
             requiresQuantity || (isIncome && currentHolding != null)
             ? _settlementCashHoldingFor(assets, settlementAssetId, currencyCode)
             : null;
+        final defaultIncomeAccount = settlementCash?.id?.abs();
         final incomeAccountId = isIncome && includeInCalculations
-            ? selectedIncomeAccount ?? settlementCash?.id?.abs()
+            ? isDividend
+                  ? widget.item?.type.trim() == '배당'
+                        ? widget.item?.counterpartyHoldingId?.abs() ?? 0
+                        : defaultIncomeAccount ?? 0
+                  : selectedIncomeAccount ?? defaultIncomeAccount
             : null;
         final incomeAccount = incomeAccountOptions
             .where((option) => option.value == incomeAccountId)
             .firstOrNull;
-        final skipsIncomeDeposit =
-            !includeInCalculations || incomeAccount?.value == 0;
-        final buyableCash = isBuy
-            ? _buyableCashFor(settlementCash, currentHolding)
-            : 0.0;
-        final canUseBuyShortcuts =
-            buyableCash > 0 &&
-            (_parseFormNumber(amountController.text) ?? 0) > 0;
-        final totalAmount = _transactionTotal(transactionType);
-        final sellQuantity = isSell
-            ? _parseFormNumber(quantityController.text)
+        final quantityInput = quantityController.text.trim();
+        final tradeQuantity = requiresQuantity
+            ? _parseFormNumber(quantityInput)
             : null;
         final sellQuantityError = _sellQuantityError(
           currentHolding,
-          sellQuantity,
+          isSell ? tradeQuantity : null,
         );
-        final sellEstimate =
-            isSell && totalAmount != null && sellQuantityError == null
-            ? estimateSellTrade(
-                unitPrice: _parseFormNumber(amountController.text)!,
-                quantity: sellQuantity!,
-                averageCostBasis: _sellAverageCostBasis(currentHolding),
+        final quantityHolding =
+            currentHolding ??
+            (marketResult != null && settlementAssetId != null
+                ? _existingHoldingForMarketResult(
+                    assets,
+                    marketResult,
+                    assetId: settlementAssetId,
+                  )
+                : null);
+        final startingQuantity = _quantityBeforeTransaction(quantityHolding);
+        final quantityChange =
+            tradeQuantity != null && tradeQuantity.isFinite && tradeQuantity > 0
+            ? double.tryParse(
+                formatPlainQuantity(isSell ? -tradeQuantity : tradeQuantity),
               )
             : null;
-        final sellProfit = useManualRealizedProfit
-            ? _validateManualRealizedProfit()?.value
-            : sellEstimate?.realizedProfit;
+        final showsSettlement =
+            includeInCalculations &&
+            requiresQuantity &&
+            settlementAssetId != null &&
+            currencyCode != null;
+        final instrumentOnRight = showsSettlement && !isSell;
+        final holdingQuantityPreview =
+            includeInCalculations &&
+                settlementAssetId != null &&
+                (!isSell || quantityHolding != null) &&
+                quantityChange != null &&
+                quantityChange != 0 &&
+                (startingQuantity + quantityChange).isFinite
+            ? MoneyfyBalanceEquation(
+                balance: startingQuantity,
+                change: quantityChange,
+                changeMagnitudeText: ThousandsInputFormatter.format(
+                  quantityInput.startsWith('+')
+                      ? quantityInput.substring(1)
+                      : quantityInput,
+                ),
+                alignment: instrumentOnRight
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+              )
+            : null;
         final fxRate = isUsdBuy
             ? _validateBuyFxRate(currentHolding)?.value
             : null;
 
         final fixed = widget.fixedInstrument;
         final fixedAsset = fixed == null ? null : marketAsset;
+        Widget holdingField({Widget? trigger}) => MoneyfySelectionField<int>(
+          label: '보유 종목',
+          options: holdingOptions,
+          value: currentHolding?.id ?? selectedHoldingId,
+          placeholder: '보유 종목 선택',
+          trigger: trigger,
+          onChanged: (value) {
+            setState(() {
+              _selectedMarketResult = null;
+              searchMessage = null;
+              selectedMarketAssetId = null;
+              selectedHoldingId = value;
+              _inputErrors.remove(quantityController);
+              if (value != currentHolding?.id) selectedIncomeAccount = null;
+            });
+          },
+        );
+
+        Widget incomeField({Widget? trigger}) => MoneyfySelectionField<int>(
+          label: '수입 입금 계좌',
+          options: incomeAccountOptions,
+          value: incomeAccount?.value,
+          placeholder: '입금 계좌 선택',
+          trigger: trigger,
+          onChanged: _selectIncomeAccount,
+        );
+
+        final showsIncomeDeposit = (incomeAccount?.value ?? 0) > 0;
+        final dividendAccount = isDividend && showsIncomeDeposit
+            ? assets
+                  .expand((asset) => asset.holdings)
+                  .where((account) => account.id == -incomeAccount!.value)
+                  .firstOrNull
+            : null;
+        final canSelectInstrument = !widget.lockHolding && !isDividend;
+        final canPickHolding =
+            canSelectInstrument &&
+            marketResult == null &&
+            currentHolding != null;
+        final instrumentSummary = _flowEndpoint(
+          context,
+          name: marketResult?.name ?? currentHolding?.name ?? '보유 종목 없음',
+          assetName: assetName,
+          details:
+              (requiresQuantity
+                  ? marketResult?.symbolAndMarket
+                  : marketResult?.marketLabel) ??
+              (currentHolding == null
+                  ? ''
+                  : isDividend
+                  ? _dividendHoldingDetails(currentHolding) ?? ''
+                  : currentHolding.symbol),
+          alignRight: instrumentOnRight,
+          canSelect: canPickHolding,
+        );
+        Widget? accountFlow;
+        if (showsSettlement || showsIncomeDeposit) {
+          final instrument = (
+            summary: canPickHolding
+                ? holdingField(
+                    trigger: Semantics(
+                      label: '보유 종목',
+                      child: instrumentSummary,
+                    ),
+                  )
+                : instrumentSummary,
+            equation: holdingQuantityPreview,
+          );
+          final MoneyfyFlowEndpoint cash;
+          if (showsIncomeDeposit) {
+            final summary = Semantics(
+              label: '수입 입금 계좌',
+              child: _flowEndpoint(
+                context,
+                name: incomeAccount!.title,
+                assetName: incomeAccount.assetName,
+                details: incomeAccount.subtitle ?? '',
+                alignRight: true,
+                canSelect: !isDividend,
+              ),
+            );
+            cash = (
+              summary: isDividend ? summary : incomeField(trigger: summary),
+              equation: _dividendDepositEquation(
+                dividendAccount,
+                currentHolding,
+              ),
+            );
+          } else {
+            cash = _settlementAccountSummary(
+              context,
+              account: settlementCash,
+              holding: currentHolding,
+              assetName: assetName,
+              currency: currencyCode!,
+              isSell: isSell,
+            );
+          }
+          accountFlow = instrumentOnRight
+              ? MoneyfyFlowRow(source: cash, target: instrument)
+              : MoneyfyFlowRow(source: instrument, target: cash);
+        }
         return MoneyfyFormScaffold(
           title: fixed != null
               ? '종목 ${widget.tradeSide!.label}'
               : widget.assetBuyMode
               ? '종목 매수'
+              : isDividendEntry
+              ? '배당 추가'
+              : isFixedEdit
+              ? '$transactionType 수정'
               : widget.item == null
               ? '거래 추가'
               : '거래 수정',
@@ -1180,46 +1498,53 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
               ? '$transactionType 기록 저장'
               : '저장',
           isSaving: isSaving,
-          onSave: () => _save(currentHolding, incomeAccount?.value),
-          actionEnabled: fixed != null
-              ? (widget.holdingId != null
-                        ? currentHolding != null
-                        : fixedAsset != null) &&
-                    (widget.tradeSide != InstrumentTradeSide.sell ||
-                        sellableQuantity > 0)
-              : holdingOptions.isNotEmpty || _selectedMarketResult != null,
+          onSave: () =>
+              _save(transactionType, currentHolding, incomeAccount?.value),
+          actionEnabled:
+              transactionType.isNotEmpty &&
+              (fixed != null
+                  ? (widget.holdingId != null
+                            ? currentHolding != null
+                            : fixedAsset != null) &&
+                        (widget.tradeSide != InstrumentTradeSide.sell ||
+                            sellableQuantity > 0)
+                  : canSelectInstrument
+                  ? holdingOptions.isNotEmpty || _selectedMarketResult != null
+                  : currentHolding != null),
           children: [
             if (!widget.assetBuyMode && fixed == null)
               MoneyfyFormSection(
-                title: '거래 설정',
+                title: showsTypePicker ? '거래 설정' : null,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '거래 유형',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: context.colors.neutralTextMuted,
-                        fontWeight: AppFontWeights.semibold,
+                    if (showsTypePicker) ...[
+                      MoneyfyChoiceWrap<String>(
+                        options: [
+                          for (final type in _transactionTypes)
+                            if (type != '이자' || canSelectInterest) type,
+                        ],
+                        value: transactionType,
+                        labelBuilder: (type) => type,
+                        onChanged: (value) {
+                          setState(() {
+                            typeController.text = value;
+                            if (value == '배당' &&
+                                _selectedMarketResult != null) {
+                              _selectedMarketResult = null;
+                              selectedMarketAssetId = null;
+                              searchController.clear();
+                              searchMessage = null;
+                            }
+                            _inputErrors.remove(quantityController);
+                            _inputErrors.remove(realizedProfitController);
+                          });
+                        },
                       ),
-                    ),
-                    SizedBox(
-                      height: context.spacing.xs + context.spacing.xs / 4,
-                    ),
-                    MoneyfyChoiceWrap<String>(
-                      options: _transactionTypes,
-                      value: typeController.text.trim(),
-                      labelBuilder: (type) => type,
-                      onChanged: (value) {
-                        setState(() {
-                          typeController.text = value;
-                          _inputErrors.remove(quantityController);
-                          _inputErrors.remove(realizedProfitController);
-                        });
-                      },
-                    ),
-                    SizedBox(
-                      height: context.spacing.sm + context.spacing.xs / 4,
-                    ),
+                      SizedBox(
+                        height: context.spacing.sm + context.spacing.xs / 4,
+                      ),
+                    ],
                     _CalculationToggle(
                       value: includeInCalculations,
                       onChanged: (value) {
@@ -1235,147 +1560,168 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
             if (fixed != null)
               MoneyfyFormSection(
                 title: '거래 종목',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(fixed.name, style: context.typography.cardTitle),
-                    Text(fixed.marketLabel, style: context.typography.meta),
-                    if (widget.holdingId == null &&
-                        snapshot.connectionState == ConnectionState.done) ...[
-                      SizedBox(height: context.spacing.sm),
-                      if (marketAssetOptions.isEmpty)
-                        TextButton(
-                          onPressed: () async {
-                            if (await context.openAssetCreate() == true &&
-                                mounted) {
-                              setState(
-                                () => _assetsFuture = AppDatabase.instance
-                                    .fetchAssets(),
-                              );
-                            }
-                          },
-                          child: Text('${fixed.assetType} 자산군 추가'),
-                        )
-                      else
-                        MoneyfySelectionField<int>(
-                          label: '거래할 자산군',
-                          options: marketAssetOptions,
-                          value: fixedAsset?.id,
-                          placeholder: '자산군 선택',
-                          onChanged: (value) =>
-                              setState(() => selectedMarketAssetId = value),
+                child: SectionCard(
+                  dense: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (accountFlow != null)
+                        accountFlow
+                      else ...[
+                        MoneyfyAssetTitle(
+                          name: fixed.name,
+                          assetName: assetName,
+                        ),
+                        Text(
+                          fixed.symbolAndMarket,
+                          style: context.typography.meta,
+                        ),
+                      ],
+                      if (widget.holdingId == null &&
+                          widget.assetId == null &&
+                          snapshot.connectionState == ConnectionState.done) ...[
+                        SizedBox(height: context.spacing.sm),
+                        if (marketAssetOptions.isEmpty)
+                          TextButton(
+                            onPressed: () async {
+                              if (await context.openAssetCreate() == true &&
+                                  mounted) {
+                                setState(
+                                  () => _assetsFuture = AppDatabase.instance
+                                      .fetchAssets(),
+                                );
+                              }
+                            },
+                            child: Text('${fixed.assetType} 자산군 추가'),
+                          )
+                        else
+                          MoneyfySelectionField<int>(
+                            label: '거래할 자산군',
+                            options: marketAssetOptions,
+                            value: fixedAsset?.id,
+                            placeholder: '자산군 선택',
+                            onChanged: (value) =>
+                                setState(() => selectedMarketAssetId = value),
+                          ),
+                      ],
+                      if (accountFlow == null && holdingQuantityPreview != null)
+                        Padding(
+                          padding: EdgeInsets.only(top: context.spacing.sm),
+                          child: holdingQuantityPreview,
                         ),
                     ],
-                  ],
+                  ),
                 ),
               )
             else
               MoneyfyFormSection(
-                title: '대상 보유',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.assetBuyMode
-                          ? '매수할 기존 종목을 선택하거나 새 종목을 검색해 주세요.'
-                          : '매수, 매도, 배당, 이자를 기록할 보유 종목을 선택해 주세요.',
-                      style: context.typography.meta,
-                    ),
-                    SizedBox(height: context.spacing.sm),
-                    if (_selectedMarketResult == null)
-                      MoneyfySelectionField<int>(
-                        label: '보유 종목',
-                        options: holdingOptions,
-                        value: currentHolding?.id ?? selectedHoldingId,
-                        placeholder: '보유 종목 선택',
-                        onChanged: (value) {
-                          setState(() {
-                            _selectedMarketResult = null;
-                            searchMessage = null;
-                            selectedMarketAssetId = null;
-                            selectedHoldingId = value;
-                            _inputErrors.remove(quantityController);
-                            if (value != currentHolding?.id) {
-                              selectedIncomeAccount = null;
-                            }
-                            final selectedHolding = _currentHolding(assets);
-                            if (selectedHolding != null) {
-                              nameController.text = selectedHolding.name;
-                            }
-                          });
-                        },
-                      ),
-                    if (includeInCalculations && isIncome)
-                      MoneyfySelectionField<int>(
-                        label: '수입 입금 계좌',
-                        options: incomeAccountOptions,
-                        value: incomeAccount?.value,
-                        placeholder: '입금 계좌 선택',
-                        onChanged: _selectIncomeAccount,
-                      ),
-                    if (widget.item == null) ...[
-                      if (_selectedMarketResult == null)
-                        SizedBox(height: context.spacing.sm),
-                      MarketSearchField<MarketSearchResult>(
-                        label: '새 종목 검색',
-                        controller: searchController,
-                        message: searchMessage,
-                        localSearch: (query) => searchMarketLocally(
-                          assets,
-                          _searchableAssetTypes(assets),
-                          query,
+                title: canSelectInstrument ? '대상 보유' : '거래 종목',
+                child: SectionCard(
+                  dense: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (canSelectInstrument) ...[
+                        Text(
+                          widget.assetBuyMode
+                              ? '매수할 기존 종목을 선택하거나 새 종목을 검색해 주세요.'
+                              : '매수, 매도, 배당, 이자를 기록할 보유 종목을 선택해 주세요.',
+                          style: context.typography.meta,
                         ),
-                        verify: (query, local) async {
-                          final types = _searchableAssetTypes(assets);
-                          final primary = _assetForMarketSearch(
-                            assets,
-                          )?.assetType;
-                          if (primary == null || types.isEmpty) return local;
-                          final result = await verifyMarketSymbol(
-                            primaryAssetType: primary,
-                            searchableAssetTypes: types,
-                            query: query,
-                            localResults: local,
-                          );
-                          return result == null
-                              ? local
-                              : mergeMarketResults(result, local);
-                        },
-                        itemBuilder: (_, item) =>
-                            _SearchResultTile(result: item, onTap: null),
-                        selected: _selectedMarketResult == null
-                            ? null
-                            : _SelectedTransactionMarketResultView(
-                                result: _selectedMarketResult!,
-                              ),
-                        onEdited: () {
-                          if (_selectedMarketResult == null) return;
-                          setState(() {
-                            _selectedMarketResult = null;
-                            searchMessage = null;
-                            selectedMarketAssetId = null;
-                          });
-                        },
-                        onSelected: (result) =>
-                            _selectMarketResult(assets, result),
-                      ),
-                      if (_selectedMarketResult != null &&
-                          !widget.assetBuyMode) ...[
                         SizedBox(height: context.spacing.sm),
-                        MoneyfySelectionField<int>(
-                          label: '자산군',
-                          options: marketAssetOptions,
-                          value: selectedMarketAssetId,
-                          placeholder: '자산군 선택',
-                          onChanged: (value) {
+                      ],
+                      if (marketResult == null)
+                        accountFlow ??
+                            (canSelectInstrument
+                                ? holdingField()
+                                : instrumentSummary),
+                      if (includeInCalculations &&
+                          isIncome &&
+                          !showsIncomeDeposit)
+                        if (isDividend)
+                          Text(
+                            incomeAccount?.title ?? '입금 계좌 없음',
+                            style: context.typography.meta,
+                          )
+                        else
+                          incomeField(),
+                      if (widget.item == null && canSelectInstrument) ...[
+                        if (_selectedMarketResult == null)
+                          SizedBox(height: context.spacing.sm),
+                        MarketSearchField<MarketSearchResult>(
+                          label: '새 종목 검색',
+                          controller: searchController,
+                          message: searchMessage,
+                          localSearch: (query) => searchMarketLocally(
+                            assets,
+                            _searchableAssetTypes(assets),
+                            query,
+                          ),
+                          verify: (query, local) async {
+                            final types = _searchableAssetTypes(assets);
+                            final primary = _assetForMarketSearch(
+                              assets,
+                            )?.assetType;
+                            if (primary == null || types.isEmpty) return local;
+                            final result = await verifyMarketSymbol(
+                              primaryAssetType: primary,
+                              searchableAssetTypes: types,
+                              query: query,
+                              localResults: local,
+                            );
+                            return result == null
+                                ? local
+                                : mergeMarketResults(result, local);
+                          },
+                          itemBuilder: (_, item) =>
+                              _SearchResultTile(result: item, onTap: null),
+                          selected: marketResult == null
+                              ? null
+                              : accountFlow == null
+                              ? _SelectedTransactionMarketResultView(
+                                  result: marketResult,
+                                  assetName: assetName,
+                                )
+                              : Padding(
+                                  padding: EdgeInsets.only(
+                                    top: context.spacing.sm,
+                                  ),
+                                  child: accountFlow,
+                                ),
+                          onEdited: () {
+                            if (_selectedMarketResult == null) return;
                             setState(() {
-                              selectedMarketAssetId = value;
+                              _selectedMarketResult = null;
+                              searchMessage = null;
+                              selectedMarketAssetId = null;
                             });
                           },
+                          onSelected: (result) =>
+                              _selectMarketResult(assets, result),
                         ),
+                        if (_selectedMarketResult != null &&
+                            !widget.assetBuyMode) ...[
+                          SizedBox(height: context.spacing.sm),
+                          MoneyfySelectionField<int>(
+                            label: '자산군',
+                            options: marketAssetOptions,
+                            value: selectedMarketAssetId,
+                            placeholder: '자산군 선택',
+                            onChanged: (value) {
+                              setState(() {
+                                selectedMarketAssetId = value;
+                              });
+                            },
+                          ),
+                        ],
                       ],
+                      if (accountFlow == null && holdingQuantityPreview != null)
+                        Padding(
+                          padding: EdgeInsets.only(top: context.spacing.sm),
+                          child: holdingQuantityPreview,
+                        ),
                     ],
-                  ],
+                  ),
                 ),
               ),
             MoneyfyFormSection(
@@ -1383,11 +1729,11 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
               child: Column(
                 children: [
                   _inputField(dateController, '날짜'),
-                  if (fixed == null) _inputField(nameController, '이름'),
                   _inputField(
                     amountController,
                     ledgerCopy.amountLabel,
                     unit: currencyCode,
+                    groupThousands: true,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -1396,8 +1742,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                     _inputField(
                       quantityController,
                       ledgerCopy.quantityLabel,
+                      groupThousands: true,
                       helperText: isSell && currentHolding != null
-                          ? '매도 가능 수량 ${formatPlainQuantity(sellableQuantity)}'
+                          ? '매도 가능 수량 ${ThousandsInputFormatter.format(formatPlainQuantity(sellableQuantity))}'
                           : null,
                       errorText: sellQuantityError,
                       keyboardType: const TextInputType.numberWithOptions(
@@ -1409,37 +1756,13 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                         buyFxRateController,
                         '매수 환율',
                         unit: '원/USD',
+                        groupThousands: true,
                         helperText:
                             fxRate != null && fxRate == _defaultBuyFxRate
                             ? _defaultBuyFxRateSource
                             : null,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
-                        ),
-                      ),
-                    if (isSell && sellableQuantity > 0)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          bottom: context.spacing.sm + context.spacing.xs / 4,
-                        ),
-                        child: MoneyfyPercentageShortcutButtons(
-                          keyPrefix: 'sell-quantity-shortcut',
-                          onSelected: (ratio) =>
-                              _applySellQuantityRatio(sellableQuantity, ratio),
-                        ),
-                      ),
-                    if (isBuy &&
-                        buyableCash > 0 &&
-                        (!isUsdBuy || includeInCalculations))
-                      Padding(
-                        padding: EdgeInsets.only(
-                          bottom: context.spacing.sm + context.spacing.xs / 4,
-                        ),
-                        child: MoneyfyPercentageShortcutButtons(
-                          keyPrefix: 'buy-cash-shortcut',
-                          enabled: canUseBuyShortcuts,
-                          onSelected: (ratio) =>
-                              _applyBuyCashRatio(buyableCash, ratio),
                         ),
                       ),
                   ],
@@ -1450,6 +1773,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                               realizedProfitController,
                               '실현손익 금액',
                               unit: currencyCode,
+                              groupThousands: true,
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                     signed: true,
@@ -1463,107 +1787,6 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                           _inputErrors.remove(realizedProfitController);
                         });
                       },
-                    ),
-                  if (isIncome)
-                    MoneyfyLedgerPreview.income(
-                      incomeAmount: _formatTradeAmount(
-                        totalAmount,
-                        currencyCode ?? 'KRW',
-                      ),
-                      depositAccount: skipsIncomeDeposit
-                          ? '입금 없음'
-                          : incomeAccount?.title ?? '입금 계좌 선택',
-                      depositAmount: _formatTradeAmount(
-                        skipsIncomeDeposit
-                            ? 0
-                            : incomeAccount == null
-                            ? null
-                            : totalAmount,
-                        currencyCode ?? 'KRW',
-                      ),
-                    )
-                  else
-                    MoneyfyLedgerPreview(
-                      rows: [
-                        if (fixed == null)
-                          MoneyfyLedgerPreviewRow(
-                            label: '거래 유형',
-                            value: transactionType,
-                          ),
-                        if (fixed == null || (!isUsdBuy && !isSell))
-                          MoneyfyLedgerPreviewRow(
-                            label: '종목',
-                            value: targetHoldingLabel,
-                          ),
-                        if (isUsdBuy) ...[
-                          MoneyfyLedgerPreviewRow(
-                            label: '결제 계좌',
-                            value: !includeInCalculations
-                                ? '기록만 저장'
-                                : settlementCash?.name ??
-                                      (settlementAssetId == null
-                                          ? '-'
-                                          : 'USD 현금 계좌 없음'),
-                          ),
-                          MoneyfyLedgerPreviewRow(
-                            label: '사용 가능 잔액',
-                            value: _formatTradeAmount(
-                              includeInCalculations && settlementAssetId != null
-                                  ? buyableCash
-                                  : null,
-                              'USD',
-                            ),
-                          ),
-                          MoneyfyLedgerPreviewRow(
-                            label: '달러 차감액',
-                            value: !includeInCalculations
-                                ? r'$0'
-                                : _formatTradeAmount(totalAmount, 'USD'),
-                          ),
-                          MoneyfyLedgerPreviewRow(
-                            label: '원화 매입금액',
-                            value: _formatTradeAmount(
-                              totalAmount == null || fxRate == null
-                                  ? null
-                                  : totalAmount * fxRate,
-                              'KRW',
-                            ),
-                          ),
-                        ] else if (isSell) ...[
-                          MoneyfyLedgerPreviewRow(
-                            label: '입금 계좌',
-                            value: !includeInCalculations
-                                ? '기록만 저장'
-                                : settlementCash?.name ??
-                                      (settlementAssetId == null ||
-                                              currencyCode == null
-                                          ? '-'
-                                          : '$currencyCode 현금 계좌 (자동 생성)'),
-                          ),
-                          MoneyfyLedgerPreviewRow(
-                            label: '입금액',
-                            value: _formatTradeAmount(
-                              includeInCalculations
-                                  ? sellEstimate?.proceeds
-                                  : 0,
-                              currencyCode ?? 'KRW',
-                            ),
-                          ),
-                          MoneyfyLedgerPreviewRow(
-                            label: '예상 실현손익',
-                            value:
-                                '${sellProfit != null && sellProfit.isFinite && sellProfit > 0 ? '+' : ''}'
-                                '${_formatTradeAmount(sellProfit, currencyCode ?? 'KRW')}',
-                          ),
-                        ] else
-                          MoneyfyLedgerPreviewRow(
-                            label: '거래금액',
-                            value: _formatTradeAmount(
-                              totalAmount,
-                              currencyCode ?? 'KRW',
-                            ),
-                          ),
-                      ],
                     ),
                 ],
               ),
@@ -1641,10 +1864,15 @@ class _RealizedProfitInput extends StatelessWidget {
 }
 
 class _SearchResultTile extends StatelessWidget {
-  const _SearchResultTile({required this.result, required this.onTap});
+  const _SearchResultTile({
+    required this.result,
+    required this.onTap,
+    this.assetName,
+  });
 
   final MarketSearchResult result;
   final VoidCallback? onTap;
+  final String? assetName;
 
   @override
   Widget build(BuildContext context) {
@@ -1664,8 +1892,9 @@ class _SearchResultTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    result.name,
+                  MoneyfyAssetTitle(
+                    name: result.name,
+                    assetName: assetName,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: context.colors.neutralText,
                       fontWeight: AppFontWeights.semibold,
@@ -1698,9 +1927,13 @@ class _SearchResultTile extends StatelessWidget {
 }
 
 class _SelectedTransactionMarketResultView extends StatelessWidget {
-  const _SelectedTransactionMarketResultView({required this.result});
+  const _SelectedTransactionMarketResultView({
+    required this.result,
+    required this.assetName,
+  });
 
   final MarketSearchResult result;
+  final String? assetName;
 
   @override
   Widget build(BuildContext context) {
@@ -1714,7 +1947,11 @@ class _SelectedTransactionMarketResultView extends StatelessWidget {
           color: context.colors.primary.withValues(alpha: 0.2),
         ),
       ),
-      child: _SearchResultTile(result: result, onTap: () {}),
+      child: _SearchResultTile(
+        result: result,
+        onTap: () {},
+        assetName: assetName,
+      ),
     );
   }
 }

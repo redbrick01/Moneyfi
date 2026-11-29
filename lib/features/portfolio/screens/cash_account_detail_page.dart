@@ -488,7 +488,6 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                         date: transaction.date,
                         typeLabel: transaction.type,
                         description: [
-                          transaction.name.trim(),
                           transaction.memo.trim(),
                           _ledgerLineMeta(transaction),
                           if (!transaction.includeInCalculations) '기록전용',

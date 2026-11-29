@@ -42,6 +42,14 @@ double _tradeSettlementAmount({
   return parsedAmount * parsedQuantity;
 }
 
+double estimateTradeSettlementAmount({
+  required double unitPrice,
+  required double quantity,
+}) => _tradeSettlementAmount(
+  amount: _formatPlainAmount(unitPrice),
+  quantity: formatPlainQuantity(quantity),
+);
+
 double _calculateSellRealizedProfit(
   double unitPrice,
   double quantity,
@@ -230,6 +238,10 @@ String _ledgerInvestmentActionLabel(String action) {
     'buy' => '매수',
     'sell' => '매도',
     'dividend' => '배당',
+    'holding_move_in' || 'holding_split_out' || 'holding_split_in' => '이동',
+    'holding_merge_out' || 'holding_merge_in' => '합치기',
+    'holding_reversal_out' || 'holding_reversal_in' => '이동 취소',
+    'holding_return_out' || 'holding_return_in' => '되옮기기',
     'interest' => '이자',
     'fee' => '수수료',
     'tax' => '세금',

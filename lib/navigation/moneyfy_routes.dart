@@ -100,13 +100,19 @@ abstract final class MoneyfyRoutePaths {
   static String holdingDetail(int holdingId) => '/holdings/$holdingId';
   static String holdingDetailWithClientId(
     int holdingId,
-    String? holdingClientId,
-  ) {
-    return _withOptionalQuery(
+    String? holdingClientId, {
+    bool focusHistory = false,
+  }) {
+    final location = _withOptionalQuery(
       holdingDetail(holdingId),
       'holdingClientId',
       holdingClientId,
     );
+    if (!focusHistory) return location;
+    final uri = Uri.parse(location);
+    return uri
+        .replace(queryParameters: {...uri.queryParameters, 'history': '1'})
+        .toString();
   }
 
   static String cashAccountDetail(int holdingId) => '/cash-accounts/$holdingId';
@@ -136,6 +142,8 @@ abstract final class MoneyfyRoutePaths {
     required int holdingId,
     String? holdingClientId,
     String? defaultName,
+    String? defaultType,
+    bool lockHolding = false,
   }) {
     return _withQuery(transactionCreate(holdingId), {
       'assetId': '$assetId',
@@ -143,6 +151,9 @@ abstract final class MoneyfyRoutePaths {
         'holdingClientId': holdingClientId,
       if (defaultName != null && defaultName.isNotEmpty)
         'defaultName': defaultName,
+      if (defaultType != null && defaultType.isNotEmpty)
+        'defaultType': defaultType,
+      if (lockHolding) 'lockHolding': 'true',
     });
   }
 
@@ -198,10 +209,15 @@ class AssetDetailRouteArgs {
 }
 
 class HoldingDetailRouteArgs {
-  const HoldingDetailRouteArgs({required this.holdingId, this.holdingClientId});
+  const HoldingDetailRouteArgs({
+    required this.holdingId,
+    this.holdingClientId,
+    this.focusHistory = false,
+  });
 
   final int holdingId;
   final String? holdingClientId;
+  final bool focusHistory;
 }
 
 class CashAccountDetailRouteArgs {

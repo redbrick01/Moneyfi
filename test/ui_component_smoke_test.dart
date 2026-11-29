@@ -165,6 +165,17 @@ void main() {
     expect(find.text('재시도'), findsOneWidget);
   });
 
+  testWidgets('empty state content is centered across the card', (tester) async {
+    await pumpUi(
+      tester,
+      const EmptyStateCard(title: '데이터 없음', description: '아직 기록이 없어요.'),
+    );
+
+    final cardCenter = tester.getCenter(find.byType(SectionCard)).dx;
+    expect(tester.getCenter(find.text('데이터 없음')).dx, cardCenter);
+    expect(tester.getCenter(find.text('아직 기록이 없어요.')).dx, cardCenter);
+  });
+
   testWidgets('MoneyfyPage paints scaffold background on pushed pages', (
     tester,
   ) async {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
@@ -30,7 +31,9 @@ class _CashAccountFormPageState extends State<CashAccountFormPage> {
     super.initState();
     nameController = TextEditingController(text: widget.item?.name ?? '');
     balanceController = TextEditingController(
-      text: widget.item == null ? '' : widget.item!.quantity.toString(),
+      text: ThousandsInputFormatter.format(
+        widget.item?.quantity.toString() ?? '',
+      ),
     );
     noteController = TextEditingController(text: widget.item?.note ?? '');
     selectedCurrencyCode = widget.item?.currencyCode ?? currencyOptions.first;
@@ -66,7 +69,9 @@ class _CashAccountFormPageState extends State<CashAccountFormPage> {
       return;
     }
 
-    final balanceText = _numberText(balanceValidation.value!);
+    final balanceText = ThousandsInputFormatter.format(
+      _numberText(balanceValidation.value!),
+    );
     if (nameController.text.trim() != nameValidation.value ||
         balanceController.text.trim() != balanceText) {
       setState(() {
@@ -190,6 +195,7 @@ class _CashAccountFormPageState extends State<CashAccountFormPage> {
               MoneyfyFormField(
                 label: widget.item == null ? '초기 잔고' : '현재 잔고',
                 controller: balanceController,
+                groupThousands: true,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),

@@ -37,26 +37,22 @@ class MyPage extends StatelessWidget {
       title: 'My',
       hasFloatingNavInset: true,
       scrollController: scrollController,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AppUpdateSetting(isActive: isActive),
-          SizedBox(height: context.spacing.sectionGap),
-          const _MyPageBody(),
-        ],
-      ),
+      body: _MyPageBody(isActive: isActive),
     );
   }
 }
 
 class _MyPageBody extends StatelessWidget {
-  const _MyPageBody();
+  const _MyPageBody({required this.isActive});
+
+  final bool isActive;
 
   @override
   Widget build(BuildContext context) {
+    final updateSetting = AppUpdateSetting(isActive: isActive);
     if (!AuthService.isConfigured) {
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           StatusCard(
             icon: AppIconName.settings,
@@ -84,6 +80,8 @@ class _MyPageBody extends StatelessWidget {
               );
             },
           ),
+          SizedBox(height: context.spacing.sectionGap),
+          updateSetting,
         ],
       );
     }
@@ -93,16 +91,40 @@ class _MyPageBody extends StatelessWidget {
       builder: (context, snapshot) {
         final user = AuthService.currentUser;
         if (user == null) {
-          return const _LoggedOutView();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _LoggedOutView(),
+              SizedBox(height: context.spacing.sectionGap),
+              updateSetting,
+            ],
+          );
         }
-        return _LoggedInView(user: user);
+        return _LoggedInView(user: user, isActive: isActive);
       },
     );
   }
 }
 
-class _LoggedOutView extends StatelessWidget {
+class _LoggedOutView extends StatefulWidget {
   const _LoggedOutView();
+
+  @override
+  State<_LoggedOutView> createState() => _LoggedOutViewState();
+}
+
+class _LoggedOutViewState extends State<_LoggedOutView> {
+  final _loginButtonKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final buttonContext = _loginButtonKey.currentContext;
+      if (buttonContext == null) return;
+      Scrollable.ensureVisible(buttonContext, alignment: 0.5);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -155,6 +177,7 @@ class _LoggedOutView extends StatelessWidget {
                         ),
                         SizedBox(height: context.spacing.md),
                         AppPrimaryButton(
+                          key: _loginButtonKey,
                           label: '로그인',
                           expand: true,
                           onPressed: context.openLogin,
@@ -179,9 +202,10 @@ class _LoggedOutView extends StatelessWidget {
 }
 
 class _LoggedInView extends StatefulWidget {
-  const _LoggedInView({required this.user});
+  const _LoggedInView({required this.user, required this.isActive});
 
   final User user;
+  final bool isActive;
 
   @override
   State<_LoggedInView> createState() => _LoggedInViewState();
@@ -521,6 +545,8 @@ class _LoggedInViewState extends State<_LoggedInView> {
           title: '계정 및 데이터',
           child: Column(
             children: [
+              AppUpdateSetting(isActive: widget.isActive, embedded: true),
+              AppDivider(),
               SettingsActionRow(
                 icon: VisualSpec.icon.insights,
                 title: 'GPT용 DB 요약 복사',

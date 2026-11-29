@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 
+import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
+import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
 import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/utils/input_validators.dart';
 import 'package:moneyfy/components/forms/form_design.dart';
+import 'package:moneyfy/components/section_card.dart';
 
-const _cashTransactionTypes = ['입금', '출금', '환전', '이체', '이자'];
+const _cashTransactionTypes = ['입금', '출금', '환전', '이체'];
 
 class _CashLedgerCopy {
   const _CashLedgerCopy({required this.amountLabel});
@@ -26,6 +29,7 @@ class CashTransactionFormPage extends StatefulWidget {
     this.defaultName,
     this.defaultType,
     this.assetsFutureForTesting,
+    this.exchangeRateLoaderForTesting,
   });
 
   final int assetId;
@@ -35,6 +39,7 @@ class CashTransactionFormPage extends StatefulWidget {
   final String? defaultName;
   final String? defaultType;
   final Future<List<AssetItem>>? assetsFutureForTesting;
+  final Future<double?> Function()? exchangeRateLoaderForTesting;
 
   @override
   State<CashTransactionFormPage> createState() =>
@@ -44,18 +49,20 @@ class CashTransactionFormPage extends StatefulWidget {
 class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
   late final TextEditingController dateController;
   late final TextEditingController typeController;
-  late final TextEditingController nameController;
   late final TextEditingController amountController;
   late final TextEditingController exchangeRateController;
   List<_CashAccountOption> cashAccountOptions = const [];
   late int selectedSourceHoldingId;
   int? selectedTransferTargetHoldingId;
-  String sourceCurrencyCode = 'KRW';
-  double sourceExchangeRate = 1;
+  int? selectedExchangeTargetHoldingId;
   late bool includeInCalculations;
   bool isSaving = false;
   String? selectedTransferTargetClientId;
   final _inputErrors = <TextEditingController, String>{};
+  Map<int, double> _originalCashDeltas = const {};
+  bool _hasLoadedCashAccountOptions = false;
+  bool _isLoadingExchangeRate = false;
+  bool _hasEditedExchangeRate = false;
 
   @override
   void initState() {
@@ -68,15 +75,63 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
           item?.type ??
           (_cashTransactionTypes.contains(defaultType) ? defaultType : '입금'),
     );
-    nameController = TextEditingController(
-      text: item?.name ?? widget.defaultName ?? '',
+    final amount = item?.amount ?? '';
+    amountController = TextEditingController(
+      text: ThousandsInputFormatter.format(
+        item?.ledgerAction == 'fx_in'
+            ? ''
+            : item?.type == '환전' || item?.type == '이체'
+            ? amount.replaceFirst(RegExp(r'^-'), '')
+            : amount,
+      ),
     );
-    amountController = TextEditingController(text: item?.amount ?? '');
     exchangeRateController = TextEditingController();
     amountController.addListener(_handlePreviewInputChanged);
+    exchangeRateController.addListener(_handlePreviewInputChanged);
     selectedSourceHoldingId = item?.holdingId ?? widget.holdingId;
     includeInCalculations = item?.includeInCalculations ?? true;
     _loadCashAccountOptions();
+  }
+
+  Future<double?> _fetchCurrentExchangeRate() async {
+    try {
+      final rate = await MarketDataService.instance.refreshUsdKrwRate();
+      if (rate != null && rate.isFinite && rate > 0) return rate;
+    } catch (_) {
+      // Keep the last stored rate available when the refresh fails.
+    }
+    return AppDatabase.instance.fetchLatestExchangeRate();
+  }
+
+  Future<void> _fillDefaultExchangeRate() async {
+    if (!_hasLoadedCashAccountOptions ||
+        typeController.text.trim() != '환전' ||
+        !includeInCalculations ||
+        _isLoadingExchangeRate ||
+        _hasEditedExchangeRate ||
+        exchangeRateController.text.isNotEmpty) {
+      return;
+    }
+
+    _isLoadingExchangeRate = true;
+    try {
+      final loader =
+          widget.exchangeRateLoaderForTesting ?? _fetchCurrentExchangeRate;
+      final rate = await loader();
+      if (mounted &&
+          !_hasEditedExchangeRate &&
+          rate != null &&
+          rate.isFinite &&
+          rate > 0) {
+        exchangeRateController.text = ThousandsInputFormatter.format(
+          _numberText(rate),
+        );
+      }
+    } catch (_) {
+      // The rate can still be entered manually.
+    } finally {
+      _isLoadingExchangeRate = false;
+    }
   }
 
   String _todayText() {
@@ -91,9 +146,9 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
   void dispose() {
     dateController.dispose();
     typeController.dispose();
-    nameController.dispose();
     amountController.removeListener(_handlePreviewInputChanged);
     amountController.dispose();
+    exchangeRateController.removeListener(_handlePreviewInputChanged);
     exchangeRateController.dispose();
     super.dispose();
   }
@@ -109,12 +164,14 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     String label, {
     String? unit,
     TextInputType? keyboardType,
+    bool groupThousands = false,
   }) {
     return MoneyfyFormField(
       label: label,
       unit: unit,
       controller: controller,
       keyboardType: keyboardType,
+      groupThousands: groupThousands,
       errorText: _inputErrors[controller],
       onChanged: (_) {
         if (_inputErrors.containsKey(controller)) {
@@ -128,10 +185,6 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     if (isSaving || typeController.text.trim().isEmpty) return;
     final transactionType = typeController.text.trim();
     final dateValidation = MoneyfyInputValidators.date(dateController.text);
-    final nameValidation = MoneyfyInputValidators.requiredText(
-      nameController.text,
-      fieldName: '이름',
-    );
     final amountValidation = MoneyfyInputValidators.decimal(
       amountController.text,
       fieldName: '금액',
@@ -139,7 +192,6 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     );
     final errors = <TextEditingController, String>{
       dateController: ?dateValidation.message,
-      nameController: ?nameValidation.message,
       amountController: ?amountValidation.message,
     };
     if (errors.isNotEmpty) {
@@ -175,18 +227,20 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     final exchangeRateText = exchangeRateValidation == null
         ? ''
         : _numberText(exchangeRateValidation.value!);
+    final displayAmount = ThousandsInputFormatter.format(amountText);
+    final displayExchangeRate = ThousandsInputFormatter.format(
+      exchangeRateText,
+    );
 
     if (dateController.text.trim() != dateValidation.value ||
-        nameController.text.trim() != nameValidation.value ||
-        amountController.text.trim() != amountText ||
+        amountController.text.trim() != displayAmount ||
         (exchangeRateValidation != null &&
-            exchangeRateController.text.trim() != exchangeRateText)) {
+            exchangeRateController.text.trim() != displayExchangeRate)) {
       setState(() {
         dateController.text = dateValidation.value!;
-        nameController.text = nameValidation.value!;
-        amountController.text = amountText;
+        amountController.text = displayAmount;
         if (exchangeRateValidation != null) {
-          exchangeRateController.text = exchangeRateText;
+          exchangeRateController.text = displayExchangeRate;
         }
       });
     }
@@ -203,14 +257,30 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
           includeInCalculations && transactionType == '이체'
           ? await _resolveTransferTargetHoldingId()
           : null;
+      final exchangeTarget = includeInCalculations && transactionType == '환전'
+          ? _exchangeTargetAccount(_exchangeTargetOptions(currentSourceOption))
+          : null;
+      final exchangeTargetHoldingId = exchangeTarget == null
+          ? null
+          : await AppDatabase.instance.resolveCashHoldingId(
+              holdingId: exchangeTarget.holdingId,
+              clientId: exchangeTarget.clientId,
+            );
+      if (exchangeTarget != null && exchangeTargetHoldingId == null) {
+        throw StateError('환전 대상 현금 계좌를 찾을 수 없습니다.');
+      }
       final item = widget.item;
+      final name =
+          (item?.name ?? currentSourceOption?.name ?? widget.defaultName ?? '')
+              .trim();
+      final transactionName = name.isEmpty ? transactionType : name;
       if (!includeInCalculations && item == null) {
         await AppDatabase.instance.createTransaction(
           assetId: currentAssetId,
           holdingId: currentHoldingId,
           date: dateValidation.value!,
           type: transactionType,
-          name: nameValidation.value!,
+          name: transactionName,
           amount: amountText,
           quantity: '',
           includeInCalculations: false,
@@ -221,15 +291,16 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
           sourceHoldingId: currentHoldingId,
           targetHoldingId: transferTargetHoldingId!,
           date: dateValidation.value!,
-          name: nameValidation.value!,
+          name: transactionName,
           amount: amountText,
         );
       } else if (item == null && transactionType == '환전') {
         await AppDatabase.instance.createCashExchange(
           assetId: currentAssetId,
           sourceHoldingId: currentHoldingId,
+          targetHoldingId: exchangeTargetHoldingId,
           date: dateValidation.value!,
-          name: nameValidation.value!,
+          name: transactionName,
           amount: amountText,
           exchangeRate: exchangeRateValidation!.value!,
         );
@@ -239,7 +310,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
           holdingId: currentHoldingId,
           date: dateValidation.value!,
           type: transactionType,
-          name: nameValidation.value!,
+          name: transactionName,
           amount: amountText,
           quantity: '',
           includeInCalculations: includeInCalculations,
@@ -253,12 +324,11 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
             holdingId: currentHoldingId,
             date: dateValidation.value!,
             type: transactionType,
-            name: nameValidation.value!,
+            name: transactionName,
             amount: amountText,
             quantity: transactionType == '환전' ? exchangeRateText : '',
-            counterpartyHoldingId: transactionType == '이체'
-                ? transferTargetHoldingId
-                : null,
+            counterpartyHoldingId:
+                transferTargetHoldingId ?? exchangeTargetHoldingId,
             ledgerEventId: item.ledgerEventId,
             ledgerLineId: item.ledgerLineId,
             ledgerKind: item.ledgerKind,
@@ -297,64 +367,55 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     return value % 1 == 0 ? value.toStringAsFixed(0) : value.toString();
   }
 
-  String _amountShortcutText(double value) {
-    final safeValue = value <= 0 ? 0.0 : (value * 1000).floorToDouble() / 1000;
-    return _numberText(safeValue);
+  double? get _previewAmount {
+    final amount = _parseFormNumber(amountController.text);
+    return amount != null && amount.isFinite && amount > 0 ? amount : null;
   }
 
-  String _cashTransactionAmountPreview() {
-    final amount = _parseFormNumber(amountController.text);
-    if (amount == null || !amount.isFinite || amount <= 0) return '-';
-    return MoneyfyDisplayCurrencySettings.formatAmountFromSource(
-      amount,
-      sourceCurrency: sourceCurrencyCode,
-      exchangeRate: sourceExchangeRate,
-    );
+  double? _cashExchangeDepositAmount(double? amount, String? currencyCode) {
+    final rate = _parseFormNumber(exchangeRateController.text);
+    if (amount == null || rate == null || !rate.isFinite || rate <= 0) {
+      return null;
+    }
+
+    final depositAmount = switch (currencyCode) {
+      'KRW' => amount / rate,
+      'USD' => amount * rate,
+      _ => 0.0,
+    };
+    return depositAmount.isFinite && depositAmount > 0 ? depositAmount : null;
   }
 
   double? _parseFormNumber(String value) {
     return double.tryParse(value.replaceAll(',', '').trim());
   }
 
-  double _cashShortcutAvailableBalance() {
-    final sourceOption = _selectedSourceOption;
-    if (sourceOption == null) return 0;
-    var balance = sourceOption.balance;
+  double _balanceBeforeTransaction(_CashAccountOption account) {
+    final originalDelta = _originalCashDeltas[account.holdingId];
+    if (originalDelta != null) return account.balance - originalDelta;
+
     final item = widget.item;
-    if (item == null || !item.includeInCalculations) {
-      return balance <= 0 ? 0 : balance;
-    }
-    if (item.holdingId != sourceOption.holdingId) {
-      return balance <= 0 ? 0 : balance;
+    if (item == null ||
+        !item.includeInCalculations ||
+        item.ledgerEventId != null ||
+        item.holdingId != account.holdingId) {
+      return account.balance;
     }
     final existingAmount = _parseFormNumber(item.amount)?.abs() ?? 0;
-    switch (item.type.trim()) {
-      case '출금':
-      case 'withdraw':
-      case 'withdrawal':
-      case '이체':
-      case 'transfer':
-      case '환전':
-      case 'exchange':
-        balance += existingAmount;
-        break;
-      case '입금':
-      case 'deposit':
-      case '이자':
-      case 'interest':
-        balance -= existingAmount;
-        break;
-    }
-    return balance <= 0 ? 0 : balance;
-  }
-
-  void _applyCashAmountRatio(double availableBalance, double ratio) {
-    final selectedAmount = ratio >= 1
-        ? availableBalance
-        : availableBalance * ratio;
-    setState(() {
-      amountController.text = _amountShortcutText(selectedAmount);
-    });
+    return switch (item.type.trim()) {
+      '출금' ||
+      'withdraw' ||
+      'withdrawal' ||
+      '이체' ||
+      'transfer' ||
+      '환전' ||
+      'exchange' => account.balance + existingAmount,
+      '입금' ||
+      'deposit' ||
+      '이자' ||
+      'interest' => account.balance - existingAmount,
+      _ => account.balance,
+    };
   }
 
   void _showValidationMessage(String message) {
@@ -429,8 +490,8 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
                   assetId: holding.assetId ?? asset.id ?? widget.assetId,
                   holdingId: holding.id!,
                   clientId: holding.clientId,
-                  title: '${asset.alias} · ${holding.name}',
-                  subtitle: holding.currencyCode,
+                  name: holding.name,
+                  assetName: asset.displayName,
                   currencyCode: holding.currencyCode,
                   exchangeRate: holding.exchangeRate,
                   balance: holding.quantity,
@@ -440,7 +501,9 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
         .toList(growable: false);
 
     var initialSourceSelection = loadedSourceHolding?.id ?? widget.holdingId;
+    double? originalExchangeSourceAmount;
     int? initialSelection;
+    int? initialExchangeTarget;
     if (widget.item != null && widget.item!.id != null) {
       if (widget.item!.type.trim() == '이체') {
         initialSourceSelection =
@@ -454,41 +517,60 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
             );
       }
       if (widget.item!.type.trim() == '환전') {
+        final eventId = widget.item!.ledgerEventId ?? widget.item!.id!.abs();
+        final accounts = await AppDatabase.instance.fetchCashExchangeAccounts(
+          eventId,
+        );
+        initialExchangeTarget = accounts?.targetHoldingId;
+        if (widget.item!.ledgerAction == 'fx_in') {
+          initialSourceSelection =
+              accounts?.sourceHoldingId ?? initialSourceSelection;
+          originalExchangeSourceAmount = accounts?.sourceAmount;
+        }
         final exchangeRate = await AppDatabase.instance
-            .fetchLinkedCashExchangeRate(widget.item!.id!.abs());
-        if (exchangeRate != null && exchangeRate > 0) {
-          exchangeRateController.text = exchangeRate.toString();
+            .fetchLinkedCashExchangeRate(eventId);
+        if (mounted &&
+            !_hasEditedExchangeRate &&
+            exchangeRate != null &&
+            exchangeRate > 0) {
+          exchangeRateController.text = ThousandsInputFormatter.format(
+            exchangeRate.toString(),
+          );
         }
       }
     }
-    final sourceOption = options.where(
-      (option) => option.holdingId == initialSourceSelection,
-    );
-    final sourceCurrencyCodeFromOption = sourceOption.isEmpty
-        ? loadedSourceHolding?.currencyCode ?? 'KRW'
-        : sourceOption.first.currencyCode;
-    final sourceExchangeRateFromOption = sourceOption.isEmpty
-        ? loadedSourceHolding?.exchangeRate ?? 1
-        : sourceOption.first.exchangeRate;
     final initialTargetClientId = initialSelection == null
         ? null
         : options
               .where((option) => option.holdingId == initialSelection)
               .firstOrNull
               ?.clientId;
+    final eventId = widget.item?.ledgerEventId;
+    final originalCashDeltas =
+        eventId != null && widget.item!.includeInCalculations
+        ? await AppDatabase.instance.fetchLedgerCashDeltas(eventId)
+        : const <int, double>{};
 
     if (!mounted) return;
     setState(() {
+      _hasLoadedCashAccountOptions = true;
       cashAccountOptions = options;
+      _originalCashDeltas = originalCashDeltas;
       selectedSourceHoldingId = initialSourceSelection;
       selectedTransferTargetHoldingId = initialSelection;
       selectedTransferTargetClientId = initialTargetClientId;
-      sourceCurrencyCode = sourceCurrencyCodeFromOption;
-      sourceExchangeRate = sourceExchangeRateFromOption;
+      selectedExchangeTargetHoldingId = initialExchangeTarget;
+      if (originalExchangeSourceAmount != null &&
+          amountController.text.isEmpty) {
+        amountController.text = ThousandsInputFormatter.format(
+          _numberText(originalExchangeSourceAmount),
+        );
+      }
       if (initialSelection != null) {
         typeController.text = '이체';
       }
     });
+    _fillDefaultExchangeRate();
   }
 
   _CashAccountOption? get _selectedSourceOption {
@@ -498,20 +580,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
     return null;
   }
 
-  List<MoneyfySelectionOption<int>> _sourceAccountOptions() {
-    return cashAccountOptions
-        .map(
-          (option) => MoneyfySelectionOption<int>(
-            value: option.holdingId,
-            title: option.title,
-            subtitle: _formatCashAccountSubtitle(option),
-            meta: option.currencyCode,
-          ),
-        )
-        .toList(growable: false);
-  }
-
-  List<MoneyfySelectionOption<int>> _transferTargetOptions() {
+  List<_CashAccountOption> _transferTargetOptions() {
     final sourceOption = _selectedSourceOption;
     return cashAccountOptions
         .where(
@@ -520,48 +589,231 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
               (sourceOption == null ||
                   option.currencyCode == sourceOption.currencyCode),
         )
-        .map(
-          (option) => MoneyfySelectionOption<int>(
-            value: option.holdingId,
-            title: option.title,
-            subtitle: _formatCashAccountSubtitle(option),
-            meta: option.currencyCode,
-          ),
+        .toList(growable: false);
+  }
+
+  String? _exchangeTargetCurrency(_CashAccountOption? source) =>
+      switch (source?.currencyCode) {
+        'KRW' => 'USD',
+        'USD' => 'KRW',
+        _ => null,
+      };
+
+  List<_CashAccountOption> _exchangeTargetOptions(_CashAccountOption? source) {
+    final currency = _exchangeTargetCurrency(source);
+    if (source == null || currency == null) return const [];
+
+    // The first eligible account matches the exchange save query's default.
+    return cashAccountOptions
+        .where(
+          (account) =>
+              account.assetId == source.assetId &&
+              account.currencyCode == currency,
         )
         .toList(growable: false);
   }
 
-  String _formatCashAccountSubtitle(_CashAccountOption option) {
-    final balanceText = MoneyfyDisplayCurrencySettings.formatAmountFromSource(
-      option.balance,
-      sourceCurrency: option.currencyCode,
-      exchangeRate: option.exchangeRate,
+  _CashAccountOption? _exchangeTargetAccount(
+    List<_CashAccountOption> options,
+  ) =>
+      options
+          .where(
+            (account) => account.holdingId == selectedExchangeTargetHoldingId,
+          )
+          .firstOrNull ??
+      options.firstOrNull;
+
+  String _formatCashAccountBalance(_CashAccountOption option) =>
+      MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+        option.balance,
+        sourceCurrency: option.currencyCode,
+        exchangeRate: option.exchangeRate,
+      );
+
+  String _formatCashAccountSubtitle(_CashAccountOption option) =>
+      '${option.currencyCode} · ${_formatCashAccountBalance(option)}';
+
+  MoneyfyFlowEndpoint _accountSummary(
+    BuildContext context,
+    _CashAccountOption? account, {
+    String placeholder = '—',
+    String? placeholderDetails,
+    bool alignRight = false,
+    bool canSelect = false,
+    bool showAssetInName = false,
+    double? balanceChange,
+    String? pendingAssetName,
+    String? pendingCurrency,
+  }) {
+    final textAlign = alignRight ? TextAlign.right : TextAlign.left;
+    final title = account?.name ?? placeholder;
+    final assetName = showAssetInName
+        ? account?.assetName ?? pendingAssetName
+        : null;
+    final name = MoneyfyAssetTitle(
+      name: title,
+      assetName: assetName,
+      textAlign: textAlign,
     );
-    return '${option.currencyCode} · $balanceText';
+    final currency = account?.currencyCode ?? pendingCurrency;
+    final initialBalance = account == null
+        ? 0.0
+        : _balanceBeforeTransaction(account);
+    final showsBalancePreview =
+        balanceChange != null &&
+        currency != null &&
+        (initialBalance + balanceChange).isFinite;
+    final details = switch (account) {
+      null => placeholderDetails,
+      _CashAccountOption option when !showAssetInName =>
+        '${option.assetName} · ${_formatCashAccountSubtitle(option)}',
+      _CashAccountOption option when !showsBalancePreview =>
+        _formatCashAccountBalance(option),
+      _ => null,
+    };
+    final summary = Column(
+      crossAxisAlignment: alignRight
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
+      children: [
+        if (canSelect)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.expand_more_rounded, size: 16),
+              SizedBox(width: context.spacing.xs),
+              Flexible(child: name),
+            ],
+          )
+        else
+          name,
+        if (details != null)
+          Text(details, style: context.typography.meta, textAlign: textAlign),
+      ],
+    );
+    return (
+      summary: summary,
+      equation: showsBalancePreview
+          ? MoneyfyBalanceEquation(
+              balance: initialBalance,
+              change: balanceChange,
+              currency: currency,
+              alignment: alignRight
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
+            )
+          : null,
+    );
   }
 
-  void _selectSourceHolding(int value) {
-    final selectedOption = cashAccountOptions.firstWhere(
-      (option) => option.holdingId == value,
-      orElse: () => _CashAccountOption.empty(value),
+  MoneyfyFlowEndpoint _transferTargetField(
+    BuildContext context,
+    double? balanceChange,
+  ) {
+    final account = cashAccountOptions
+        .where((option) => option.holdingId == selectedTransferTargetHoldingId)
+        .firstOrNull;
+    final options = _transferTargetOptions();
+    return _targetAccountField(
+      context,
+      label: '이체 대상 선택',
+      options: options,
+      account: account,
+      balanceChange: balanceChange,
+      onChanged: (value) {
+        final selected = cashAccountOptions
+            .where((option) => option.holdingId == value)
+            .firstOrNull;
+        setState(() {
+          selectedTransferTargetHoldingId = value;
+          selectedTransferTargetClientId = selected?.clientId;
+        });
+      },
     );
-    final nextTargets = cashAccountOptions
-        .where(
-          (option) =>
-              option.holdingId != value &&
-              option.currencyCode == selectedOption.currencyCode,
-        )
-        .map((option) => option.holdingId)
-        .toSet();
-    setState(() {
-      selectedSourceHoldingId = value;
-      sourceCurrencyCode = selectedOption.currencyCode;
-      sourceExchangeRate = selectedOption.exchangeRate;
-      if (!nextTargets.contains(selectedTransferTargetHoldingId)) {
-        selectedTransferTargetHoldingId = null;
-        selectedTransferTargetClientId = null;
-      }
-    });
+  }
+
+  MoneyfyFlowEndpoint _targetAccountField(
+    BuildContext context, {
+    required String label,
+    required List<_CashAccountOption> options,
+    required _CashAccountOption? account,
+    required ValueChanged<int> onChanged,
+    double? balanceChange,
+  }) {
+    final target = _accountSummary(
+      context,
+      account,
+      placeholder: label,
+      alignRight: true,
+      canSelect: options.isNotEmpty,
+      showAssetInName: true,
+      balanceChange: balanceChange,
+    );
+    return (
+      summary: MoneyfySelectionField<int>(
+        label: label,
+        options: [
+          for (final option in options)
+            MoneyfySelectionOption<int>(
+              value: option.holdingId,
+              title: option.title,
+              subtitle: _formatCashAccountSubtitle(option),
+              meta: option.currencyCode,
+            ),
+        ],
+        value: account?.holdingId,
+        trigger: Semantics(label: '대상 현금 계좌', child: target.summary),
+        onChanged: onChanged,
+      ),
+      equation: target.equation,
+    );
+  }
+
+  MoneyfyFlowEndpoint _exchangeTargetSummary(
+    BuildContext context,
+    _CashAccountOption? source,
+    double? balanceChange,
+  ) {
+    final currency = _exchangeTargetCurrency(source);
+    final options = includeInCalculations
+        ? _exchangeTargetOptions(source)
+        : const <_CashAccountOption>[];
+    final target = _exchangeTargetAccount(options);
+    if (options.length > 1) {
+      return _targetAccountField(
+        context,
+        label: '환전 대상 선택',
+        options: options,
+        account: target,
+        balanceChange: balanceChange,
+        onChanged: (value) =>
+            setState(() => selectedExchangeTargetHoldingId = value),
+      );
+    }
+    final placeholder = !includeInCalculations
+        ? '입금 없음'
+        : currency == null
+        ? '—'
+        : '$currency 현금 계좌';
+    final endpoint = _accountSummary(
+      context,
+      target,
+      placeholder: placeholder,
+      alignRight: true,
+      showAssetInName: true,
+      balanceChange: balanceChange,
+      pendingCurrency: currency,
+      pendingAssetName: includeInCalculations && currency != null
+          ? source?.assetName
+          : null,
+      placeholderDetails: includeInCalculations && currency != null
+          ? '저장 시 생성'
+          : null,
+    );
+    return (
+      summary: Semantics(label: '대상 현금 계좌', child: endpoint.summary),
+      equation: endpoint.equation,
+    );
   }
 
   _CashLedgerCopy _ledgerCopyFor(String type) {
@@ -578,101 +830,111 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
   @override
   Widget build(BuildContext context) {
     final transactionType = typeController.text.trim();
+    final isFixedEdit =
+        widget.item != null && _cashTransactionTypes.contains(transactionType);
+    final isFixedEntry =
+        widget.item == null &&
+        _cashTransactionTypes.contains(widget.defaultType);
+    final showsTypePicker = !isFixedEdit && !isFixedEntry;
     final isInterest = transactionType == '이자';
+    final isTransfer = transactionType == '이체';
+    final isExchange = transactionType == '환전';
     final ledgerCopy = _ledgerCopyFor(transactionType);
-    final sourceOptions = _sourceAccountOptions();
-    final targetOptions = _transferTargetOptions();
     final sourceOption = _selectedSourceOption;
-    final amountPreview = _cashTransactionAmountPreview();
-    final shortcutBalance = switch (transactionType) {
-      '출금' || '이체' || '환전' => _cashShortcutAvailableBalance(),
-      _ => 0.0,
+    final balanceAmount = includeInCalculations ? _previewAmount : null;
+    final sourceBalanceChange = switch (transactionType) {
+      '입금' => balanceAmount,
+      '출금' || '이체' || '환전' => balanceAmount == null ? null : -balanceAmount,
+      _ => null,
     };
-
+    final exchangeDepositAmount = isExchange
+        ? _cashExchangeDepositAmount(balanceAmount, sourceOption?.currencyCode)
+        : null;
+    final source = _accountSummary(
+      context,
+      sourceOption,
+      showAssetInName: _cashTransactionTypes.contains(transactionType),
+      balanceChange: sourceBalanceChange,
+    );
+    final sourceSummary = Semantics(label: '원천 현금 계좌', child: source.summary);
     return MoneyfyFormScaffold(
-      title: widget.item == null ? '현금 거래 추가' : '현금 거래 수정',
+      title: isFixedEdit
+          ? '$transactionType 수정'
+          : isFixedEntry
+          ? '$transactionType 추가'
+          : widget.item == null
+          ? '현금 거래 추가'
+          : '현금 거래 수정',
       actionLabel: isInterest ? '이자 기록 저장' : '저장',
+      actionEnabled:
+          widget.item?.ledgerAction != 'fx_in' || _hasLoadedCashAccountOptions,
       isSaving: isSaving,
       onSave: _save,
       children: [
         MoneyfyFormSection(
-          title: '거래 설정',
+          title: showsTypePicker ? '거래 설정' : null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '거래 유형',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.colors.neutralTextMuted,
-                  fontWeight: AppFontWeights.semibold,
+              if (showsTypePicker) ...[
+                MoneyfyChoiceWrap<String>(
+                  options: [
+                    ..._cashTransactionTypes,
+                    if (widget.item?.type.trim() == '이자') '이자',
+                  ],
+                  value: typeController.text.trim(),
+                  labelBuilder: (type) => type,
+                  onChanged: (value) {
+                    setState(() {
+                      typeController.text = value;
+                      _inputErrors.clear();
+                      if (value != '이체') {
+                        selectedTransferTargetHoldingId = null;
+                        selectedTransferTargetClientId = null;
+                      }
+                    });
+                    _fillDefaultExchangeRate();
+                  },
                 ),
-              ),
-              SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
-              MoneyfyChoiceWrap<String>(
-                options: _cashTransactionTypes,
-                value: typeController.text.trim(),
-                labelBuilder: (type) => type,
-                onChanged: (value) {
-                  setState(() {
-                    typeController.text = value;
-                    _inputErrors.clear();
-                    if (value != '이체') {
-                      selectedTransferTargetHoldingId = null;
-                      selectedTransferTargetClientId = null;
-                    }
-                  });
-                },
-              ),
-              SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
+                SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
+              ],
               _CashCalculationToggle(
                 value: includeInCalculations,
                 onChanged: (value) {
                   setState(() {
                     includeInCalculations = value;
                   });
+                  _fillDefaultExchangeRate();
                 },
               ),
             ],
           ),
         ),
-        MoneyfyFormSection(
-          title: '대상 계좌',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                isInterest
-                    ? '이자가 입금된 현금 계좌를 선택해 주세요.'
-                    : '입금, 출금, 이체, 환전을 기록할 현금 계좌를 선택해 주세요.',
-                style: context.typography.meta,
-              ),
-              SizedBox(height: context.spacing.sm),
-              MoneyfySelectionField<int>(
-                label: transactionType == '이체' || transactionType == '환전'
-                    ? '원천 현금 계좌'
-                    : '현금 계좌',
-                options: sourceOptions,
-                value: selectedSourceHoldingId,
-                placeholder: '현금 계좌 선택',
-                onChanged: _selectSourceHolding,
-              ),
-              if (transactionType == '이체')
-                MoneyfySelectionField<int>(
-                  label: '대상 현금 계좌',
-                  options: targetOptions,
-                  value: selectedTransferTargetHoldingId,
-                  placeholder: '이체 대상 선택',
-                  onChanged: (value) {
-                    final selectedOption = cashAccountOptions
-                        .where((option) => option.holdingId == value)
-                        .firstOrNull;
-                    setState(() {
-                      selectedTransferTargetHoldingId = value;
-                      selectedTransferTargetClientId = selectedOption?.clientId;
-                    });
-                  },
-                ),
-            ],
+        Padding(
+          padding: EdgeInsets.only(bottom: context.spacing.md),
+          child: SectionCard(
+            dense: true,
+            child: isTransfer || isExchange
+                ? MoneyfyFlowRow(
+                    source: (summary: sourceSummary, equation: source.equation),
+                    target: isTransfer
+                        ? _transferTargetField(context, balanceAmount)
+                        : _exchangeTargetSummary(
+                            context,
+                            sourceOption,
+                            exchangeDepositAmount,
+                          ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      sourceSummary,
+                      if (source.equation case final equation?) ...[
+                        SizedBox(height: context.spacing.xs),
+                        equation,
+                      ],
+                    ],
+                  ),
           ),
         ),
         MoneyfyFormSection(
@@ -680,64 +942,25 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
           child: Column(
             children: [
               _inputField(dateController, '날짜'),
-              _inputField(nameController, '이름'),
               _inputField(
                 amountController,
                 ledgerCopy.amountLabel,
                 unit: isInterest ? sourceOption?.currencyCode : null,
+                groupThousands: true,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
               ),
-              if (shortcutBalance > 0)
-                Padding(
-                  padding: EdgeInsets.only(
-                    bottom: context.spacing.sm + context.spacing.xs / 4,
-                  ),
-                  child: MoneyfyPercentageShortcutButtons(
-                    keyPrefix: 'cash-amount-shortcut',
-                    onSelected: (ratio) =>
-                        _applyCashAmountRatio(shortcutBalance, ratio),
-                  ),
-                ),
-              if (isInterest)
-                MoneyfyLedgerPreview.income(
-                  incomeAmount: amountPreview,
-                  depositAccount: includeInCalculations
-                      ? sourceOption?.title ?? '현금 계좌 선택'
-                      : '입금 없음',
-                  depositAmount: includeInCalculations
-                      ? (sourceOption == null ? '-' : amountPreview)
-                      : MoneyfyDisplayCurrencySettings.formatAmountFromSource(
-                          0,
-                          sourceCurrency: sourceCurrencyCode,
-                          exchangeRate: sourceExchangeRate,
-                        ),
-                )
-              else
-                MoneyfyLedgerPreview(
-                  rows: [
-                    MoneyfyLedgerPreviewRow(
-                      label: '거래 유형',
-                      value: transactionType,
-                    ),
-                    MoneyfyLedgerPreviewRow(
-                      label: '현금 계좌',
-                      value: sourceOption?.title ?? '현금 계좌 선택',
-                    ),
-                    MoneyfyLedgerPreviewRow(
-                      label: '거래금액',
-                      value: amountPreview,
-                    ),
-                  ],
-                ),
-              SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
-              if (includeInCalculations && transactionType == '환전') ...[
+              if (includeInCalculations && isExchange)
                 MoneyfyFormField(
                   label: '환율',
                   controller: exchangeRateController,
+                  groupThousands: true,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (_) => _hasEditedExchangeRate = true,
                 ),
-              ],
             ],
           ),
         ),
@@ -774,32 +997,21 @@ class _CashAccountOption {
     required this.assetId,
     required this.holdingId,
     required this.clientId,
-    required this.title,
-    required this.subtitle,
+    required this.name,
+    required this.assetName,
     required this.currencyCode,
     required this.exchangeRate,
     required this.balance,
   });
 
-  factory _CashAccountOption.empty(int holdingId) {
-    return _CashAccountOption(
-      assetId: 0,
-      holdingId: holdingId,
-      clientId: null,
-      title: '현금 계좌',
-      subtitle: '',
-      currencyCode: 'KRW',
-      exchangeRate: 1,
-      balance: 0,
-    );
-  }
-
   final int assetId;
   final int holdingId;
   final String? clientId;
-  final String title;
-  final String subtitle;
+  final String name;
+  final String assetName;
   final String currencyCode;
   final double exchangeRate;
   final double balance;
+
+  String get title => '$assetName · $name';
 }

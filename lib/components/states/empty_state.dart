@@ -92,7 +92,7 @@ class EmptyStateCard extends StatelessWidget {
         variant: cardVariant,
         child: Padding(
           padding: EdgeInsets.symmetric(vertical: context.spacing.sm),
-          child: content,
+          child: Center(child: content),
         ),
       ),
     );

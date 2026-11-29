@@ -1,6 +1,7 @@
 import 'package:moneyfy/components/forms/market_search_field.dart';
 
 import 'package:flutter/material.dart';
+import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 
 import 'package:moneyfy/features/portfolio/services/market_instrument_search.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
@@ -61,13 +62,13 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
     nameController = TextEditingController(text: item?.name ?? '');
     symbolController = TextEditingController(text: item?.symbol ?? '');
     quantityController = TextEditingController(
-      text: item == null ? '' : item.quantity.toString(),
+      text: ThousandsInputFormatter.format(item?.quantity.toString() ?? ''),
     );
     averagePriceController = TextEditingController(
-      text: item == null ? '' : item.averagePrice.toString(),
+      text: ThousandsInputFormatter.format(item?.averagePrice.toString() ?? ''),
     );
     currentPriceController = TextEditingController(
-      text: item == null ? '' : item.currentPrice.toString(),
+      text: ThousandsInputFormatter.format(item?.currentPrice.toString() ?? ''),
     );
     noteController = TextEditingController(text: item?.note ?? '');
     searchController = TextEditingController();
@@ -107,7 +108,9 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
           ? result.exchangeCode
           : exchangeOptions.keys.first;
       currentPriceController.text = result.currentPrice > 0
-          ? _numberInputText(result.currentPrice)
+          ? ThousandsInputFormatter.format(
+              _numberInputText(result.currentPrice),
+            )
           : '';
       searchMessage = '선택됨: ${result.symbol}';
     });
@@ -189,7 +192,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
     final currentPrice = isCashAsset
         ? quantity
         : canSearchMarketItem
-        ? (double.tryParse(currentPriceController.text.trim()) ?? averagePrice)
+        ? currentPriceValidation.value ?? averagePrice
         : currentPriceValidation.value!;
     final item = widget.item;
 
@@ -266,6 +269,9 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
         final isCashAsset = assetType == '현금';
         final canSearchMarketItem =
             widget.item == null && assetType != null && !isCashAsset;
+        final searchableTypes = assetType == null
+            ? const <String>{}
+            : marketSearchAssetTypes(assetType);
 
         return MoneyfyFormScaffold(
           title: widget.item == null ? '보유 항목 추가' : '보유 항목 수정',
@@ -335,11 +341,14 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                       label: '종목 검색',
                       controller: searchController,
                       message: searchMessage,
-                      localSearch: (query) =>
-                          searchMarketLocally([?_asset], {assetType}, query),
+                      localSearch: (query) => searchMarketLocally(
+                        [?_asset],
+                        searchableTypes,
+                        query,
+                      ),
                       verify: (query, local) async {
                         final result = await verifyMarketSymbol(
-                          searchableAssetTypes: {assetType},
+                          searchableAssetTypes: searchableTypes,
                           primaryAssetType: assetType,
                           query: query,
                           localResults: local,
@@ -372,6 +381,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                     MoneyfyFormField(
                       label: '수량',
                       controller: quantityController,
+                      groupThousands: true,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -379,6 +389,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                     MoneyfyFormField(
                       label: '평단',
                       controller: averagePriceController,
+                      groupThousands: true,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -391,6 +402,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                     MoneyfyFormField(
                       label: '수량',
                       controller: quantityController,
+                      groupThousands: true,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -398,6 +410,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                     MoneyfyFormField(
                       label: '평단',
                       controller: averagePriceController,
+                      groupThousands: true,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -405,6 +418,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                     MoneyfyFormField(
                       label: '현재가',
                       controller: currentPriceController,
+                      groupThousands: true,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -413,6 +427,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                     MoneyfyFormField(
                       label: '잔액',
                       controller: quantityController,
+                      groupThousands: true,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),

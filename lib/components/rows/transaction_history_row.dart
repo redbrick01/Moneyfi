@@ -43,7 +43,7 @@ class TransactionHistoryDivider extends StatelessWidget {
   }
 }
 
-enum _TransactionAction { edit, delete }
+enum _TransactionAction { edit, delete, reverse, original }
 
 class TransactionHistoryHeader extends StatelessWidget {
   const TransactionHistoryHeader({
@@ -68,7 +68,7 @@ class TransactionHistoryHeader extends StatelessWidget {
         cells: [
           Text('거래일', style: style),
           Text('유형', style: style),
-          Text('거래명', style: style),
+          Text('거래 정보', style: style),
           if (showPriceDetailColumn)
             Text('수량 × 단가', style: style, textAlign: TextAlign.end),
           Text('거래 금액', style: style, textAlign: TextAlign.end),
@@ -117,6 +117,9 @@ class TransactionHistoryRow extends StatelessWidget {
     this.showPriceDetailColumn = true,
     this.isTrade = false,
     this.onEdit,
+    this.onOpenSource,
+    this.onReverse,
+    this.onOpenOriginal,
     required this.onDelete,
   });
 
@@ -131,12 +134,16 @@ class TransactionHistoryRow extends StatelessWidget {
   final Object groupTag;
   final bool isTrade;
   final VoidCallback? onEdit;
-  final Future<void> Function() onDelete;
+  final VoidCallback? onOpenSource;
+  final VoidCallback? onReverse;
+  final VoidCallback? onOpenOriginal;
+  final Future<void> Function()? onDelete;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final typography = context.typography;
+    final delete = onDelete;
     final metaStyle = typography.caption.copyWith(
       color: colors.neutralTextMuted,
     );
@@ -171,11 +178,13 @@ class TransactionHistoryRow extends StatelessWidget {
 
     return Slidable(
       groupTag: groupTag,
-      endActionPane: moneyfySingleSlideActionPane(
-        onPressed: onDelete,
-        icon: VisualSpec.icon.delete,
-        iconColor: colors.negativeOn,
-      ),
+      endActionPane: delete == null
+          ? null
+          : moneyfySingleSlideActionPane(
+              onPressed: delete,
+              icon: VisualSpec.icon.delete,
+              iconColor: colors.negativeOn,
+            ),
       child: Row(
         children: [
           Expanded(
@@ -248,33 +257,49 @@ class TransactionHistoryRow extends StatelessWidget {
               ),
             ),
           ),
-          PopupMenuButton<_TransactionAction>(
-            tooltip: '거래 옵션',
-            icon: Icon(
-              VisualSpec.icon.more,
-              size: VisualSpec.icon.sizeSmall,
-              color: colors.neutralTextMuted,
+          if (onOpenSource != null)
+            IconButton(
+              tooltip: '출발 종목 내역 보기',
+              icon: const Icon(Icons.history),
+              onPressed: onOpenSource,
             ),
-            itemBuilder: (context) => [
-              if (onEdit != null)
-                const PopupMenuItem(
-                  value: _TransactionAction.edit,
-                  child: Text('수정'),
-                ),
-              const PopupMenuItem(
-                value: _TransactionAction.delete,
-                child: Text('삭제'),
+          if (onEdit != null || delete != null || onReverse != null || onOpenOriginal != null)
+            PopupMenuButton<_TransactionAction>(
+              tooltip: '거래 옵션',
+              icon: Icon(
+                VisualSpec.icon.more,
+                size: VisualSpec.icon.sizeSmall,
+                color: colors.neutralTextMuted,
               ),
-            ],
-            onSelected: (action) async {
-              switch (action) {
-                case _TransactionAction.edit:
-                  onEdit?.call();
-                case _TransactionAction.delete:
-                  await onDelete();
-              }
-            },
-          ),
+              itemBuilder: (context) => [
+                if (onEdit != null)
+                  const PopupMenuItem(
+                    value: _TransactionAction.edit,
+                    child: Text('수정'),
+                  ),
+                if (delete != null)
+                  const PopupMenuItem(
+                    value: _TransactionAction.delete,
+                    child: Text('삭제'),
+                  ),
+                if (onReverse != null)
+                  const PopupMenuItem(value: _TransactionAction.reverse, child: Text('이동 되돌리기')),
+                if (onOpenOriginal != null)
+                  const PopupMenuItem(value: _TransactionAction.original, child: Text('원래 이동 기록 보기')),
+              ],
+              onSelected: (action) async {
+                switch (action) {
+                  case _TransactionAction.edit:
+                    onEdit?.call();
+                  case _TransactionAction.delete:
+                    await delete?.call();
+                case _TransactionAction.reverse:
+                  onReverse?.call();
+                case _TransactionAction.original:
+                  onOpenOriginal?.call();
+                }
+              },
+            ),
         ],
       ),
     );

@@ -1,5 +1,9 @@
 part of 'app_database.dart';
 
+class HoldingMoveChangedError extends StateError {
+  HoldingMoveChangedError() : super('보유 정보가 바뀌었습니다. 이동 내용을 다시 확인해 주세요.');
+}
+
 class InsufficientSellQuantityError extends StateError {
   InsufficientSellQuantityError({
     required double requested,

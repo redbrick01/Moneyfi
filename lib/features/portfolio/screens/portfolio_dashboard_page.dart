@@ -290,11 +290,7 @@ class _PortfolioDashboardPageState extends State<PortfolioDashboardPage> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SummaryCard(
-            refreshTick: _refreshTick,
-            isRefreshing: _isRefreshing,
-            onCreateAsset: _openAssetForm,
-          ),
+          _SummaryCard(refreshTick: _refreshTick, isRefreshing: _isRefreshing),
           SizedBox(height: context.spacing.xl),
           _AssetSectionBasePlate(
             sortOption: _assetSortOption,
@@ -587,15 +583,10 @@ class _MoneyfyHomeWordmark extends StatelessWidget {
 }
 
 class _SummaryCard extends StatefulWidget {
-  const _SummaryCard({
-    required this.refreshTick,
-    required this.isRefreshing,
-    required this.onCreateAsset,
-  });
+  const _SummaryCard({required this.refreshTick, required this.isRefreshing});
 
   final int refreshTick;
   final bool isRefreshing;
-  final Future<void> Function([AssetItem? item]) onCreateAsset;
 
   @override
   State<_SummaryCard> createState() => _SummaryCardState();
@@ -636,7 +627,6 @@ class _SummaryCardState extends State<_SummaryCard> {
         final hasDailyComparison = data.hasDailyComparison;
         final usdKrwRate = data.usdKrwRate;
         final latestUpdatedAt = data.latestUpdatedAt;
-        final isEmptyPortfolio = data.visibleAssetCount == 0 || totalValue <= 0;
 
         final valuationDisplayValue = _formatSignedCurrency(valuationProfit);
         final monthlyDisplayValue = _formatSignedCurrency(monthlyProfit);
@@ -682,14 +672,6 @@ class _SummaryCardState extends State<_SummaryCard> {
                               },
                             ),
                           ],
-                        )
-                      : isEmptyPortfolio
-                      ? _DashboardEmptyInnerPanel(
-                          title: '자산을 추가해 시작해요',
-                          description: '주식/펀드/코인/현금을 등록하면 총자산과 비중을 자동으로 계산해요.',
-                          icon: AppIconName.wallet,
-                          actionLabel: '자산 추가',
-                          onAction: () => widget.onCreateAsset(),
                         )
                       : Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1077,7 +1059,6 @@ Future<_SummaryCardData> _loadSummaryCardData() async {
   }
 
   return _SummaryCardData(
-    visibleAssetCount: items.length,
     totalValue: totalValue,
     valuationProfit: totalValue - totalPurchase,
     valuationProfitRate: totalPurchase == 0
@@ -1198,7 +1179,6 @@ class _PreviousDayComparison {
 
 class _SummaryCardData {
   const _SummaryCardData({
-    required this.visibleAssetCount,
     required this.totalValue,
     required this.valuationProfit,
     required this.valuationProfitRate,
@@ -1214,8 +1194,7 @@ class _SummaryCardData {
   });
 
   const _SummaryCardData.empty()
-    : visibleAssetCount = 0,
-      totalValue = 0,
+    : totalValue = 0,
       valuationProfit = 0,
       valuationProfitRate = 0,
       monthlyProfit = 0,
@@ -1228,7 +1207,6 @@ class _SummaryCardData {
       usdKrwRate = null,
       latestUpdatedAt = null;
 
-  final int visibleAssetCount;
   final double totalValue;
   final double valuationProfit;
   final double valuationProfitRate;
@@ -1949,35 +1927,6 @@ class _AssetProfitLine extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _DashboardEmptyInnerPanel extends StatelessWidget {
-  const _DashboardEmptyInnerPanel({
-    required this.title,
-    required this.description,
-    required this.icon,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  final String title;
-  final String description;
-  final AppIconName icon;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppInnerPanel(
-      child: _DashboardEmptyContent(
-        title: title,
-        description: description,
-        icon: icon,
-        actionLabel: actionLabel,
-        onAction: onAction,
-      ),
     );
   }
 }

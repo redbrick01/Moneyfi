@@ -1,3 +1,5 @@
+import 'package:moneyfy/utils/display_currency.dart';
+
 import 'asset_item.dart';
 
 class FundComponentItem {
@@ -68,6 +70,8 @@ class HoldingMarketSnapshot {
     required this.bps,
     required this.week52High,
     required this.week52Low,
+    this.week52HighValue,
+    this.week52LowValue,
     required this.nav,
     required this.navChangeRate,
     required this.trackingError,
@@ -93,14 +97,26 @@ class HoldingMarketSnapshot {
   factory HoldingMarketSnapshot.fallback(
     HoldingItem holding, {
     bool exchangeNotFound = false,
+    double? lastClose,
   }) {
+    final price =
+        lastClose ??
+        (holding.currentPrice.isFinite && holding.currentPrice > 0
+            ? holding.currentPrice
+            : null);
     return HoldingMarketSnapshot(
       isFallback: true,
       exchangeNotFound: exchangeNotFound,
       marketName: holding.assetTitle ?? '-',
       sectorName: '-',
-      currentPrice: holding.primaryMetricValue,
-      currentPriceValue: holding.currentPrice,
+      currentPrice: price == null
+          ? '-'
+          : MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+              price,
+              sourceCurrency: holding.currencyCode,
+              exchangeRate: holding.exchangeRate,
+            ),
+      currentPriceValue: price,
       dayChange: '-',
       dayChangeRate: '-',
       previousClose: '-',
@@ -139,6 +155,7 @@ class HoldingMarketSnapshot {
   final String sectorName;
   final String currentPrice;
   final double? currentPriceValue;
+  bool get hasPrice => (currentPriceValue ?? 0) > 0;
   final DateTime? receivedAt;
   final String dayChange;
   final String dayChangeRate;
@@ -154,6 +171,8 @@ class HoldingMarketSnapshot {
   final String bps;
   final String week52High;
   final String week52Low;
+  final double? week52HighValue;
+  final double? week52LowValue;
   final String nav;
   final String navChangeRate;
   final String trackingError;

@@ -159,6 +159,7 @@ void main() {
       quantity: 0,
       averagePrice: 0,
       currentPrice: 108,
+      marketUpdatedAt: '2026-11-29T21:05:00',
       note: '',
       transactions: [
         trade(date(0), '매수', action: 'buy', quantity: '2', grossAmount: 260),
@@ -187,6 +188,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final update = find.text('시세 갱신 11/29 21:05');
+    final title = find.text('시세');
+    final header = find.ancestor(of: title, matching: find.byType(Row)).first;
+    expect(tester.getCenter(update).dy, tester.getCenter(title).dy);
+    expect(tester.getTopRight(update).dx, tester.getTopRight(header).dx);
     final chart = find.bySemanticsLabel('거래일별 종가 차트');
     final plot = find
         .descendant(of: chart, matching: find.byType(CustomPaint))
@@ -424,6 +430,7 @@ void main() {
                   HoldingPriceHistoryCard(
                     holding: _overseas,
                     marketData: service,
+                    quoteReceivedAt: DateTime(2026, 11, 30, 1, 12, 28),
                   ),
                   TextButton(
                     onPressed: () => transactionOpened = true,
@@ -436,6 +443,13 @@ void main() {
         ),
       );
       await tester.pump();
+      final quoteTime = find.text('조회 11/30 01:12:28');
+      final header = find
+          .ancestor(of: find.text('시세'), matching: find.byType(Row))
+          .first;
+      expect(quoteTime, findsOneWidget);
+      expect(tester.getTopRight(quoteTime).dx, tester.getTopRight(header).dx);
+      expect(find.text('시세 갱신 기록 없음'), findsNothing);
       expect(find.bySemanticsLabel('시세 불러오는 중'), findsOneWidget);
       await tester.tap(find.text('거래 내역'));
       expect(transactionOpened, isTrue);

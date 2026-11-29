@@ -72,6 +72,8 @@ extension MoneyfyNavigation on BuildContext {
     required int holdingId,
     String? holdingClientId,
     String? defaultName,
+    String? defaultType,
+    bool lockHolding = false,
   }) {
     if (!_hasRouter) {
       return Navigator.of(this).push<bool>(
@@ -84,6 +86,8 @@ extension MoneyfyNavigation on BuildContext {
             holdingId: holdingId,
             holdingClientId: holdingClientId,
             defaultName: defaultName,
+            defaultType: defaultType,
+            lockHolding: lockHolding,
           ),
         ),
       );
@@ -94,6 +98,8 @@ extension MoneyfyNavigation on BuildContext {
         holdingId: holdingId,
         holdingClientId: holdingClientId,
         defaultName: defaultName,
+        defaultType: defaultType,
+        lockHolding: lockHolding,
       ),
     );
   }
@@ -166,6 +172,7 @@ extension MoneyfyNavigation on BuildContext {
           builder: (_) => HoldingDetailPage(
             holdingId: args.holdingId,
             holdingClientId: args.holdingClientId,
+            focusHistory: args.focusHistory,
           ),
         ),
       );
@@ -174,6 +181,7 @@ extension MoneyfyNavigation on BuildContext {
       MoneyfyRoutePaths.holdingDetailWithClientId(
         args.holdingId,
         args.holdingClientId,
+        focusHistory: args.focusHistory,
       ),
     );
   }

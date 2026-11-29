@@ -156,6 +156,7 @@ class _LoginPageState extends State<LoginPage> {
 
     final coreSuccess = await SyncService.instance.pullRemoteCoreData(
       reason: 'login_refresh_core',
+      allowSafeAccountSwitch: true,
     );
     if (!mounted) return false;
     if (!coreSuccess) {

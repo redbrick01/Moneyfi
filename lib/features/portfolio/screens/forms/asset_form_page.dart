@@ -60,14 +60,6 @@ enum _AssetTypePreset {
 
   Set<String> get defaultCashCurrencies =>
       this == coin ? const {'KRW'} : const {'KRW', 'USD'};
-
-  static _AssetTypePreset fromAssetItem(AssetItem? item) {
-    if (item == null) return _AssetTypePreset.stock;
-    return _AssetTypePreset.values.firstWhere(
-      (preset) => preset.label == item.assetType,
-      orElse: () => _AssetTypePreset.custom,
-    );
-  }
 }
 
 class AssetFormPage extends StatefulWidget {
@@ -82,7 +74,7 @@ class AssetFormPage extends StatefulWidget {
 class _AssetFormPageState extends State<AssetFormPage> {
   late final TextEditingController aliasController;
   late final TextEditingController noteController;
-  late _AssetTypePreset selectedType;
+  _AssetTypePreset selectedType = _AssetTypePreset.stock;
   late bool usesDefaultAlias;
   bool isSaving = false;
 
@@ -92,7 +84,6 @@ class _AssetFormPageState extends State<AssetFormPage> {
     final item = widget.item;
     usesDefaultAlias = item == null;
     noteController = TextEditingController(text: item?.note ?? '');
-    selectedType = _AssetTypePreset.fromAssetItem(item);
     aliasController = TextEditingController(
       text: item?.displayName ?? selectedType.label,
     );
@@ -115,11 +106,10 @@ class _AssetFormPageState extends State<AssetFormPage> {
     final item = widget.item;
     final valueText = MoneyfyDisplayCurrencySettings.formatAmountFromKrw(0);
     const changeText = '0.0%';
-    final groupName = aliasController.text.trim().isEmpty
-        ? selectedType.label
-        : aliasController.text.trim();
+    final alias = aliasController.text.trim();
 
     if (item == null) {
+      final groupName = alias.isEmpty ? selectedType.label : alias;
       await AppDatabase.instance.createAsset(
         assetType: selectedType.label,
         title: groupName,
@@ -140,44 +130,37 @@ class _AssetFormPageState extends State<AssetFormPage> {
       final currentItem = item.id == null
           ? null
           : await AppDatabase.instance.fetchAssetById(item.id!);
-      final fallbackItem =
+      final asset =
           currentItem ??
           (item.clientId == null
               ? null
               : await AppDatabase.instance.fetchAssetByClientId(
                   item.clientId!,
-                ));
-      final itemId = fallbackItem?.id ?? item.id;
-      if (itemId == null) {
+                )) ??
+          item;
+      if (asset.id == null) {
         throw StateError('자산군 정보를 찾을 수 없습니다.');
       }
+      final groupName = alias.isEmpty ? asset.assetType : alias;
       await AppDatabase.instance.updateAssetItem(
         AssetItem(
-          id: itemId,
-          clientId: fallbackItem?.clientId ?? item.clientId,
-          assetType: selectedType.label,
+          id: asset.id,
+          clientId: asset.clientId,
+          assetType: asset.assetType,
           title: groupName,
           alias: groupName,
-          isHidden: fallbackItem?.isHidden ?? item.isHidden,
-          currencyCode: selectedType.currencyCode,
-          value: (fallbackItem ?? item).holdings.isEmpty
-              ? valueText
-              : (fallbackItem ?? item).value,
-          change: (fallbackItem ?? item).holdings.isEmpty
-              ? changeText
-              : (fallbackItem ?? item).change,
-          icon: selectedType.icon,
-          quantityLabel: selectedType.quantityLabel,
-          quantityValue: (fallbackItem ?? item).holdings.isEmpty
-              ? ''
-              : (fallbackItem ?? item).quantityValue,
-          averageLabel: selectedType.averageLabel,
-          averageValue: (fallbackItem ?? item).holdings.isEmpty
-              ? ''
-              : (fallbackItem ?? item).averageValue,
+          isHidden: asset.isHidden,
+          currencyCode: asset.currencyCode,
+          value: asset.holdings.isEmpty ? valueText : asset.value,
+          change: asset.holdings.isEmpty ? changeText : asset.change,
+          icon: asset.icon,
+          quantityLabel: asset.quantityLabel,
+          quantityValue: asset.holdings.isEmpty ? '' : asset.quantityValue,
+          averageLabel: asset.averageLabel,
+          averageValue: asset.holdings.isEmpty ? '' : asset.averageValue,
           note: noteController.text.trim(),
-          holdings: (fallbackItem ?? item).holdings,
-          transactions: (fallbackItem ?? item).transactions,
+          holdings: asset.holdings,
+          transactions: asset.transactions,
         ),
       );
     }
@@ -198,28 +181,22 @@ class _AssetFormPageState extends State<AssetFormPage> {
       isSaving: isSaving,
       onSave: _save,
       children: [
-        MoneyfyFormSection(
-          title: '자산군 타입',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              MoneyfyChoiceWrap<_AssetTypePreset>(
-                options: _AssetTypePreset.values,
-                value: selectedType,
-                labelBuilder: (type) => type.label,
-                iconBuilder: (type) =>
-                    Icon(type.icon, size: VisualSpec.icon.sizeSmall),
-                onChanged: (type) {
-                  if (type == selectedType) return;
-                  if (usesDefaultAlias) aliasController.text = type.label;
-                  setState(() {
-                    selectedType = type;
-                  });
-                },
-              ),
-            ],
+        if (widget.item == null)
+          MoneyfyFormSection(
+            title: '자산군 타입',
+            child: MoneyfyChoiceWrap<_AssetTypePreset>(
+              options: _AssetTypePreset.values,
+              value: selectedType,
+              labelBuilder: (type) => type.label,
+              iconBuilder: (type) =>
+                  Icon(type.icon, size: VisualSpec.icon.sizeSmall),
+              onChanged: (type) {
+                if (type == selectedType) return;
+                if (usesDefaultAlias) aliasController.text = type.label;
+                setState(() => selectedType = type);
+              },
+            ),
           ),
-        ),
         MoneyfyFormSection(
           title: '기본 정보',
           child: Column(

@@ -1127,8 +1127,92 @@ void main() {
       expect((await findHolding(usdHoldingId)).quantity, 8);
       expect(krwHolding.quantity, 2600);
       expect(await db.fetchLinkedCashExchangeRate(transactionId.abs()), 1300);
+      expect(await db.fetchCashExchangeAccounts(transactionId.abs()), (
+        sourceHoldingId: usdHoldingId,
+        sourceAmount: 2.0,
+        targetHoldingId: krwHolding.id,
+      ));
     },
   );
+
+  test('cash exchange credits and retains the selected account', () async {
+    final assetId = await createAsset('현금');
+    final otherAssetId = await createAsset('주식');
+    final sourceId = await db.createCashAccount(
+      assetId: assetId,
+      currencyCode: 'KRW',
+      name: '원화',
+      note: '',
+      balance: 3000,
+    );
+    final firstTargetId = await db.createCashAccount(
+      assetId: assetId,
+      currencyCode: 'USD',
+      name: '첫 달러 계좌',
+      note: '',
+    );
+    final selectedTargetId = await db.createCashAccount(
+      assetId: assetId,
+      currencyCode: 'USD',
+      name: '선택한 달러 계좌',
+      note: '',
+    );
+    final otherTargetId = await db.createCashAccount(
+      assetId: otherAssetId,
+      currencyCode: 'USD',
+      name: '다른 자산군',
+      note: '',
+    );
+    Future<int> exchangeTo(int targetId) => db.createCashExchange(
+      assetId: assetId,
+      sourceHoldingId: sourceId,
+      targetHoldingId: targetId,
+      date: '2026.05.21',
+      name: '환전',
+      amount: '1300',
+      exchangeRate: 1300,
+    );
+
+    final id = await exchangeTo(selectedTargetId);
+    expect((await findHolding(firstTargetId)).quantity, 0);
+    expect((await findHolding(selectedTargetId)).quantity, 1);
+    expect(
+      (await db.fetchCashExchangeAccounts(id.abs()))?.targetHoldingId,
+      selectedTargetId,
+    );
+    await expectLater(exchangeTo(otherTargetId), throwsStateError);
+    await expectLater(exchangeTo(sourceId), throwsStateError);
+    expect((await findHolding(sourceId)).quantity, 1700);
+    expect((await findHolding(otherTargetId)).quantity, 0);
+
+    Future<int?> edit(int id, {int? targetId}) =>
+        db.replaceLedgerTransactionItem(
+          TransactionItem(
+            ledgerEventId: id.abs(),
+            holdingId: sourceId,
+            assetId: assetId,
+            date: '2026.05.21',
+            type: '환전',
+            name: '수정한 환전',
+            amount: '2600',
+            quantity: '1300',
+            counterpartyHoldingId: targetId,
+          ),
+        );
+
+    final editedId = (await edit(id))!;
+    await expectLater(edit(editedId, targetId: otherTargetId), throwsStateError);
+    expect((await findHolding(firstTargetId)).quantity, 0);
+    expect((await findHolding(selectedTargetId)).quantity, 2);
+    final changedId = (await edit(editedId, targetId: firstTargetId))!;
+    expect((await findHolding(sourceId)).quantity, 400);
+    expect((await findHolding(firstTargetId)).quantity, 2);
+    expect((await findHolding(selectedTargetId)).quantity, 0);
+    expect(
+      (await db.fetchCashExchangeAccounts(changedId))?.targetHoldingId,
+      firstTargetId,
+    );
+  });
 
   test('cash exchange can use full source balance', () async {
     final assetId = await createAsset('현금');
@@ -1403,7 +1487,7 @@ void main() {
       exchangeCode: '',
       holdingName: '신규 주식',
       symbol: 'NEW',
-      currentPrice: 110,
+      currentPrice: 0,
       note: '',
       date: '2026.07.22',
       transactionName: '신규 주식 매수',
@@ -1414,6 +1498,7 @@ void main() {
     final holding = await findHolding(holdingId);
     expect(holding.quantity, 5);
     expect(holding.averagePrice, 100);
+    expect(holding.currentPrice, 100);
     expect(holding.transactions, hasLength(1));
     expect(holding.transactions.single.type, '매수');
     expect((await findHolding(cashHoldingId)).quantity, 500);
@@ -4477,7 +4562,7 @@ void main() {
       balance: 1000,
     );
 
-    await db.createTransaction(
+    final eveningId = await db.createTransaction(
       assetId: assetId,
       holdingId: holdingId,
       date: '2026.05.21',
@@ -4485,6 +4570,23 @@ void main() {
       name: '스냅샷 매수',
       amount: '100',
       quantity: '5',
+    );
+    final morningId = await db.createTransaction(
+      assetId: assetId,
+      holdingId: holdingId,
+      date: '2026.05.21',
+      type: '매수',
+      name: '아침 매수',
+      amount: '100',
+      quantity: '1',
+    );
+    await db.customStatement(
+      "UPDATE transaction_events SET occurred_at = '2026-05-21T18:00:00' WHERE id = ?",
+      [eveningId],
+    );
+    await db.customStatement(
+      "UPDATE transaction_events SET last_modified_at = '2026-05-21T09:00:00+00:00' WHERE id = ?",
+      [morningId],
     );
     await db.customStatement("UPDATE transactions SET date = '1999.01.01'");
     await db.customStatement(
@@ -4496,14 +4598,22 @@ void main() {
       '2026-05-21',
     );
 
-    expect(assetTransactions, hasLength(1));
-    expect(assetTransactions.single.type, '매수');
-    expect(assetTransactions.single.name, '테스트 주식');
-    expect(assetTransactions.single.amount, '100');
-    expect(assetTransactions.single.quantity, '5');
-    expect(cashTransactions, hasLength(1));
-    expect(cashTransactions.single.type, '매수');
-    expect(cashTransactions.single.amount, '-500');
+    expect(assetTransactions.map((item) => item.quantity), ['5', '1']);
+    expect(assetTransactions.first.type, '매수');
+    expect(assetTransactions.first.name, '테스트 주식');
+    expect(assetTransactions.first.amount, '100');
+    expect(cashTransactions.first.type, '매수');
+    expect(cashTransactions.map((item) => item.amount), ['-500', '-100']);
+
+    final holdings = (await db.fetchAssets()).single.holdings;
+    final morningTransactions = holdings
+        .expand((item) => item.transactions)
+        .where((item) => item.ledgerEventId == morningId);
+    expect(morningTransactions, hasLength(2));
+    expect(
+      morningTransactions.map((item) => item.lastModifiedAt),
+      everyElement('2026-05-21T09:00:00+00:00'),
+    );
   });
 
   test('display snapshots remap remote snapshot client references', () async {

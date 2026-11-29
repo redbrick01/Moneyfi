@@ -25,6 +25,7 @@ class Assets extends Table {
 class Holdings extends Table {
   IntColumn get id => integer().autoIncrement()();
   IntColumn get assetId => integer().references(Assets, #id)();
+  TextColumn get instrumentAssetType => text().nullable()();
   TextColumn get clientId => text().nullable()();
   BoolColumn get dirty => boolean().withDefault(const Constant(false))();
   TextColumn get lastModifiedAt => text().nullable()();
@@ -111,6 +112,7 @@ class TransactionEvents extends Table {
   TextColumn get deletedAt => text().nullable()();
   TextColumn get occurredAt => text()();
   TextColumn get kind => text()();
+  TextColumn get relatedMoveClientId => text().nullable()();
   TextColumn get title => text().withDefault(const Constant(''))();
   TextColumn get memo => text().withDefault(const Constant(''))();
   TextColumn get source => text().withDefault(const Constant('manual'))();

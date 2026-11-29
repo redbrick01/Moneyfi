@@ -70,6 +70,7 @@ class ValueHistoryCard extends StatefulWidget {
     this.transactions = const [],
     this.averagePrice,
     this.periodAverageLabel,
+    this.headerTrailing,
   });
 
   final String title;
@@ -83,6 +84,7 @@ class ValueHistoryCard extends StatefulWidget {
   final List<TransactionItem> transactions;
   final double? averagePrice;
   final String? periodAverageLabel;
+  final Widget? headerTrailing;
 
   @override
   State<ValueHistoryCard> createState() => _ValueHistoryCardState();
@@ -140,6 +142,8 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
     final spacing = context.spacing;
     return AppDetailSection(
       title: widget.title,
+      trailing: widget.headerTrailing,
+      showHeaderTrailingDivider: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

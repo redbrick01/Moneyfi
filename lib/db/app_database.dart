@@ -17,11 +17,24 @@ import 'package:moneyfy/utils/number_formatters.dart';
 import 'package:moneyfy/utils/risk_adjusted_performance_calculator.dart';
 
 part 'app_database_records.dart';
+part 'app_database_holding_reversals.dart';
 part 'app_database_tables.dart';
 part 'app_database_calculations.dart';
 part 'app_database.g.dart';
 
 const Uuid _uuid = Uuid();
+const _ledgerHistoryDate =
+    "REPLACE(REPLACE(SUBSTR(TRIM(te.occurred_at), 1, 10), '.', '-'), '/', '-')";
+const _ledgerHistoryOrder =
+    '''
+  $_ledgerHistoryDate DESC,
+  COALESCE(
+    JULIANDAY($_ledgerHistoryDate || NULLIF(SUBSTR(TRIM(te.occurred_at), 11), ''), 'utc'),
+    JULIANDAY(REPLACE(te.last_modified_at, '+00:00', ''), 'utc')
+  ) DESC,
+  te.id DESC,
+  tl.id DESC
+''';
 
 @DriftDatabase(
   tables: [
@@ -52,7 +65,7 @@ class AppDatabase extends _$AppDatabase {
   static final AppDatabase instance = AppDatabase._internal();
 
   @override
-  int get schemaVersion => 39;
+  int get schemaVersion => 41;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -60,6 +73,7 @@ class AppDatabase extends _$AppDatabase {
       await migrator.createAll();
       await _ensureCashTables();
       await _ensureLedgerTables();
+      await _ensureHoldingMoveReturnIndexes();
       await _ensureNewsCacheTables();
       await _ensurePortfolioDiagnosisCacheTable();
       await _ensurePortfolioDailyReturnsTable();
@@ -71,8 +85,17 @@ class AppDatabase extends _$AppDatabase {
     },
     onUpgrade: (migrator, from, to) async {
       await _createCurrentTablesIfNeeded();
+      if (from < 41 &&
+          !await _columnExists('holdings', 'instrument_asset_type')) {
+        await migrator.addColumn(holdings, holdings.instrumentAssetType);
+      }
       await _ensureCashTables();
       await _ensureLedgerTables();
+      if (from < 40 &&
+          !await _columnExists('transaction_events', 'related_move_client_id')) {
+        await migrator.addColumn(transactionEvents, transactionEvents.relatedMoveClientId);
+      }
+      if (from < 40) await _ensureHoldingMoveReturnIndexes();
       await _ensureNewsCacheTables();
       await _ensurePortfolioDiagnosisCacheTable();
       await _ensurePortfolioDailyReturnsTable();
@@ -1451,7 +1474,7 @@ class AppDatabase extends _$AppDatabase {
           ON a.id = COALESCE(tl.asset_id, h.asset_id, ca.asset_id)
         WHERE tl.deleted_at IS NULL
           AND tl.action IN ('dividend', 'interest')
-        ORDER BY te.occurred_at DESC, tl.gross_amount DESC, tl.id DESC
+        ORDER BY $_ledgerHistoryOrder
       ''',
       readsFrom: {
         transactionEvents,
@@ -2581,6 +2604,10 @@ class AppDatabase extends _$AppDatabase {
           te.client_id AS event_client_id,
           tl.id AS ledger_line_id,
           COALESCE(te.kind, 'adjustment') AS ledger_kind,
+          te.related_move_client_id,
+          EXISTS (SELECT 1 FROM transaction_events undo
+            WHERE undo.related_move_client_id = te.client_id AND undo.kind = 'holding_reversal'
+              AND undo.deleted_at IS NULL) AS move_reversed,
           COALESCE(te.source, 'manual') AS ledger_source,
           COALESCE(te.flow_category, 'internal') AS flow_category,
           te.legacy_source_id AS legacy_source_id,
@@ -2588,8 +2615,10 @@ class AppDatabase extends _$AppDatabase {
           tl.legacy_source_table AS line_legacy_source_table,
           tl.legacy_source_id AS line_legacy_source_id,
           tl.asset_id AS asset_id,
+          COALESCE(NULLIF(a.alias, ''), a.title) AS asset_title,
           tl.holding_id AS holding_id,
           COALESCE(te.occurred_at, '') AS date,
+          te.last_modified_at AS last_modified_at,
           COALESCE(tl.action, 'adjustment') AS action,
           COALESCE(te.title, '') AS name,
           te.memo AS memo,
@@ -2609,11 +2638,19 @@ class AppDatabase extends _$AppDatabase {
             SELECT -s.cash_account_id FROM transaction_lines s WHERE s.event_id = te.id
               AND s.deleted_at IS NULL AND s.action = 'settlement' LIMIT 1
           ) END AS income_account,
+          source_holding.id AS move_source_holding_id,
+          source_holding.client_id AS move_source_client_id,
           tl.fx_rate AS fx_rate,
           te.sort_order AS event_sort_order,
           tl.sort_order AS line_sort_order
         FROM transaction_lines tl
         INNER JOIN transaction_events te ON te.id = tl.event_id
+        LEFT JOIN assets a ON a.id = tl.asset_id
+        LEFT JOIN transaction_lines move_source ON te.kind = 'holding_merge'
+          AND move_source.event_id = te.id AND move_source.action = 'holding_merge_out'
+          AND move_source.deleted_at IS NULL
+        LEFT JOIN holdings source_holding ON source_holding.id = move_source.holding_id
+          AND source_holding.deleted_at IS NULL
         WHERE tl.deleted_at IS NULL
           AND te.deleted_at IS NULL
           AND te.source != 'snapshot_restore'
@@ -2625,11 +2662,22 @@ class AppDatabase extends _$AppDatabase {
             'interest',
             'fee',
             'tax',
+            'holding_move_in',
+            'holding_split_out',
+            'holding_split_in',
+            'holding_merge_out',
+            'holding_merge_in',
+            'holding_reversal_out',
+            'holding_reversal_in',
+            'holding_return_out',
+            'holding_return_in',
             'adjustment'
           )
+          AND NOT (tl.action IN ('holding_reversal_out', 'holding_return_out')
+            AND te.source = 'history_display')
         ORDER BY te.sort_order ASC, te.id ASC, tl.sort_order ASC, tl.id ASC
       ''',
-      readsFrom: {transactionEvents, transactionLines},
+      readsFrom: {transactionEvents, transactionLines, assets, holdings},
     ).get();
 
     final result = <int, List<TransactionItem>>{};
@@ -2644,8 +2692,10 @@ class AppDatabase extends _$AppDatabase {
         id: row.read<int?>('legacy_source_id') ?? row.read<int>('event_id'),
         clientId: row.read<String?>('event_client_id'),
         assetId: row.read<int?>('asset_id'),
+        assetTitle: row.read<String?>('asset_title'),
         holdingId: holdingId,
         date: row.read<String>('date'),
+        lastModifiedAt: row.read<String?>('last_modified_at'),
         type: _ledgerInvestmentActionLabel(action),
         name: row.read<String>('name'),
         memo: row.read<String>('memo'),
@@ -2662,12 +2712,16 @@ class AppDatabase extends _$AppDatabase {
         grossAmount: grossAmount,
         cashFlowAmount: row.read<double>('cash_flow_amount'),
         counterpartyHoldingId: row.readNullable<int>('income_account'),
+        moveSourceHoldingId: row.readNullable<int>('move_source_holding_id'),
+        moveSourceHoldingClientId: row.readNullable<String>('move_source_client_id'),
         realizedProfitAmount: row.read<double>('realized_profit_amount'),
         realizedProfitSource: row.read<String>('realized_profit_source'),
         fxRate: row.read<double?>('fx_rate'),
         ledgerEventId: row.read<int>('event_id'),
         ledgerLineId: row.read<int>('ledger_line_id'),
         ledgerKind: row.read<String>('ledger_kind'),
+        relatedMoveClientId: row.readNullable<String>('related_move_client_id'),
+        moveReversed: row.read<int>('move_reversed') != 0,
         ledgerAction: action,
         flowCategory: TransactionFlowCategory.normalize(
           row.read<String?>('flow_category'),
@@ -2709,6 +2763,7 @@ class AppDatabase extends _$AppDatabase {
           COALESCE(tl.asset_id, ca.asset_id) AS asset_id,
           tl.cash_account_id AS cash_account_id,
           COALESCE(te.occurred_at, '') AS date,
+          te.last_modified_at AS last_modified_at,
           COALESCE(tl.action, 'adjustment') AS action,
           COALESCE(te.title, '') AS name,
           te.memo AS memo,
@@ -2757,6 +2812,7 @@ class AppDatabase extends _$AppDatabase {
         assetId: row.read<int?>('asset_id'),
         holdingId: -cashAccountId,
         date: row.read<String>('date'),
+        lastModifiedAt: row.read<String?>('last_modified_at'),
         type:
             row.read<String>('ledger_kind') == 'income' &&
                 row.read<String>('action') == 'settlement'
@@ -2808,7 +2864,10 @@ class AppDatabase extends _$AppDatabase {
           holdings.quantity.isBiggerThanValue(0) &
               holdings.deletedAt.isNull() &
               assets.deletedAt.isNull() &
-              assets.assetType.isIn(['주식', '펀드', '코인']),
+              coalesce([
+                holdings.instrumentAssetType,
+                assets.assetType,
+              ]).isIn(['주식', '펀드', '코인']),
         );
     if (clientId != null) query.where(holdings.clientId.equals(clientId));
     final rows = await query.get();
@@ -2885,7 +2944,7 @@ class AppDatabase extends _$AppDatabase {
       clientId: holdingRow.clientId,
       assetId: holdingRow.assetId,
       assetTitle: assetRow.alias.isEmpty ? assetRow.title : assetRow.alias,
-      assetType: assetRow.assetType,
+      assetType: holdingRow.instrumentAssetType ?? assetRow.assetType,
       isHidden: holdingRow.hidden,
       currencyCode: holdingRow.currencyCode,
       exchangeRate: holdingRow.currencyCode == 'USD' ? usdKrwRate : 1.0,
@@ -3293,10 +3352,16 @@ class AppDatabase extends _$AppDatabase {
         await _softDeleteByIds('cash_accounts', cashAccountIds);
       }
 
+      final movedHoldingRows = selectOnly(holdings)
+        ..addColumns([holdings.id])
+        ..where(holdings.assetId.equals(assetId).not());
       final assetTransactionRows =
           await (select(transactions)..where(
                 (table) =>
-                    table.assetId.equals(assetId) & table.deletedAt.isNull(),
+                    table.assetId.equals(assetId) &
+                    table.deletedAt.isNull() &
+                    (table.holdingId.isNull() |
+                        table.holdingId.isNotInQuery(movedHoldingRows)),
               ))
               .get();
       await _softDeleteByIds(
@@ -3406,6 +3471,12 @@ class AppDatabase extends _$AppDatabase {
     double? tradeFxRate,
   }) {
     return transaction(() async {
+      final initialPrice = currentPrice.isFinite && currentPrice > 0
+          ? currentPrice
+          : _parseTransactionNumber(amount);
+      if (!initialPrice.isFinite || initialPrice <= 0) {
+        throw ArgumentError.value(amount, 'amount', '매수 단가는 0보다 커야 합니다.');
+      }
       final holdingId = await createHolding(
         assetId: assetId,
         currencyCode: currencyCode,
@@ -3414,7 +3485,7 @@ class AppDatabase extends _$AppDatabase {
         symbol: symbol,
         quantity: 0,
         averagePrice: 0,
-        currentPrice: currentPrice,
+        currentPrice: initialPrice,
         note: note,
       );
       await createTransaction(
@@ -3921,6 +3992,293 @@ class AppDatabase extends _$AppDatabase {
     await _recalculateCashAccountFromTransactions(linked.cashAccountId);
   }
 
+  Future<void> moveHolding({
+    required int holdingId,
+    required int sourceAssetId,
+    required int destinationAssetId,
+    double? quantity,
+    HoldingItem? expectedSource,
+    HoldingItem? expectedMergeTarget,
+  }) async {
+    await transaction(() async {
+      final holding =
+          await (select(holdings)..where(
+                (row) => row.id.equals(holdingId) & row.deletedAt.isNull(),
+              ))
+              .getSingleOrNull();
+      if (holding == null || holding.quantity <= 0) {
+        if (expectedSource != null) throw HoldingMoveChangedError();
+        throw StateError('이동할 보유 종목을 찾을 수 없습니다.');
+      }
+      if (holding.assetId != sourceAssetId) {
+        throw HoldingMoveChangedError();
+      }
+      bool matchesPreview(Holding row, HoldingItem preview) {
+        return row.id == preview.id &&
+            row.clientId == preview.clientId &&
+            row.symbol == preview.symbol &&
+            row.exchangeCode == preview.exchangeCode &&
+            row.currencyCode == preview.currencyCode &&
+            isEffectivelyZeroQuantity(row.quantity - preview.quantity) &&
+            (row.averagePrice - preview.averagePrice).abs() <= 0.0001 &&
+            (row.averagePriceSource - (preview.averagePriceSource ?? 0))
+                    .abs() <=
+                0.0001;
+      }
+
+      if (expectedSource != null && !matchesPreview(holding, expectedSource)) {
+        throw HoldingMoveChangedError();
+      }
+      final requestedQuantity = quantity ?? holding.quantity;
+      if (!requestedQuantity.isFinite ||
+          requestedQuantity <= moneyfyQuantityTolerance ||
+          exceedsAvailableQuantity(
+            requested: requestedQuantity,
+            available: holding.quantity,
+          )) {
+        throw StateError('이동 수량은 0보다 크고 보유 수량 이하여야 합니다.');
+      }
+      final isPartial = !isEffectivelyZeroQuantity(
+        holding.quantity - requestedQuantity,
+      );
+      final moveQuantity = isPartial ? requestedQuantity : holding.quantity;
+      final groups =
+          await (select(assets)..where(
+                (row) =>
+                    row.id.isIn([sourceAssetId, destinationAssetId]) &
+                    row.deletedAt.isNull(),
+              ))
+              .get();
+      final source = groups.where((row) => row.id == sourceAssetId).firstOrNull;
+      final destination = groups
+          .where((row) => row.id == destinationAssetId)
+          .firstOrNull;
+      if (source == null ||
+          destination == null ||
+          source.id == destination.id ||
+          source.assetType == '현금' ||
+          destination.assetType == '현금' ||
+          destination.hidden) {
+        throw StateError('이동할 수 있는 자산군을 선택해 주세요.');
+      }
+
+      final destinationHoldings =
+          await (select(holdings)..where(
+                (row) =>
+                    row.assetId.equals(destinationAssetId) &
+                    row.deletedAt.isNull(),
+              ))
+              .get();
+      final sourceItem = _investmentHoldingItem(holding, source);
+      final instrumentAssetType =
+          holding.instrumentAssetType ??
+          (source.assetType == destination.assetType ? null : source.assetType);
+      final mergeTargets = destinationHoldings
+          .where(
+            (row) => sourceItem.matchesMergeInstrument(
+              _investmentHoldingItem(row, destination),
+            ),
+          )
+          .toList();
+      if (mergeTargets.length > 1) {
+        throw StateError('같은 종목이 여러 건 있어 합칠 보유분을 확인할 수 없습니다.');
+      }
+      final mergeTarget = mergeTargets.singleOrNull;
+      if (expectedMergeTarget != null &&
+          (mergeTarget == null ||
+              !matchesPreview(mergeTarget, expectedMergeTarget))) {
+        throw HoldingMoveChangedError();
+      }
+      if (mergeTarget != null && expectedMergeTarget == null) {
+        throw HoldingMoveChangedError();
+      }
+      final symbol = holding.symbol.trim().toUpperCase();
+      final duplicate = destinationHoldings.any((row) {
+        final otherSymbol = row.symbol.trim().toUpperCase();
+        if (symbol.isEmpty || otherSymbol.isEmpty) {
+          return row.name.trim().toLowerCase() ==
+                  holding.name.trim().toLowerCase() &&
+              row.currencyCode == holding.currencyCode;
+        }
+        return otherSymbol == symbol &&
+            row.currencyCode == holding.currencyCode;
+      });
+      if (mergeTarget == null && duplicate) {
+        throw StateError('같은 종목의 시장과 거래 통화를 확인해 주세요.');
+      }
+
+      final now = DateTime.now();
+      final timestamp = now.toIso8601String();
+      final lastOrder = destinationHoldings.fold<int>(
+        -1,
+        (last, row) => row.sortOrder > last ? row.sortOrder : last,
+      );
+      var destinationHoldingId = holdingId;
+      var movedCostKrw = 0.0;
+      var movedSourceCost = 0.0;
+      final movesBasis = isPartial || mergeTarget != null;
+      if (movesBasis) {
+        await _ensureHoldingOpeningLedgerLine(holdingId);
+        final ratio = moveQuantity / holding.quantity;
+        movedCostKrw = _holdingCostBasisKrw(holding) * ratio;
+        movedSourceCost = _holdingSourceCostBasis(holding) * ratio;
+        if (mergeTarget != null) {
+          await _ensureHoldingOpeningLedgerLine(mergeTarget.id);
+          destinationHoldingId = mergeTarget.id;
+        } else {
+          destinationHoldingId = await into(holdings).insert(
+            holding
+                .toCompanion(false)
+                .copyWith(
+                  id: const Value.absent(),
+                  assetId: Value(destinationAssetId),
+                  instrumentAssetType: Value(instrumentAssetType),
+                  clientId: Value(_uuid.v4()),
+                  dirty: const Value(true),
+                  lastModifiedAt: Value(timestamp),
+                  sortOrder: Value(lastOrder + 1),
+                ),
+          );
+        }
+      }
+      String name(Asset asset) =>
+          asset.alias.isEmpty ? asset.title : asset.alias;
+      // Older lines can infer the asset from the current holding. Pin them
+      // before changing that association.
+      if (!movesBasis) {
+        await (update(transactionLines)..where(
+              (row) =>
+                  row.holdingId.equals(holdingId) &
+                  row.assetId.isNull() &
+                  row.deletedAt.isNull(),
+            ))
+            .write(
+              TransactionLinesCompanion(
+                assetId: Value(sourceAssetId),
+                dirty: const Value(true),
+                lastModifiedAt: Value(timestamp),
+              ),
+            );
+      }
+      final eventId = await into(transactionEvents).insert(
+        TransactionEventsCompanion.insert(
+          clientId: Value(_uuid.v4()),
+          dirty: const Value(true),
+          lastModifiedAt: Value(timestamp),
+          occurredAt: _normalizeStoredDateKey(timestamp),
+          kind: mergeTarget != null
+              ? 'holding_merge'
+              : isPartial
+              ? 'holding_split'
+              : 'holding_move',
+          title: Value(holding.name),
+          memo: Value('${name(source)} → ${name(destination)}'),
+          source: Value(movesBasis ? 'ledger' : 'history_display'),
+        ),
+      );
+      await batch(
+        (batch) => batch.insertAll(transactionLines, [
+          for (final (assetId, lineHoldingId, action, order, direction) in [
+            (
+              sourceAssetId,
+              holdingId,
+              mergeTarget != null
+                  ? 'holding_merge_out'
+                  : isPartial
+                  ? 'holding_split_out'
+                  : 'holding_move_out',
+              0,
+              -1,
+            ),
+            (
+              destinationAssetId,
+              destinationHoldingId,
+              mergeTarget != null
+                  ? 'holding_merge_in'
+                  : isPartial
+                  ? 'holding_split_in'
+                  : 'holding_move_in',
+              1,
+              1,
+            ),
+          ])
+            TransactionLinesCompanion.insert(
+              eventId: eventId,
+              assetId: Value(assetId),
+              holdingId: Value(lineHoldingId),
+              clientId: Value(_uuid.v4()),
+              dirty: const Value(true),
+              lastModifiedAt: Value(timestamp),
+              action: action,
+              currencyCode: Value(holding.currencyCode),
+              quantityDelta: Value(movesBasis ? direction * moveQuantity : 0),
+              costBasisDelta: Value(direction * movedCostKrw),
+              costBasisSourceDelta: Value(direction * movedSourceCost),
+              sortOrder: Value(order),
+            ),
+        ]),
+      );
+      if (movesBasis) {
+        for (final (id, expectedUnits, expectedCost, expectedSourceCost) in [
+          (
+            holdingId,
+            holding.quantity - moveQuantity,
+            _holdingCostBasisKrw(holding) - movedCostKrw,
+            _holdingSourceCostBasis(holding) - movedSourceCost,
+          ),
+          (
+            destinationHoldingId,
+            (mergeTarget?.quantity ?? 0) + moveQuantity,
+            (mergeTarget == null ? 0 : _holdingCostBasisKrw(mergeTarget)) +
+                movedCostKrw,
+            (mergeTarget == null ? 0 : _holdingSourceCostBasis(mergeTarget)) +
+                movedSourceCost,
+          ),
+        ]) {
+          await _recalculateHoldingFromLedgerLines(
+            id,
+            refreshAssetSummary: false,
+          );
+          final updated = await (select(
+            holdings,
+          )..where((row) => row.id.equals(id))).getSingle();
+          if (!isEffectivelyZeroQuantity(updated.quantity - expectedUnits) ||
+              (updated.costBasisKrw - expectedCost).abs() > 0.0001 ||
+              (updated.averagePriceSource * updated.quantity -
+                          expectedSourceCost)
+                      .abs() >
+                  0.0001) {
+            throw StateError('보유 수량 또는 원가가 거래 내역과 일치하지 않습니다.');
+          }
+        }
+        return;
+      }
+      await (update(holdings)..where((row) => row.id.equals(holdingId))).write(
+        HoldingsCompanion(
+          assetId: Value(destinationAssetId),
+          instrumentAssetType: Value(instrumentAssetType),
+          sortOrder: Value(lastOrder + 1),
+          dirty: const Value(true),
+          lastModifiedAt: Value(timestamp),
+        ),
+      );
+      final updatedSource = await fetchAssetById(sourceAssetId);
+      if (updatedSource != null &&
+          updatedSource.holdings.every((row) => row.isHidden)) {
+        await (update(
+          assets,
+        )..where((row) => row.id.equals(sourceAssetId))).write(
+          AssetsCompanion(
+            value: const Value('0'),
+            change: const Value(''),
+            quantityValue: const Value('0개'),
+            averageValue: const Value(''),
+          ),
+        );
+      }
+    });
+  }
+
   Future<void> updateHoldingItem(HoldingItem item) async {
     if (item.id == null) return;
 
@@ -4022,6 +4380,49 @@ class AppDatabase extends _$AppDatabase {
             );
     if (updated > 0) await refreshTodaySnapshot();
     return updated > 0;
+  }
+
+  Future<bool> saveMissingHoldingPrice(
+    HoldingItem holding,
+    double price, {
+    required String ownerId,
+    required bool Function() canApply,
+  }) async {
+    final id = holding.id;
+    final clientId = holding.clientId;
+    if (id == null ||
+        id <= 0 ||
+        clientId == null ||
+        clientId.isEmpty ||
+        !price.isFinite ||
+        price <= 0) {
+      return false;
+    }
+
+    return transaction(() async {
+      if (await localDataOwner() != ownerId || !canApply()) return false;
+      final updated =
+          await (update(holdings)..where(
+                (row) =>
+                    row.id.equals(id) &
+                    row.clientId.equals(clientId) &
+                    row.symbol.equals(holding.symbol) &
+                    row.currencyCode.equals(holding.currencyCode) &
+                    row.exchangeCode.equals(holding.exchangeCode) &
+                    row.currentPrice.isSmallerOrEqualValue(0) &
+                    row.quantity.isBiggerThanValue(0) &
+                    row.deletedAt.isNull(),
+              ))
+              .write(
+                HoldingsCompanion(
+                  currentPrice: Value(price),
+                  dirty: const Value(true),
+                  lastModifiedAt: Value(_syncTimestamp()),
+                ),
+              );
+      if (!canApply()) throw StateError('Account changed during price recovery');
+      return updated > 0;
+    });
   }
 
   Future<void> updateHoldingHidden(int holdingId, bool isHidden) async {
@@ -4209,6 +4610,30 @@ class AppDatabase extends _$AppDatabase {
     return -row.cashAccountId;
   }
 
+  Future<({int sourceHoldingId, double sourceAmount, int? targetHoldingId})?>
+  fetchCashExchangeAccounts(int eventId) async {
+    final lines =
+        await (select(transactionLines)..where(
+              (line) =>
+                  line.eventId.equals(eventId) &
+                  line.deletedAt.isNull() &
+                  line.action.isIn(['fx_out', 'fx_in']) &
+                  line.cashAccountId.isNotNull(),
+            ))
+            .get();
+    final source = lines.where((line) => line.action == 'fx_out').firstOrNull;
+    if (source == null) return null;
+    final targetId = lines
+        .where((line) => line.action == 'fx_in')
+        .firstOrNull
+        ?.cashAccountId;
+    return (
+      sourceHoldingId: -source.cashAccountId!,
+      sourceAmount: source.cashDelta.abs(),
+      targetHoldingId: targetId == null ? null : -targetId,
+    );
+  }
+
   Future<double?> fetchLinkedCashExchangeRate(int transactionId) async {
     final eventId = transactionId.abs();
     final ledgerRows = await customSelect(
@@ -4257,6 +4682,23 @@ class AppDatabase extends _$AppDatabase {
     return sourceAccount.currencyCode == 'KRW'
         ? sourceAmount / targetAmount
         : targetAmount / sourceAmount;
+  }
+
+  Future<Map<int, double>> fetchLedgerCashDeltas(int eventId) async {
+    final rows = await customSelect(
+      '''
+        SELECT cash_account_id, SUM(cash_delta) AS cash_delta
+        FROM transaction_lines
+        WHERE event_id = ? AND deleted_at IS NULL AND cash_account_id IS NOT NULL
+        GROUP BY cash_account_id
+      ''',
+      variables: [Variable.withInt(eventId)],
+      readsFrom: {transactionLines},
+    ).get();
+    return {
+      for (final row in rows)
+        -row.read<int>('cash_account_id'): row.read<double>('cash_delta'),
+    };
   }
 
   Future<int> createCashTransfer({
@@ -4339,6 +4781,7 @@ class AppDatabase extends _$AppDatabase {
   Future<int> createCashExchange({
     required int assetId,
     required int sourceHoldingId,
+    int? targetHoldingId,
     required String date,
     required String name,
     required String amount,
@@ -4391,31 +4834,30 @@ class AppDatabase extends _$AppDatabase {
           (table) =>
               table.assetId.equals(assetId) &
               table.currencyCode.equals(targetCurrency) &
-              table.deletedAt.isNull(),
+              table.deletedAt.isNull() &
+              (targetHoldingId == null
+                  ? const Constant(true)
+                  : table.id.equals(targetHoldingId.abs())),
         )
         ..orderBy([
           (table) => OrderingTerm.asc(table.sortOrder),
           (table) => OrderingTerm.asc(table.id),
         ])
         ..limit(1);
-      var targetAccount = await targetAccountQuery.getSingleOrNull();
-
-      late final int targetCashAccountId;
-      if (targetAccount == null) {
-        targetCashAccountId = await _insertCashAccount(
-          assetId: assetId,
-          currencyCode: targetCurrency,
-          name: '$targetCurrency 현금 계좌',
-          note: '',
-          balance: 0,
-        );
-        targetAccount =
-            await (select(cashAccounts)
-                  ..where((table) => table.id.equals(targetCashAccountId)))
-                .getSingleOrNull();
-      } else {
-        targetCashAccountId = targetAccount.id;
+      final targetAccount = await targetAccountQuery.getSingleOrNull();
+      if (targetHoldingId != null &&
+          (targetAccount == null || sourceAccount.assetId != assetId)) {
+        throw StateError('같은 자산군의 $targetCurrency 현금 계좌를 선택해 주세요.');
       }
+      final targetCashAccountId =
+          targetAccount?.id ??
+          await _insertCashAccount(
+            assetId: assetId,
+            currencyCode: targetCurrency,
+            name: '$targetCurrency 현금 계좌',
+            note: '',
+            balance: 0,
+          );
 
       final sourceSortQuery = selectOnly(transactionEvents)
         ..addColumns([transactionEvents.sortOrder.max()])
@@ -4917,6 +5359,9 @@ class AppDatabase extends _$AppDatabase {
     final originalEvent = await (select(
       transactionEvents,
     )..where((table) => table.id.equals(eventId))).getSingle();
+    if (_holdingMoveKinds.contains(originalEvent.kind)) {
+      return null;
+    }
     final lineRows = await customSelect(
       '''
       SELECT
@@ -5009,7 +5454,9 @@ class AppDatabase extends _$AppDatabase {
         : null;
     if (primaryHoldingId != null) {
       final targetHoldingId = requestedHoldingRow?.id ?? primaryHoldingId;
-      final targetAssetId = requestedHoldingRow?.assetId ?? primaryAssetId;
+      final targetAssetId = targetHoldingId == primaryHoldingId
+          ? primaryAssetId
+          : requestedHoldingRow!.assetId;
       final newId = await createTransaction(
         assetId: targetAssetId,
         holdingId: targetHoldingId,
@@ -5034,6 +5481,9 @@ class AppDatabase extends _$AppDatabase {
                             : null))
             : null,
       );
+      for (final holdingId in {...affectedHoldingIds, targetHoldingId}) {
+        await _checkHoldingSplitBalance(holdingId);
+      }
       await markReplacement(newId);
       return newId.abs();
     }
@@ -5090,9 +5540,27 @@ class AppDatabase extends _$AppDatabase {
           double.tryParse(item.quantity.trim()) ??
           await fetchLinkedCashExchangeRate(-eventId) ??
           0;
+      var targetHoldingId = item.counterpartyHoldingId;
+      if (targetHoldingId == null &&
+          requestedCashAccountId == primaryCashAccountId) {
+        final originalTarget = lineRows
+            .where(
+              (row) =>
+                  row.read<String>('action') == 'fx_in' &&
+                  row.read<int?>('asset_id') == requestedCashAssetId,
+            )
+            .firstOrNull
+            ?.read<int?>('cash_account_id');
+        if (originalTarget != null) {
+          targetHoldingId = await resolveCashHoldingId(
+            holdingId: -originalTarget,
+          );
+        }
+      }
       final newId = await createCashExchange(
         assetId: requestedCashAssetId,
         sourceHoldingId: -requestedCashAccountId,
+        targetHoldingId: targetHoldingId,
         date: item.date,
         name: item.name,
         amount: item.amount,
@@ -5231,7 +5699,10 @@ class AppDatabase extends _$AppDatabase {
       final eventRow = await (select(
         transactionEvents,
       )..where((table) => table.id.equals(eventId))).getSingleOrNull();
-      if (eventRow == null || eventRow.deletedAt != null) return;
+      if (eventRow == null || eventRow.deletedAt != null ||
+          _holdingMoveKinds.contains(eventRow.kind)) {
+        return;
+      }
 
       for (final row in lineRows) {
         final holdingId = row.read<int?>('holding_id');
@@ -5281,19 +5752,41 @@ class AppDatabase extends _$AppDatabase {
       await _softDeleteByIds('transaction_lines', [
         for (final row in lineRows) row.read<int>('id'),
       ]);
+      await _softDeleteByIds('transaction_events', [eventId]);
+      for (final holdingId in affectedHoldingIds) {
+        await _checkHoldingSplitBalance(holdingId);
+        await _recalculateHoldingFromLedgerLines(holdingId, zeroWhenNoLines: true);
+      }
+      for (final cashAccountId in affectedCashAccountIds) {
+        await _recalculateCashAccountFromLedgerLines(cashAccountId);
+      }
     });
 
-    await _softDeleteByIds('transaction_events', [eventId]);
-    for (final holdingId in affectedHoldingIds) {
-      await _recalculateHoldingFromLedgerLines(
-        holdingId,
-        zeroWhenNoLines: true,
-      );
-    }
-    for (final cashAccountId in affectedCashAccountIds) {
-      await _recalculateCashAccountFromLedgerLines(cashAccountId);
-    }
     await refreshTodaySnapshot();
+  }
+
+  Future<void> _checkHoldingSplitBalance(int holdingId) async {
+    final invalid = await customSelect(
+      '''
+      SELECT 1 AS invalid
+      FROM transaction_lines line
+      JOIN transaction_events event ON event.id = line.event_id
+      WHERE line.holding_id = ? AND line.deleted_at IS NULL
+        AND event.deleted_at IS NULL AND event.source NOT IN ('history_display', 'record_only')
+      GROUP BY line.holding_id
+      HAVING MAX(CASE WHEN event.kind IN ('holding_split', 'holding_merge', 'holding_reversal', 'holding_return') THEN 1 ELSE 0 END) = 1
+        AND (SUM(line.quantity_delta) < ? OR SUM(line.cost_basis_delta) < -0.0001
+          OR SUM(line.cost_basis_source_delta) < -0.0001)
+      ''',
+      variables: [
+        Variable.withInt(holdingId),
+        Variable.withReal(-moneyfyQuantityTolerance),
+      ],
+      readsFrom: {transactionEvents, transactionLines},
+    ).getSingleOrNull();
+    if (invalid != null) {
+      throw StateError('이미 이동한 수량이나 원가보다 보유분이 줄어드는 거래 변경입니다.');
+    }
   }
 
   Future<void> _recalculateHoldingFromTransactions(
@@ -5482,6 +5975,7 @@ class AppDatabase extends _$AppDatabase {
     int holdingId, {
     bool markDirty = true,
     bool zeroWhenNoLines = false,
+    bool refreshAssetSummary = true,
   }) async {
     final holdingRow = await (select(
       holdings,
@@ -5540,7 +6034,9 @@ class AppDatabase extends _$AppDatabase {
         costBasisKrw: Value(costBasis < 0 ? 0 : costBasis),
       ),
     );
-    await _refreshAssetSummary(holdingRow.assetId, markDirty: markDirty);
+    if (refreshAssetSummary) {
+      await _refreshAssetSummary(holdingRow.assetId, markDirty: markDirty);
+    }
   }
 
   Future<void> _recalculateCashAccountFromTransactions(
@@ -6783,7 +7279,7 @@ class AppDatabase extends _$AppDatabase {
             'tax',
             'adjustment'
           )
-        ORDER BY te.sort_order ASC, te.id ASC, tl.sort_order ASC, tl.id ASC
+        ORDER BY $_ledgerHistoryOrder
       ''',
       readsFrom: {transactionEvents, transactionLines, holdings, assets},
     ).get();
@@ -6867,7 +7363,7 @@ class AppDatabase extends _$AppDatabase {
             'tax',
             'adjustment'
           )
-        ORDER BY te.sort_order ASC, te.id ASC, tl.sort_order ASC, tl.id ASC
+        ORDER BY $_ledgerHistoryOrder
       ''',
       readsFrom: {transactionEvents, transactionLines, cashAccounts, assets},
     ).get();
@@ -7911,7 +8407,8 @@ class AppDatabase extends _$AppDatabase {
 
   Future<Map<String, String>> fetchVisibleHoldingSymbolAssetTypes() async {
     final rows = await customSelect('''
-      SELECT UPPER(TRIM(h.symbol)) AS symbol, a.asset_type AS asset_type
+      SELECT UPPER(TRIM(h.symbol)) AS symbol,
+             COALESCE(h.instrument_asset_type, a.asset_type) AS asset_type
       FROM holdings h
       INNER JOIN assets a ON a.id = h.asset_id
 	      WHERE h.deleted_at IS NULL
@@ -8067,6 +8564,8 @@ class AppDatabase extends _$AppDatabase {
             'last_modified_at': row.lastModifiedAt ?? _syncTimestamp(),
             'asset_client_id': assetClientId,
             'deleted_at': row.deletedAt,
+            if (row.instrumentAssetType != null)
+              'instrument_asset_type': row.instrumentAssetType,
             'currency_code': row.currencyCode,
             'market_updated_at': row.marketUpdatedAt,
             'exchange_code': row.exchangeCode,
@@ -8118,6 +8617,7 @@ class AppDatabase extends _$AppDatabase {
             'deleted_at': row.deletedAt,
             'occurred_at': row.occurredAt,
             'kind': row.kind,
+            'related_move_client_id': row.relatedMoveClientId,
             'title': row.title,
             'memo': row.memo,
             'source': row.source,
@@ -8483,12 +8983,17 @@ class AppDatabase extends _$AppDatabase {
     String? ownerId,
     bool enforceOwnerMatch = false,
     String? expectedOwnerId,
+    bool requireOwnerlessMatch = false,
     bool Function()? canApply,
   }) async {
-    final rawAssets = (payload['assets'] as List? ?? const [])
-        .whereType<Map>()
-        .map((row) => row.map((key, value) => MapEntry('$key', value)))
-        .toList(growable: false);
+    final rawAssets =
+        [
+              ...(payload['assets'] as List? ?? const []),
+              ...(payload['historical_assets'] as List? ?? const []),
+            ]
+            .whereType<Map>()
+            .map((row) => row.map((key, value) => MapEntry('$key', value)))
+            .toList(growable: false);
     final rawHoldings = (payload['holdings'] as List? ?? const [])
         .whereType<Map>()
         .map((row) => row.map((key, value) => MapEntry('$key', value)))
@@ -8533,10 +9038,10 @@ class AppDatabase extends _$AppDatabase {
         if (localAssetClientIdById[row.assetId] != null)
           localAssetClientIdById[row.assetId]!: row.targetRatio,
     };
-    final localHoldingHiddenByClientId = {
+    final localHoldingByClientId = {
       for (final row in await select(holdings).get())
         if (row.clientId != null && row.clientId!.isNotEmpty)
-          row.clientId!: row.hidden,
+          row.clientId!: row,
     };
     final localCashAccountHiddenByClientId = {
       for (final row in await select(cashAccounts).get())
@@ -8563,28 +9068,6 @@ class AppDatabase extends _$AppDatabase {
           localIds.containsAll(remoteIds);
     }
 
-    final preserveOwnerlessReviews =
-        expectedOwnerId == null &&
-        ownerId != null &&
-        localAssetRows.isNotEmpty &&
-        sameClientIds(localAssetRows.map((row) => row.clientId), rawAssets) &&
-        sameClientIds(
-          (await select(holdings).get()).map((row) => row.clientId),
-          rawHoldings,
-        ) &&
-        sameClientIds(
-          (await select(cashAccounts).get()).map((row) => row.clientId),
-          rawCashAccounts,
-        ) &&
-        sameClientIds(
-          (await select(transactionEvents).get()).map((row) => row.clientId),
-          rawTransactionEvents,
-        ) &&
-        sameClientIds(
-          (await select(transactionLines).get()).map((row) => row.clientId),
-          rawTransactionLines,
-        );
-
     await transaction(() async {
       if (canApply != null && !canApply()) {
         throw StateError('계정이 변경되어 서버 데이터를 적용하지 않았습니다.');
@@ -8594,6 +9077,36 @@ class AppDatabase extends _$AppDatabase {
       }
       if (requireCleanLocal && await hasPendingSyncChanges()) {
         throw StateError('미동기화 로컬 변경이 있어 서버 데이터로 교체할 수 없습니다.');
+      }
+      final preserveOwnerlessReviews =
+          expectedOwnerId == null &&
+          ownerId != null &&
+          localAssetRows.isNotEmpty &&
+          sameClientIds(
+            (await select(assets).get()).map((row) => row.clientId),
+            rawAssets,
+          ) &&
+          sameClientIds(
+            (await select(holdings).get()).map((row) => row.clientId),
+            rawHoldings,
+          ) &&
+          sameClientIds(
+            (await select(cashAccounts).get()).map((row) => row.clientId),
+            rawCashAccounts,
+          ) &&
+          sameClientIds(
+            (await select(transactionEvents).get()).map((row) => row.clientId),
+            rawTransactionEvents,
+          ) &&
+          sameClientIds(
+            (await select(transactionLines).get()).map((row) => row.clientId),
+            rawTransactionLines,
+          );
+      if (requireOwnerlessMatch &&
+          expectedOwnerId == null &&
+          !preserveOwnerlessReviews &&
+          await hasLocalCoreData()) {
+        throw StateError('소유자를 확인할 수 없는 로컬 데이터입니다.');
       }
       if (ownerId != null && expectedOwnerId != ownerId) {
         if (!preserveOwnerlessReviews) {
@@ -8635,6 +9148,7 @@ class AppDatabase extends _$AppDatabase {
           AssetsCompanion.insert(
             clientId: Value(clientId),
             lastModifiedAt: Value(_nullableString(row['last_modified_at'])),
+            deletedAt: Value(_nullableString(row['deleted_at'])),
             assetType: Value(_stringValue(row['asset_type'], '주식')),
             title: _stringValue(row['title'], ''),
             alias: Value(_stringValue(row['alias'], '')),
@@ -8679,12 +9193,19 @@ class AppDatabase extends _$AppDatabase {
         }
 
         final clientId = _nullableString(row['client_id']);
+        final localHolding = localHoldingByClientId[clientId];
         final insertedId = await into(holdings).insert(
           HoldingsCompanion.insert(
             assetId: assetId,
+            instrumentAssetType: Value(
+              _nullableString(row['instrument_asset_type']) ??
+                  (expectedOwnerId == ownerId || preserveOwnerlessReviews
+                      ? localHolding?.instrumentAssetType
+                      : null),
+            ),
             clientId: Value(clientId),
             lastModifiedAt: Value(_nullableString(row['last_modified_at'])),
-            hidden: Value(localHoldingHiddenByClientId[clientId] ?? false),
+            hidden: Value(localHolding?.hidden ?? false),
             currencyCode: Value(_stringValue(row['currency_code'], 'KRW')),
             marketUpdatedAt: Value(_nullableString(row['market_updated_at'])),
             exchangeCode: Value(_stringValue(row['exchange_code'], '')),
@@ -8841,6 +9362,7 @@ class AppDatabase extends _$AppDatabase {
             lastModifiedAt: Value(_nullableString(row['last_modified_at'])),
             occurredAt: _stringValue(row['occurred_at'], ''),
             kind: _stringValue(row['kind'], 'adjustment'),
+            relatedMoveClientId: Value(_nullableString(row['related_move_client_id'])),
             title: Value(_stringValue(row['title'], '')),
             memo: Value(_stringValue(row['memo'], '')),
             source: Value(_stringValue(row['source'], 'manual')),

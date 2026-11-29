@@ -12,6 +12,7 @@ import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/models/holding_price_history.dart';
 import 'package:moneyfy/features/portfolio/models/market_snapshot.dart';
+import 'package:moneyfy/features/sync/services/sync_service.dart';
 
 class MarketRefreshResult {
   const MarketRefreshResult({
@@ -19,19 +20,28 @@ class MarketRefreshResult {
     required this.updated,
     required this.unresolvedExchanges,
     required this.fxUpdated,
+    this.serverReadFailed = false,
   });
 
   final int total;
   final int updated;
   final int unresolvedExchanges;
   final bool fxUpdated;
+  final bool serverReadFailed;
 
   String get message {
     final failed = total - updated - unresolvedExchanges;
     return [
-      if (total > 0) '서버 시세 $updated/$total건 확인' else '갱신할 종목이 없어요',
+      if (total == 0)
+        '갱신할 종목이 없어요'
+      else if (serverReadFailed)
+        '서버 시세를 확인하지 못했어요'
+      else if (updated == 0)
+        '새로 확인된 시세가 없어요'
+      else
+        '서버 시세 $updated/$total건 확인',
       if (unresolvedExchanges > 0) '거래소 미확인 $unresolvedExchanges건',
-      if (failed > 0) '서버 시세 미확인 $failed건',
+      if (failed > 0 && updated > 0) '서버 시세 미확인 $failed건',
       if (!fxUpdated) '환율 갱신 실패',
     ].join(' · ');
   }
@@ -149,12 +159,20 @@ class MarketDataService {
         .where((holding) => !_isCashLikeHolding(holding))
         .toList();
     var updated = 0;
+    var serverReadFailed = false;
     final userId = AuthService.currentUser?.id;
     if (holdings.isNotEmpty && userId != null) {
       try {
         updated = await _readStoredPrices(userId);
       } catch (error) {
+        serverReadFailed = true;
         _log('Server price refresh failed: ${error.runtimeType}');
+      }
+      if (AuthService.currentUser?.id == userId &&
+          holdings.any((holding) => !holding.hasCurrentPrice)) {
+        updated += await recoverMissingHoldingPrices(
+          await AppDatabase.instance.fetchHoldingsForMarketRefresh(),
+        );
       }
     }
     return MarketRefreshResult(
@@ -162,6 +180,7 @@ class MarketDataService {
       updated: updated,
       unresolvedExchanges: 0,
       fxUpdated: fxUpdated,
+      serverReadFailed: serverReadFailed,
     );
   }
 
@@ -170,6 +189,47 @@ class MarketDataService {
     final clientId = holding.clientId;
     if (userId == null || clientId == null || clientId.isEmpty) return;
     await _readStoredPrices(userId, clientId: clientId);
+  }
+
+  Future<int> recoverMissingHoldingPrices(
+    Iterable<HoldingItem> positions,
+  ) async {
+    final owner = AuthService.currentUser?.id;
+    if (owner == null) return 0;
+    final missing = positions.where(
+      (holding) =>
+          !holding.hasCurrentPrice &&
+          holding.id != null &&
+          holding.quantity > 0 &&
+          !_isCashLikeHolding(holding),
+    );
+    final db = AppDatabase.instance;
+    if (missing.isEmpty || await db.localDataOwner() != owner) return 0;
+
+    bool sameUser() => AuthService.currentUser?.id == owner;
+    var recovered = 0;
+    for (final holding in missing) {
+      if (!sameUser()) break;
+      final snapshot = await fetchSnapshot(holding);
+      final price = snapshot.currentPriceValue;
+      if (price == null || !sameUser()) continue;
+      try {
+        if (await db.saveMissingHoldingPrice(
+          holding,
+          price,
+          ownerId: owner,
+          canApply: sameUser,
+        )) {
+          recovered++;
+        }
+      } catch (error) {
+        _log('Holding price recovery failed: ${error.runtimeType}');
+      }
+    }
+    if (recovered > 0 && sameUser()) {
+      SyncService.instance.syncInBackground(reason: 'recover_holding_prices');
+    }
+    return recovered;
   }
 
   Future<int> _readStoredPrices(String userId, {String? clientId}) async {
@@ -400,8 +460,9 @@ class MarketDataService {
         (!_useServerPrices || AuthService.currentUser == null)) {
       return HoldingMarketSnapshot.fallback(holding);
     }
+    final assetType = holding.assetType ?? holding.assetTitle;
+    var snapshot = HoldingMarketSnapshot.fallback(holding);
     try {
-      final assetType = holding.assetType ?? holding.assetTitle;
       _log(
         'fetchSnapshot start asset=${assetType ?? '-'} '
         'symbol=${holding.symbol} currency=${holding.currencyCode} '
@@ -414,26 +475,57 @@ class MarketDataService {
         );
         return HoldingMarketSnapshot.fallback(holding);
       }
-      switch (assetType) {
-        case '주식':
-          return await _fetchStockSnapshot(holding, policy);
-        case '펀드':
-          return await _fetchFundSnapshot(
-            holding,
-            includeComponents: includeFundComponents,
-            policy: policy,
-          );
-        case '코인':
-          return await _fetchCoinSnapshot(holding, policy);
-        default:
-          _log('fetchSnapshot fallback unsupported asset=${assetType ?? '-'}');
-          return HoldingMarketSnapshot.fallback(holding);
-      }
+      snapshot = switch (assetType) {
+        '주식' => await _fetchStockSnapshot(holding, policy),
+        '펀드' => await _fetchFundSnapshot(
+          holding,
+          includeComponents: includeFundComponents,
+          policy: policy,
+        ),
+        '코인' => await _fetchCoinSnapshot(holding, policy),
+        _ => snapshot,
+      };
     } catch (error, stackTrace) {
       _log('fetchSnapshot failed symbol=${holding.symbol} error=$error');
       _logStack(stackTrace);
-      return HoldingMarketSnapshot.fallback(holding);
     }
+    if (snapshot.isFallback &&
+        _positivePrice(holding.currentPrice) == null &&
+        policy != QuoteRead.cachedOnly &&
+        _useServerPrices &&
+        AuthService.currentUser != null &&
+        (assetType == '주식' || assetType == '펀드') &&
+        supportsPriceHistory(holding)) {
+      try {
+        final through = latestDailyCloseDate(holding);
+        final closes = await fetchDailyCloses(
+          holding,
+          from: through.subtract(const Duration(days: 14)),
+          through: through,
+        );
+        if (closes.isNotEmpty) {
+          return HoldingMarketSnapshot.fallback(
+            holding,
+            lastClose: closes.last.price,
+            exchangeNotFound: snapshot.exchangeNotFound,
+          );
+        }
+      } catch (error) {
+        _log('Last close unavailable symbol=${holding.symbol} error=$error');
+      }
+    }
+    return snapshot;
+  }
+
+  double? _displayPrice(HoldingItem holding, double? latest, [double? close]) {
+    final stored = _positivePrice(holding.currentPrice);
+    if (_useServerPrices &&
+        holding.id != null &&
+        stored != null &&
+        holding.marketUpdatedAt != null) {
+      return stored;
+    }
+    return latest ?? stored ?? close;
   }
 
   bool _isCashLikeHolding(HoldingItem holding) {
@@ -478,20 +570,23 @@ class MarketDataService {
         (json['output'] as Map?)?.cast<String, dynamic>() ?? const {};
     if (output.isEmpty) return HoldingMarketSnapshot.fallback(holding);
 
-    final latestPrice = _parseNumber(output['stck_prpr'])?.toDouble();
-    final currentPrice = _useServerPrices && holding.id != null
-        ? holding.currentPrice
-        : latestPrice;
+    final latestPrice = _positivePrice(output['stck_prpr']);
     final priceChange = _parseNumber(output['prdy_vrss']);
     final previousClose =
-        _parseNumber(output['stck_prdy_clpr']) ??
+        _positivePrice(output['stck_prdy_clpr']) ??
         (latestPrice == null || priceChange == null
             ? null
             : latestPrice -
                   (_signedPrefix(output['prdy_vrss_sign'], priceChange) == '-'
                       ? -priceChange.abs()
                       : priceChange.abs()));
+    final currentPrice = _displayPrice(
+      holding,
+      latestPrice,
+      _positivePrice(previousClose),
+    );
     final snapshot = HoldingMarketSnapshot(
+      isFallback: latestPrice == null,
       receivedAt: json['_receivedAt'] as DateTime?,
       marketName:
           (output['rprs_mrkt_kor_name']?.toString().trim() ?? '').isEmpty
@@ -520,6 +615,8 @@ class MarketDataService {
       bps: _formatKrw(output['bps']),
       week52High: _formatKrw(output['w52_hgpr']),
       week52Low: _formatKrw(output['w52_lwpr']),
+      week52HighValue: _parseNumber(output['w52_hgpr'])?.toDouble(),
+      week52LowValue: _parseNumber(output['w52_lwpr'])?.toDouble(),
       nav: '-',
       navChangeRate: '-',
       trackingError: '-',
@@ -538,8 +635,8 @@ class MarketDataService {
       bestAskQty: '-',
       bestBidQty: '-',
     );
-    if (!_useServerPrices) {
-      await _persistCurrentPrice(holding, output['stck_prpr']);
+    if (!_useServerPrices && latestPrice != null) {
+      await _persistCurrentPrice(holding, latestPrice);
     }
     return snapshot;
   }
@@ -579,8 +676,10 @@ class MarketDataService {
       final data =
           (json['output'] as Map?)?.cast<String, dynamic>() ?? const {};
       if (needsExchange && data['rsym'] != 'D$candidate$symbol') continue;
-      final price = _parseNumber(data['last']);
-      if (price == null || !price.isFinite || price <= 0) continue;
+      if (_positivePrice(data['last']) == null &&
+          _positivePrice(data['base']) == null) {
+        continue;
+      }
       receivedAt = json['_receivedAt'] as DateTime?;
       exchange = candidate;
       output = data;
@@ -592,11 +691,9 @@ class MarketDataService {
         exchangeNotFound: needsExchange,
       );
     }
-    final latestPrice = _parseNumber(output['last'])?.toDouble();
-    final currentPrice = _useServerPrices && holding.id != null
-        ? holding.currentPrice
-        : latestPrice;
-    final previousClose = _parseNumber(output['base']);
+    final latestPrice = _positivePrice(output['last']);
+    final previousClose = _positivePrice(output['base']);
+    final currentPrice = _displayPrice(holding, latestPrice, previousClose);
     final dayChange = latestPrice != null && previousClose != null
         ? latestPrice - previousClose
         : null;
@@ -606,6 +703,7 @@ class MarketDataService {
         : null;
 
     final snapshot = HoldingMarketSnapshot(
+      isFallback: latestPrice == null,
       receivedAt: receivedAt,
       marketName: _marketNameForExchange(exchange),
       sectorName: '-',
@@ -628,6 +726,8 @@ class MarketDataService {
       bps: _formatMoney(output['bpsx'], currencyCode: 'USD'),
       week52High: _formatMoney(output['h52p'], currencyCode: 'USD'),
       week52Low: _formatMoney(output['l52p'], currencyCode: 'USD'),
+      week52HighValue: _parseNumber(output['h52p'])?.toDouble(),
+      week52LowValue: _parseNumber(output['l52p'])?.toDouble(),
       nav: '-',
       navChangeRate: '-',
       trackingError: '-',
@@ -646,10 +746,10 @@ class MarketDataService {
       bestAskQty: '-',
       bestBidQty: '-',
     );
-    if (!_useServerPrices) {
+    if (!_useServerPrices && latestPrice != null) {
       await _persistCurrentPrice(
         holding,
-        output['last'],
+        latestPrice,
         recoveredExchange: needsExchange ? exchange : null,
       );
     }
@@ -695,16 +795,18 @@ class MarketDataService {
         ? await fetchFundMarketDetails(holding)
         : null;
 
-    final currentPrice = _useServerPrices && holding.id != null
-        ? holding.currentPrice
-        : _parseNumber(summary['stck_prpr'])?.toDouble();
+    final latestPrice = _positivePrice(summary['stck_prpr']);
+    final currentPrice = _displayPrice(
+      holding,
+      latestPrice,
+      _positivePrice(summary['stck_prdy_clpr']),
+    );
     final snapshot = HoldingMarketSnapshot(
+      isFallback: latestPrice == null,
       marketName: holding.assetTitle ?? '-',
       receivedAt: summaryJson['_receivedAt'] as DateTime?,
       sectorName: _stringOrDash(summary['bstp_kor_isnm']),
-      currentPrice: _useServerPrices && holding.id != null
-          ? holding.primaryMetricValue
-          : _formatKrw(summary['stck_prpr']),
+      currentPrice: _formatKrw(currentPrice),
       currentPriceValue: currentPrice,
       dayChange: _formatSignedKrw(
         summary['prdy_vrss'],
@@ -726,6 +828,8 @@ class MarketDataService {
       bps: '-',
       week52High: _formatKrw(summary['w52_hgpr']),
       week52Low: _formatKrw(summary['w52_lwpr']),
+      week52HighValue: _parseNumber(summary['w52_hgpr'])?.toDouble(),
+      week52LowValue: _parseNumber(summary['w52_lwpr'])?.toDouble(),
       nav: _formatKrw(summary['nav']),
       navChangeRate: _formatSignedPercent(
         summary['nav_prdy_ctrt'],
@@ -748,8 +852,8 @@ class MarketDataService {
       bestBidQty: '-',
       fundDetails: fundDetails,
     );
-    if (!_useServerPrices) {
-      await _persistCurrentPrice(holding, summary['stck_prpr']);
+    if (!_useServerPrices && latestPrice != null) {
+      await _persistCurrentPrice(holding, latestPrice);
     }
     return snapshot;
   }
@@ -840,7 +944,7 @@ class MarketDataService {
     final bestAsk = bestAsks.isEmpty ? const {} : bestAsks.first as Map;
     final bestBid = bestBids.isEmpty ? const {} : bestBids.first as Map;
 
-    final last = _parseNumber(ticker['last'])?.toDouble();
+    final last = _positivePrice(ticker['last']);
     final previousClose = _parseNumber(ticker['yesterday_last']);
     final dayChange = last == null || previousClose == null
         ? null
@@ -849,10 +953,9 @@ class MarketDataService {
         dayChange == null || previousClose == null || previousClose <= 0
         ? null
         : (dayChange / previousClose) * 100;
-    final currentPrice = _useServerPrices && holding.id != null
-        ? holding.currentPrice
-        : last;
+    final currentPrice = _displayPrice(holding, last);
     final snapshot = HoldingMarketSnapshot(
+      isFallback: last == null,
       marketName: holding.assetTitle ?? '-',
       receivedAt: json['_receivedAt'] as DateTime?,
       sectorName: '-',
@@ -890,7 +993,9 @@ class MarketDataService {
       bestAskQty: _formatNumber(bestAsk['qty']),
       bestBidQty: _formatNumber(bestBid['qty']),
     );
-    if (!_useServerPrices) await _persistCurrentPrice(holding, ticker['last']);
+    if (!_useServerPrices && last != null) {
+      await _persistCurrentPrice(holding, last);
+    }
     return snapshot;
   }
 
@@ -1530,6 +1635,11 @@ num? _parseNumber(Object? value) {
   final raw = value?.toString().trim() ?? '';
   if (raw.isEmpty) return null;
   return num.tryParse(raw.replaceAll(',', ''));
+}
+
+double? _positivePrice(Object? value) {
+  final price = _parseNumber(value)?.toDouble();
+  return price != null && price.isFinite && price > 0 ? price : null;
 }
 
 final _kisNoDailyPrices = RegExp(r'(조회|해당).*(자료|데이터|내역).*(없|존재하지)');

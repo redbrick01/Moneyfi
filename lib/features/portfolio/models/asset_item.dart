@@ -24,8 +24,10 @@ class TransactionItem {
     this.id,
     this.clientId,
     this.assetId,
+    this.assetTitle,
     this.holdingId,
     required this.date,
+    this.lastModifiedAt,
     required this.type,
     required this.name,
     this.memo = '',
@@ -45,6 +47,10 @@ class TransactionItem {
     this.legacySourceTable,
     this.legacySourceId,
     this.counterpartyHoldingId,
+    this.moveSourceHoldingId,
+    this.moveSourceHoldingClientId,
+    this.relatedMoveClientId,
+    this.moveReversed = false,
     this.includeInCalculations = true,
     this.flowCategory = TransactionFlowCategory.internal,
   });
@@ -52,8 +58,10 @@ class TransactionItem {
   final int? id;
   final String? clientId;
   final int? assetId;
+  final String? assetTitle;
   final int? holdingId;
   final String date;
+  final String? lastModifiedAt;
   final String type;
   final String name;
   final String memo;
@@ -73,8 +81,69 @@ class TransactionItem {
   final String? legacySourceTable;
   final int? legacySourceId;
   final int? counterpartyHoldingId;
+  final int? moveSourceHoldingId;
+  final String? moveSourceHoldingClientId;
+  final String? relatedMoveClientId;
+  final bool moveReversed;
   final bool includeInCalculations;
   final String flowCategory;
+
+  static final _datePrefix = RegExp(
+    r'^(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?=$|[T ])',
+  );
+  static final _unknownDate = DateTime.utc(0);
+
+  static String _normalizedDate(
+    String value,
+  ) => value.trim().replaceFirstMapped(
+    _datePrefix,
+    (match) =>
+        '${match[1]}-${match[2]!.padLeft(2, '0')}-${match[3]!.padLeft(2, '0')}',
+  );
+
+  static DateTime? parseDay(String date) {
+    final match = _datePrefix.firstMatch(date.trim());
+    return match == null
+        ? null
+        : DateTime(
+            int.parse(match[1]!),
+            int.parse(match[2]!),
+            int.parse(match[3]!),
+          );
+  }
+
+  DateTime? get _historyTime {
+    final normalized = _normalizedDate(date);
+    final occurredAt = normalized.length > 10
+        ? DateTime.tryParse(normalized)
+        : null;
+    if (occurredAt != null) return occurredAt;
+
+    // Sync serializes local ledger timestamps with a +00:00 suffix.
+    final recordedAt = (lastModifiedAt ?? '').replaceFirst(
+      RegExp(r'\+00:00$'),
+      '',
+    );
+    return DateTime.tryParse(recordedAt);
+  }
+
+  static int compareNewestFirst(TransactionItem a, TransactionItem b) {
+    final byDay = (parseDay(b.date) ?? _unknownDate).compareTo(
+      parseDay(a.date) ?? _unknownDate,
+    );
+    if (byDay != 0) return byDay;
+
+    final byTime = (b._historyTime ?? _unknownDate).compareTo(
+      a._historyTime ?? _unknownDate,
+    );
+    if (byTime != 0) return byTime;
+
+    final byEvent = (b.ledgerEventId ?? b.id?.abs() ?? 0).compareTo(
+      a.ledgerEventId ?? a.id?.abs() ?? 0,
+    );
+    if (byEvent != 0) return byEvent;
+    return (b.ledgerLineId ?? 0).compareTo(a.ledgerLineId ?? 0);
+  }
 
   double get displayTotalAmount {
     final gross = grossAmount ?? 0;
@@ -95,6 +164,19 @@ class TransactionItem {
   }
 
   bool get isLedgerBacked => ledgerEventId != null || ledgerLineId != null;
+
+  bool get isHoldingMove =>
+      ledgerKind == 'holding_move' ||
+      ledgerKind == 'holding_split' ||
+      ledgerKind == 'holding_merge' ||
+      ledgerKind == 'holding_reversal' ||
+      ledgerKind == 'holding_return';
+
+  bool get canReverseMove =>
+      isHoldingMove &&
+      clientId != null &&
+      relatedMoveClientId == null &&
+      !moveReversed;
 
   bool get isInvestmentLedgerAction {
     return switch (ledgerAction) {
@@ -178,6 +260,37 @@ class HoldingItem {
   final String note;
   final List<TransactionItem> transactions;
 
+  bool get hasCurrentPrice => currentPrice.isFinite && currentPrice > 0;
+
+  HoldingItem withCurrentPrice(double? price) {
+    if (price == null ||
+        !price.isFinite ||
+        price <= 0 ||
+        price == currentPrice) {
+      return this;
+    }
+    return HoldingItem(
+      id: id,
+      clientId: clientId,
+      assetId: assetId,
+      assetTitle: assetTitle,
+      assetType: assetType,
+      isHidden: isHidden,
+      currencyCode: currencyCode,
+      exchangeRate: exchangeRate,
+      marketUpdatedAt: marketUpdatedAt,
+      exchangeCode: exchangeCode,
+      name: name,
+      symbol: symbol,
+      quantity: quantity,
+      averagePrice: averagePrice,
+      averagePriceSource: averagePriceSource,
+      currentPrice: price,
+      note: note,
+      transactions: transactions,
+    );
+  }
+
   double get currencyMultiplier => currencyCode == 'USD' ? exchangeRate : 1;
 
   double? get averagePriceInTradingCurrency {
@@ -190,6 +303,20 @@ class HoldingItem {
 
   // USD holdings store averagePrice in KRW, while currentPrice is fetched in USD.
   double get purchaseAmount => quantity * averagePrice;
+
+  bool matchesMergeInstrument(HoldingItem other) {
+    final ticker = symbol.trim().toUpperCase();
+    final currency = currencyCode.trim().toUpperCase();
+    final exchange = exchangeCode.trim().toUpperCase();
+    return !isCashLike &&
+        !other.isCashLike &&
+        ticker.isNotEmpty &&
+        (assetType == '코인') == (other.assetType == '코인') &&
+        ticker == other.symbol.trim().toUpperCase() &&
+        currency == other.currencyCode.trim().toUpperCase() &&
+        (currency != 'USD' || exchange.isNotEmpty) &&
+        exchange == other.exchangeCode.trim().toUpperCase();
+  }
 
   double get valuationAmount => quantity * currentPrice * currencyMultiplier;
 
@@ -213,12 +340,13 @@ class HoldingItem {
 
   String get primaryMetricLabel => '시세';
 
-  String get primaryMetricValue =>
-      MoneyfyDisplayCurrencySettings.formatAmountFromSource(
-        currentPrice,
-        sourceCurrency: currencyCode,
-        exchangeRate: exchangeRate,
-      );
+  String get primaryMetricValue => !isCashLike && !hasCurrentPrice
+      ? '-'
+      : MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+          currentPrice,
+          sourceCurrency: currencyCode,
+          exchangeRate: exchangeRate,
+        );
 
   String get secondaryMetricLabel => '평단';
 

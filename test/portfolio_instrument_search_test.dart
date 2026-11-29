@@ -178,6 +178,10 @@ void main() {
           ))!.holdings.where((h) => h.symbol == '068270');
           expect(positions, hasLength(1));
           expect(positions.single.quantity, side == '매수' ? 2 : 0);
+          final savedTrade = positions.single.transactions.firstWhere(
+            (trade) => trade.type == side,
+          );
+          expect(savedTrade.name, positions.single.name);
           expect(find.text('종목 $side'), findsNothing);
           expect(sell, side == '매수' ? findsOneWidget : findsNothing);
         }

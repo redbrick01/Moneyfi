@@ -37,7 +37,7 @@ class _PortfolioInstrumentSearchState extends State<PortfolioInstrumentSearch> {
     FocusScope.of(context).unfocus();
     final matches = [
       for (final asset in widget.assets)
-        if (asset.assetType == result.assetType)
+        if (marketSearchAssetTypes(asset.assetType).contains(result.assetType))
           for (final holding in asset.holdings)
             if (holding.id != null &&
                 holding.quantity > 0 &&
@@ -97,7 +97,7 @@ class _PortfolioInstrumentSearchState extends State<PortfolioInstrumentSearch> {
   Widget build(BuildContext context) {
     final types = widget.assetType == null
         ? const {'주식', '펀드', '코인'}
-        : {widget.assetType!};
+        : marketSearchAssetTypes(widget.assetType!);
     return SectionCard(
       child: MarketSearchField<MarketSearchResult>(
         controller: controller,

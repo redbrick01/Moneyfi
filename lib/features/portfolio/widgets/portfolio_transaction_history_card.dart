@@ -71,24 +71,10 @@ class PortfolioTransactionHistoryCard extends StatelessWidget {
 }
 
 List<TransactionItem> _newestFirst(List<TransactionItem> transactions) {
-  final unknownDate = DateTime.utc(0);
-  final legacySeparator = RegExp(r'[./]');
-  final datedTransactions = [
-    for (final (index, transaction) in transactions.indexed)
-      (
-        index: index,
-        date:
-            DateTime.tryParse(transaction.date.trim()) ??
-            DateTime.tryParse(
-              transaction.date.trim().replaceAll(legacySeparator, '-'),
-            ) ??
-            unknownDate,
-        transaction: transaction,
-      ),
-  ];
+  final datedTransactions = transactions.indexed.toList();
   datedTransactions.sort((a, b) {
-    final byDate = b.date.compareTo(a.date);
-    return byDate == 0 ? a.index.compareTo(b.index) : byDate;
+    final byDate = TransactionItem.compareNewestFirst(a.$2, b.$2);
+    return byDate == 0 ? a.$1.compareTo(b.$1) : byDate;
   });
-  return [for (final entry in datedTransactions) entry.transaction];
+  return [for (final (_, transaction) in datedTransactions) transaction];
 }

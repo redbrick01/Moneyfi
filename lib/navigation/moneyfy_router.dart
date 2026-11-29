@@ -117,6 +117,8 @@ GoRouter buildMoneyfyRouter({
             holdingId: holdingId,
             holdingClientId: state.uri.queryParameters['holdingClientId'],
             defaultName: state.uri.queryParameters['defaultName'],
+            defaultType: state.uri.queryParameters['defaultType'],
+            lockHolding: state.uri.queryParameters['lockHolding'] == 'true',
           );
         },
       ),
@@ -163,6 +165,7 @@ GoRouter buildMoneyfyRouter({
           return HoldingDetailPage(
             holdingId: holdingId,
             holdingClientId: state.uri.queryParameters['holdingClientId'],
+            focusHistory: state.uri.queryParameters['history'] == '1',
           );
         },
       ),

@@ -101,38 +101,40 @@ void main() {
     );
   });
 
-  testWidgets(
-    'My shows the download card without configuring login',
-    (tester) async {
-      await http.runWithClient(
-        () async {
-          await tester.pumpWidget(
-            MaterialApp(theme: AppTheme.light, home: const MyPage()),
-          );
+  testWidgets('My shows the download card without configuring login', (
+    tester,
+  ) async {
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(
+          MaterialApp(theme: AppTheme.light, home: const MyPage()),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.getTopLeft(find.byType(AppUpdateSetting)).dy,
+          greaterThan(tester.getBottomLeft(find.text('동기화 설정이 필요해요')).dy),
+        );
+        if (appReleaseVersion.isEmpty) {
+          await tester.tap(find.text('업데이트 확인'));
           await tester.pumpAndSettle();
-          if (appReleaseVersion.isEmpty) {
-            await tester.tap(find.text('업데이트 확인'));
-            await tester.pumpAndSettle();
-            expect(find.text('공개 버전 다운로드'), findsOneWidget);
-          } else if (!isNewerAppVersion('12.10.3', appReleaseVersion)) {
-            expect(find.text('업데이트 확인'), findsOneWidget);
-            expect(find.text('다운로드'), findsNothing);
-            return;
-          } else {
-            expect(find.text('새 업데이트가 있어요'), findsOneWidget);
-          }
-          expect(find.text('Moneyfy 12.10.3'), findsOneWidget);
-          expect(find.text('다운로드'), findsOneWidget);
-          expect(find.byType(AlertDialog), findsNothing);
-        },
-        () => MockClient(
-          (_) async =>
-              http.Response(_releaseBody(UpdatePackage.current!.fileName), 200),
-        ),
-      );
-    },
-    skip: UpdatePackage.current == null,
-  );
+          expect(find.text('공개 버전 다운로드'), findsOneWidget);
+        } else if (!isNewerAppVersion('12.10.3', appReleaseVersion)) {
+          expect(find.textContaining('현재 설치된 버전이 최신이에요.'), findsOneWidget);
+          expect(find.text('다운로드'), findsNothing);
+          return;
+        } else {
+          expect(find.text('새 업데이트가 있어요'), findsOneWidget);
+        }
+        expect(find.text('Moneyfy 12.10.3'), findsOneWidget);
+        expect(find.text('다운로드'), findsOneWidget);
+        expect(find.byType(AlertDialog), findsNothing);
+      },
+      () => MockClient(
+        (_) async =>
+            http.Response(_releaseBody(UpdatePackage.current!.fileName), 200),
+      ),
+    );
+  }, skip: UpdatePackage.current == null);
 
   testWidgets(
     'entering My checks again and shows an update only when it can be downloaded',
@@ -149,6 +151,7 @@ void main() {
               body: AppUpdateSetting(
                 isActive: active,
                 installedVersion: '12.9.9',
+                embedded: true,
               ),
             ),
           ),
@@ -163,6 +166,7 @@ void main() {
           await setMyActive(true);
           expect(requests, 1);
           expect(find.text('새 업데이트가 있어요'), findsNothing);
+          expect(find.textContaining('현재 설치된 버전이 최신이에요.'), findsOneWidget);
 
           tag = 'v12.10.3';
           assetState = 'starter';
@@ -170,14 +174,21 @@ void main() {
           await setMyActive(true);
           expect(requests, 2);
           expect(find.text('새 업데이트가 있어요'), findsNothing);
+          expect(find.textContaining('현재 설치된 버전이 최신이에요.'), findsNothing);
 
           assetState = 'uploaded';
           await setMyActive(false);
           await setMyActive(true);
           expect(requests, 3);
           expect(find.text('새 업데이트가 있어요'), findsOneWidget);
-          expect(find.text('Moneyfy 12.10.3'), findsOneWidget);
-          expect(find.text('다운로드'), findsOneWidget);
+          expect(find.textContaining('Moneyfy 12.10.3 · 다운로드'), findsOneWidget);
+
+          tag = 'v12.9.8';
+          await setMyActive(false);
+          await setMyActive(true);
+          expect(requests, 4);
+          expect(find.textContaining('· 다운로드'), findsNothing);
+          expect(find.textContaining('현재 설치된 버전이 최신이에요.'), findsOneWidget);
         },
         () => MockClient((_) async {
           requests++;

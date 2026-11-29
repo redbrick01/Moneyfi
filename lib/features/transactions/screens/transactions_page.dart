@@ -7,6 +7,7 @@ import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/components/panels/app_sheet_surface.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
+import 'package:moneyfy/features/portfolio/widgets/holding_move_return_dialog.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/components/states/empty_state.dart';
 import 'package:moneyfy/components/states/inline_error.dart';
@@ -17,6 +18,7 @@ import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/navigation/moneyfy_navigation.dart';
+import 'package:moneyfy/navigation/moneyfy_routes.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
 import 'package:moneyfy/ui_scaffold/app_page_scaffold.dart';
 import 'package:moneyfy/utils/display_currency.dart';
@@ -51,7 +53,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
   _TransactionPeriodFilter _selectedPeriod = _TransactionPeriodFilter.all;
   _TransactionCategoryFilter _selectedCategory = _TransactionCategoryFilter.all;
   _TransactionQuickFilter _selectedQuickFilter = _TransactionQuickFilter.all;
-  _TransactionSortMode _sortMode = _TransactionSortMode.dateDesc;
 
   @override
   void initState() {
@@ -236,7 +237,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
       _selectedPeriod = _TransactionPeriodFilter.all;
       _selectedCategory = _TransactionCategoryFilter.all;
       _selectedQuickFilter = _TransactionQuickFilter.all;
-      _sortMode = _TransactionSortMode.dateDesc;
     });
   }
 
@@ -253,7 +253,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
       builder: (context) => _TransactionFilterSheet(
         initialPeriod: _selectedPeriod,
         initialCategory: _selectedCategory,
-        initialSortMode: _sortMode,
       ),
     );
     if (result == null || !mounted) return;
@@ -265,7 +264,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
       _selectedQuickFilter = _TransactionQuickFilter.fromCategory(
         result.category,
       );
-      _sortMode = result.sortMode;
     });
   }
 
@@ -354,7 +352,14 @@ class _TransactionsPageState extends State<TransactionsPage> {
     );
     if (confirmed != true) return;
 
-    await AppDatabase.instance.deleteLedgerTransactionItem(item);
+    try {
+      await AppDatabase.instance.deleteLedgerTransactionItem(item);
+    } on StateError catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+      return;
+    }
     if (SyncService.instance.canSync) {
       await SyncService.instance.syncNow(reason: 'transactions_page_delete');
     }
@@ -443,7 +448,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
   List<_TransactionEntry> _matchingEntries(List<_TransactionEntry> entries) {
     final query = _searchController.text.trim().toLowerCase();
-    final filtered = entries
+    return entries
         .where((entry) {
           if (!_selectedPeriod.matches(entry)) return false;
           if (!_selectedCategory.matches(entry)) return false;
@@ -452,7 +457,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
           return entry.searchText.contains(query);
         })
         .toList(growable: false);
-    return _sortEntries(filtered, _sortMode);
   }
 
   Widget _buildBody(
@@ -501,7 +505,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
           selectedPeriod: _selectedPeriod,
           selectedCategory: _selectedCategory,
           selectedQuickFilter: _selectedQuickFilter,
-          sortMode: _sortMode,
           onQuickFilterChanged: _selectQuickFilter,
           onFilterPressed: _openFilterSheet,
           onReset: _resetQuery,
@@ -569,6 +572,16 @@ class _TransactionsPageState extends State<TransactionsPage> {
           onTap: () =>
               _openTransactionForm(entry.account, item: entry.transaction),
           onDelete: () => _deleteTransaction(entry),
+          onReverse: entry.transaction.canReverseMove
+              ? () async {
+                  if (await showHoldingMoveReturn(context, entry.transaction) && mounted) {
+                    final nextPage = _loadPageData();
+                    setState(() {
+                      _pageFuture = nextPage;
+                    });
+                  }
+                }
+              : null,
         ),
       );
     }
@@ -640,7 +653,6 @@ class _TransactionQueryPanel extends StatelessWidget {
     required this.selectedPeriod,
     required this.selectedCategory,
     required this.selectedQuickFilter,
-    required this.sortMode,
     required this.onQuickFilterChanged,
     required this.onFilterPressed,
     required this.onReset,
@@ -650,7 +662,6 @@ class _TransactionQueryPanel extends StatelessWidget {
   final _TransactionPeriodFilter selectedPeriod;
   final _TransactionCategoryFilter selectedCategory;
   final _TransactionQuickFilter selectedQuickFilter;
-  final _TransactionSortMode sortMode;
   final ValueChanged<_TransactionQuickFilter> onQuickFilterChanged;
   final VoidCallback onFilterPressed;
   final VoidCallback onReset;
@@ -663,7 +674,6 @@ class _TransactionQueryPanel extends StatelessWidget {
       period: selectedPeriod,
       category: selectedCategory,
       quickFilter: selectedQuickFilter,
-      sortMode: sortMode,
     );
     return SectionCard(
       dense: true,
@@ -727,7 +737,6 @@ class _TransactionQueryPanel extends StatelessWidget {
                   period: selectedPeriod,
                   category: selectedCategory,
                   quickFilter: selectedQuickFilter,
-                  sortMode: sortMode,
                 ),
                 onPressed: onFilterPressed,
               ),
@@ -951,27 +960,20 @@ class _FilterStrip<T> extends StatelessWidget {
 }
 
 class _TransactionFilterDraft {
-  const _TransactionFilterDraft({
-    required this.period,
-    required this.category,
-    required this.sortMode,
-  });
+  const _TransactionFilterDraft({required this.period, required this.category});
 
   final _TransactionPeriodFilter period;
   final _TransactionCategoryFilter category;
-  final _TransactionSortMode sortMode;
 }
 
 class _TransactionFilterSheet extends StatefulWidget {
   const _TransactionFilterSheet({
     required this.initialPeriod,
     required this.initialCategory,
-    required this.initialSortMode,
   });
 
   final _TransactionPeriodFilter initialPeriod;
   final _TransactionCategoryFilter initialCategory;
-  final _TransactionSortMode initialSortMode;
 
   @override
   State<_TransactionFilterSheet> createState() =>
@@ -981,32 +983,25 @@ class _TransactionFilterSheet extends StatefulWidget {
 class _TransactionFilterSheetState extends State<_TransactionFilterSheet> {
   late _TransactionPeriodFilter _period;
   late _TransactionCategoryFilter _category;
-  late _TransactionSortMode _sortMode;
 
   @override
   void initState() {
     super.initState();
     _period = widget.initialPeriod;
     _category = widget.initialCategory;
-    _sortMode = widget.initialSortMode;
   }
 
   void _reset() {
     setState(() {
       _period = _TransactionPeriodFilter.all;
       _category = _TransactionCategoryFilter.all;
-      _sortMode = _TransactionSortMode.dateDesc;
     });
   }
 
   void _apply() {
-    Navigator.of(context).pop(
-      _TransactionFilterDraft(
-        period: _period,
-        category: _category,
-        sortMode: _sortMode,
-      ),
-    );
+    Navigator.of(
+      context,
+    ).pop(_TransactionFilterDraft(period: _period, category: _category));
   }
 
   @override
@@ -1080,19 +1075,6 @@ class _TransactionFilterSheetState extends State<_TransactionFilterSheet> {
                 _FilterSheetSection(
                   title: '자산',
                   child: _DisabledFilterNotice(text: '자산별 필터는 다음 단계에서 추가합니다.'),
-                ),
-                _FilterSheetSection(
-                  title: '정렬',
-                  child: _FilterOptionWrap<_TransactionSortMode>(
-                    values: _TransactionSortMode.values,
-                    selected: _sortMode,
-                    labelBuilder: (mode) => mode.label,
-                    onChanged: (mode) {
-                      setState(() {
-                        _sortMode = mode;
-                      });
-                    },
-                  ),
                 ),
               ],
             ),
@@ -1274,12 +1256,14 @@ class _TransactionEntryRow extends StatelessWidget {
     required this.showColumns,
     required this.onTap,
     required this.onDelete,
+    this.onReverse,
   });
 
   final _TransactionEntry entry;
   final bool showColumns;
   final VoidCallback onTap;
   final Future<void> Function() onDelete;
+  final VoidCallback? onReverse;
 
   @override
   Widget build(BuildContext context) {
@@ -1291,32 +1275,15 @@ class _TransactionEntryRow extends StatelessWidget {
       exchangeRate: entry.exchangeRate,
     );
     final type = transaction.type.trim();
-    final name = transaction.name.trim();
-    final holding = entry.account.title;
-    final typePrefix = '$type · ';
-    final usesHoldingTitle =
-        !entry.account.isCash &&
-        (name.isEmpty ||
-            name == type ||
-            name == holding ||
-            name == '$holding $type' ||
-            name.startsWith(typePrefix));
     final transferRoute = entry.transferRoute;
-    final title = transferRoute ?? (usesHoldingTitle ? holding : name);
     final description = [
-      title,
+      transferRoute ?? entry.account.title,
       if (entry.showsMemo) transaction.memo.trim(),
-      if (transferRoute != null) ...[
-        if (name != type &&
-            name != transferRoute &&
-            name != '$transferRoute $type')
-          name,
-      ] else ...[
-        if (usesHoldingTitle && name.startsWith(typePrefix))
-          name.substring(typePrefix.length),
-        if (!usesHoldingTitle && name != holding) holding,
-        entry.account.subtitle,
-      ],
+      if (transaction.isHoldingMove && (transaction.quantityValue ?? 0) > 0)
+        '수량 ${transaction.quantity}',
+      if (transaction.moveReversed) '취소됨',
+      if (transferRoute == null && !transaction.isHoldingMove)
+        transaction.assetTitle ?? entry.account.subtitle,
       if (!transaction.includeInCalculations) '기록전용',
     ].where((value) => value.trim().isNotEmpty).join(' · ');
 
@@ -1324,7 +1291,9 @@ class _TransactionEntryRow extends StatelessWidget {
       date: transaction.date,
       typeLabel: type,
       description: description,
-      amountText: _signedAmountText(transaction, formatAmount(amountValue)),
+      amountText: transaction.isHoldingMove
+          ? '—'
+          : _signedAmountText(transaction, formatAmount(amountValue)),
       amountColor: _transactionAmountColor(context, entry),
       priceDetail: entry.account.isCash
           ? null
@@ -1336,8 +1305,20 @@ class _TransactionEntryRow extends StatelessWidget {
       isTrade: !entry.account.isCash && isTransactionHistoryTrade(transaction),
       showColumns: showColumns,
       groupTag: _TransactionsPageState._kSlidableGroupTag,
-      onEdit: onTap,
-      onDelete: onDelete,
+      onEdit: transaction.isHoldingMove ? null : onTap,
+      onReverse: onReverse,
+      onOpenOriginal: transaction.relatedMoveClientId == null ? null :
+          () => showOriginalHoldingMove(context, transaction.relatedMoveClientId!),
+      onOpenSource: transaction.moveSourceHoldingId == null
+          ? null
+          : () => context.openHoldingDetail(
+              HoldingDetailRouteArgs(
+                holdingId: transaction.moveSourceHoldingId!,
+                holdingClientId: transaction.moveSourceHoldingClientId,
+              focusHistory: true,
+              ),
+            ),
+      onDelete: transaction.isHoldingMove ? null : onDelete,
     );
   }
 }
@@ -1591,7 +1572,7 @@ class _TransactionEntry {
       transaction.amount,
       transaction.quantity,
       account.title,
-      account.subtitle,
+      transaction.assetTitle ?? account.subtitle,
       for (final relatedAccount in relatedAccounts) ...[
         relatedAccount.title,
         relatedAccount.subtitle,
@@ -1743,38 +1724,13 @@ List<TransactionItem> groupTransactionEventsForTesting(
 }
 
 int _compareTransactionEntries(_TransactionEntry a, _TransactionEntry b) {
-  final byDate = _parseDate(
-    b.transaction.date,
-  ).compareTo(_parseDate(a.transaction.date));
-  if (byDate != 0) return byDate;
-
-  final aEventId = a.transaction.ledgerEventId ?? a.transaction.id ?? 0;
-  final bEventId = b.transaction.ledgerEventId ?? b.transaction.id ?? 0;
-  final byEvent = bEventId.compareTo(aEventId);
-  if (byEvent != 0) return byEvent;
-
-  return b.originalIndex.compareTo(a.originalIndex);
-}
-
-List<_TransactionEntry> _sortEntries(
-  List<_TransactionEntry> entries,
-  _TransactionSortMode sortMode,
-) {
-  final sorted = entries.toList(growable: false);
-  switch (sortMode) {
-    case _TransactionSortMode.dateDesc:
-      sorted.sort(_compareTransactionEntries);
-      return sorted;
-    case _TransactionSortMode.dateAsc:
-      sorted.sort((a, b) => _compareTransactionEntries(b, a));
-      return sorted;
-    case _TransactionSortMode.amountDesc:
-      sorted.sort((a, b) => _entryAmountKrw(b).compareTo(_entryAmountKrw(a)));
-      return sorted;
-    case _TransactionSortMode.amountAsc:
-      sorted.sort((a, b) => _entryAmountKrw(a).compareTo(_entryAmountKrw(b)));
-      return sorted;
-  }
+  final byTransaction = TransactionItem.compareNewestFirst(
+    a.transaction,
+    b.transaction,
+  );
+  return byTransaction == 0
+      ? b.originalIndex.compareTo(a.originalIndex)
+      : byTransaction;
 }
 
 enum _TransactionPeriodFilter {
@@ -1793,7 +1749,8 @@ enum _TransactionPeriodFilter {
   bool matches(_TransactionEntry entry) {
     final duration = this.duration;
     if (duration == null) return true;
-    final transactionDate = _parseDate(entry.transaction.date);
+    final transactionDate = TransactionItem.parseDay(entry.transaction.date);
+    if (transactionDate == null) return false;
     final today = DateTime.now();
     final todayDate = DateTime(today.year, today.month, today.day);
     final fromDate = todayDate.subtract(duration);
@@ -1847,6 +1804,20 @@ enum _TransactionCategoryFilter {
   deposit('입금', {'deposit', 'opening_cash', '입금'}),
   withdrawal('출금', {'withdrawal', '출금'}),
   transfer('이체', {'transfer_out', 'transfer_in', '이체'}),
+  move('이동', {
+    'holding_move_in',
+    'holding_split_out',
+    'holding_split_in',
+    'holding_merge_out',
+    'holding_merge_in',
+    'holding_reversal_out',
+    'holding_reversal_in',
+    'holding_return_out',
+    'holding_return_in',
+    '이동',
+    '이동 취소',
+    '되옮기기',
+  }),
   exchange('환전', {'fx_out', 'fx_in', '환전'}),
   fee('수수료', {'fee', '수수료'}),
   tax('세금', {'tax', '세금'}),
@@ -1874,7 +1845,6 @@ int _activeFilterCount({
   required _TransactionPeriodFilter period,
   required _TransactionCategoryFilter category,
   required _TransactionQuickFilter quickFilter,
-  required _TransactionSortMode sortMode,
 }) {
   var count = 0;
   if (period != _TransactionPeriodFilter.all) count++;
@@ -1882,7 +1852,6 @@ int _activeFilterCount({
       quickFilter != _TransactionQuickFilter.all) {
     count++;
   }
-  if (sortMode != _TransactionSortMode.dateDesc) count++;
   return count;
 }
 
@@ -1891,7 +1860,6 @@ String? _activeFilterSummary({
   required _TransactionPeriodFilter period,
   required _TransactionCategoryFilter category,
   required _TransactionQuickFilter quickFilter,
-  required _TransactionSortMode sortMode,
 }) {
   final parts = <String>[];
   final query = searchText.trim();
@@ -1902,36 +1870,13 @@ String? _activeFilterSummary({
   } else if (quickFilter != _TransactionQuickFilter.all) {
     parts.add(quickFilter.label);
   }
-  if (sortMode != _TransactionSortMode.dateDesc) parts.add(sortMode.label);
   if (parts.isEmpty) return null;
   return parts.join(' · ');
 }
 
-enum _TransactionSortMode {
-  dateDesc('최신순', '최신'),
-  dateAsc('오래된순', '오래된'),
-  amountDesc('금액 큰순', '큰 금액'),
-  amountAsc('금액 작은순', '작은 금액');
-
-  const _TransactionSortMode(this.label, this.shortLabel);
-
-  final String label;
-  final String shortLabel;
-}
-
-DateTime _parseDate(String value) {
-  final parts = value.replaceAll('.', '-').split('-');
-  if (parts.length != 3) return DateTime.fromMillisecondsSinceEpoch(0);
-  final year = int.tryParse(parts[0]) ?? 0;
-  final month = int.tryParse(parts[1]) ?? 1;
-  final day = int.tryParse(parts[2]) ?? 1;
-  if (year <= 0) return DateTime.fromMillisecondsSinceEpoch(0);
-  return DateTime(year, month, day);
-}
-
 String _transactionStatementPeriodKey(String date) {
-  final parsed = _parseDate(date);
-  if (parsed.year <= 1970 && !date.startsWith('1970')) return date;
+  final parsed = TransactionItem.parseDay(date);
+  if (parsed == null) return date;
   final start = MonthlyPivot.current.periodStart(parsed);
   final month = start.month.toString().padLeft(2, '0');
   final day = start.day.toString().padLeft(2, '0');
@@ -1987,14 +1932,6 @@ Color _transactionAmountColor(BuildContext context, _TransactionEntry entry) {
     TransactionFlowCategory.externalWithdrawal => colors.negativeOn,
     _ => colors.neutralText,
   };
-}
-
-double _entryAmountKrw(_TransactionEntry entry) {
-  final amount = _transactionDisplayAmountValue(entry.transaction);
-  final normalizedSource = entry.currencyCode.toUpperCase();
-  return normalizedSource == 'USD' && entry.exchangeRate > 0
-      ? amount.abs() * entry.exchangeRate
-      : amount.abs();
 }
 
 double _transactionDisplayAmountValue(TransactionItem transaction) {

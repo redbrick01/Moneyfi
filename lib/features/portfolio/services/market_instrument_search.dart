@@ -10,6 +10,9 @@ final _whitespace = RegExp(r'\s+');
 String _searchTerm(String value) =>
     value.toUpperCase().replaceAll(_whitespace, '');
 
+Set<String> marketSearchAssetTypes(String assetType) =>
+    assetType == '펀드' ? const {'펀드', '주식'} : {assetType};
+
 class _SearchEntry {
   _SearchEntry(this.result)
     : symbol = _searchTerm(result.symbol),
@@ -132,7 +135,9 @@ Future<MarketSearchResult?> verifyMarketSymbol({
       includeFundComponents: false,
     );
     final currentPrice = snapshot.currentPriceValue;
-    if (snapshot.isFallback || currentPrice == null || currentPrice <= 0) {
+    if (snapshot.exchangeNotFound ||
+        currentPrice == null ||
+        currentPrice <= 0) {
       continue;
     }
 
@@ -299,7 +304,7 @@ class MarketSearchResult {
     symbol.trim().toUpperCase(),
   ].join(':');
 
-  String get marketLabel {
+  String get symbolAndMarket {
     final market =
         listingMarket ??
         switch ((assetType, currencyCode)) {
@@ -307,8 +312,10 @@ class MarketSearchResult {
           (_, 'KRW') => 'KRX',
           _ => exchangeCode.isEmpty ? currencyCode : exchangeCode,
         };
-    return '$symbol · $market · $assetType';
+    return '$symbol · $market';
   }
+
+  String get marketLabel => '$symbolAndMarket · $assetType';
 
   String get subtitle {
     final exchange = exchangeCode.isEmpty ? currencyCode : exchangeCode;

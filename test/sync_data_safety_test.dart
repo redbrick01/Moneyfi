@@ -160,6 +160,42 @@ void main() {
     expect((await db.select(db.assets).get()).single.id, id);
   });
 
+  test(
+    'recovered price seeds only a matching holding with a missing quote',
+    () async {
+      await db.assignLocalDataOwner('first-user');
+      final id = await db.createHolding(
+        assetId: await asset('주식'),
+        currencyCode: 'KRW',
+        exchangeCode: '',
+        name: '삼성전자',
+        symbol: '005930',
+        quantity: 10,
+        averagePrice: 100,
+        currentPrice: 0,
+        note: '',
+      );
+      final holding = (await db.fetchHoldingById(id))!;
+      await db.customStatement('UPDATE holdings SET dirty = 0');
+      Future<bool> seed(double price, {String owner = 'first-user'}) =>
+          db.saveMissingHoldingPrice(
+            holding,
+            price,
+            ownerId: owner,
+            canApply: () => true,
+          );
+
+      expect(await seed(120, owner: 'second-user'), isFalse);
+      expect(await seed(0), isFalse);
+      expect(await seed(120), isTrue);
+      expect(await seed(90), isFalse);
+      final saved = (await db.select(db.holdings).get()).single;
+      expect(saved.currentPrice, 120);
+      expect(saved.marketUpdatedAt, isNull);
+      expect(saved.dirty, isTrue);
+    },
+  );
+
   test('account switch isolates journal and restores it on return', () async {
     await db.assignLocalDataOwner('first-user');
     await db.customStatement(
@@ -205,6 +241,7 @@ void main() {
       ownerId: 'current-user',
       enforceOwnerMatch: true,
       expectedOwnerId: null,
+      requireOwnerlessMatch: true,
     );
 
     expect(await db.localDataOwner(), 'current-user');
@@ -220,12 +257,26 @@ void main() {
       "INSERT INTO daily_investment_reviews (review_date, status, mode, created_at, updated_at) VALUES ('2026-11-15', 'draft', 'manual', 'now', 'now')",
     );
 
+    final payload = {
+      'assets': [
+        {'client_id': 'different-client-id', 'title': '서버 자산'},
+      ],
+    };
+    await expectLater(
+      db.replaceLocalSyncData(
+        payload,
+        requireCleanLocal: true,
+        ownerId: 'current-user',
+        enforceOwnerMatch: true,
+        requireOwnerlessMatch: true,
+      ),
+      throwsStateError,
+    );
+    expect(await db.localDataOwner(), isNull);
+    expect(await db.select(db.dailyInvestmentReviews).get(), hasLength(1));
+
     await db.replaceLocalSyncData(
-      {
-        'assets': [
-          {'client_id': 'different-client-id', 'title': '서버 자산'},
-        ],
-      },
+      payload,
       requireCleanLocal: true,
       ownerId: 'current-user',
       enforceOwnerMatch: true,

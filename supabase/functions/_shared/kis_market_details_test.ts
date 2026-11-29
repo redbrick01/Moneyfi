@@ -87,7 +87,7 @@ Deno.test("fund NAV and component queries only return their allowed fields", asy
   );
   assert.deepEqual(await nav.json(), {
     ok: true,
-    output: { nav: "100", w52_hgpr: "200", w52_lwpr: "50" },
+    output: { nav: "100", stck_prpr: "105", w52_hgpr: "200", w52_lwpr: "50" },
   });
 
   const details = await readMarketDetail(

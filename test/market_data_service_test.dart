@@ -634,6 +634,8 @@ void main() {
       expect(snapshot.dayChangeRate, '+2.89%');
       expect(snapshot.previousClose, r'$190');
       expect(snapshot.week52High, r'$210');
+      expect(snapshot.week52HighValue, 210);
+      expect(snapshot.week52LowValue, 150);
     });
 
     test(

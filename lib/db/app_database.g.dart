@@ -1086,6 +1086,17 @@ class $HoldingsTable extends Holdings with TableInfo<$HoldingsTable, Holding> {
       'REFERENCES assets (id)',
     ),
   );
+  static const VerificationMeta _instrumentAssetTypeMeta =
+      const VerificationMeta('instrumentAssetType');
+  @override
+  late final GeneratedColumn<String> instrumentAssetType =
+      GeneratedColumn<String>(
+        'instrument_asset_type',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _clientIdMeta = const VerificationMeta(
     'clientId',
   );
@@ -1303,6 +1314,7 @@ class $HoldingsTable extends Holdings with TableInfo<$HoldingsTable, Holding> {
   List<GeneratedColumn> get $columns => [
     id,
     assetId,
+    instrumentAssetType,
     clientId,
     dirty,
     lastModifiedAt,
@@ -1345,6 +1357,15 @@ class $HoldingsTable extends Holdings with TableInfo<$HoldingsTable, Holding> {
       );
     } else if (isInserting) {
       context.missing(_assetIdMeta);
+    }
+    if (data.containsKey('instrument_asset_type')) {
+      context.handle(
+        _instrumentAssetTypeMeta,
+        instrumentAssetType.isAcceptableOrUnknown(
+          data['instrument_asset_type']!,
+          _instrumentAssetTypeMeta,
+        ),
+      );
     }
     if (data.containsKey('client_id')) {
       context.handle(
@@ -1521,6 +1542,10 @@ class $HoldingsTable extends Holdings with TableInfo<$HoldingsTable, Holding> {
         DriftSqlType.int,
         data['${effectivePrefix}asset_id'],
       )!,
+      instrumentAssetType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}instrument_asset_type'],
+      ),
       clientId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}client_id'],
@@ -1609,6 +1634,7 @@ class $HoldingsTable extends Holdings with TableInfo<$HoldingsTable, Holding> {
 class Holding extends DataClass implements Insertable<Holding> {
   final int id;
   final int assetId;
+  final String? instrumentAssetType;
   final String? clientId;
   final bool dirty;
   final String? lastModifiedAt;
@@ -1631,6 +1657,7 @@ class Holding extends DataClass implements Insertable<Holding> {
   const Holding({
     required this.id,
     required this.assetId,
+    this.instrumentAssetType,
     this.clientId,
     required this.dirty,
     this.lastModifiedAt,
@@ -1656,6 +1683,9 @@ class Holding extends DataClass implements Insertable<Holding> {
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
     map['asset_id'] = Variable<int>(assetId);
+    if (!nullToAbsent || instrumentAssetType != null) {
+      map['instrument_asset_type'] = Variable<String>(instrumentAssetType);
+    }
     if (!nullToAbsent || clientId != null) {
       map['client_id'] = Variable<String>(clientId);
     }
@@ -1690,6 +1720,9 @@ class Holding extends DataClass implements Insertable<Holding> {
     return HoldingsCompanion(
       id: Value(id),
       assetId: Value(assetId),
+      instrumentAssetType: instrumentAssetType == null && nullToAbsent
+          ? const Value.absent()
+          : Value(instrumentAssetType),
       clientId: clientId == null && nullToAbsent
           ? const Value.absent()
           : Value(clientId),
@@ -1728,6 +1761,9 @@ class Holding extends DataClass implements Insertable<Holding> {
     return Holding(
       id: serializer.fromJson<int>(json['id']),
       assetId: serializer.fromJson<int>(json['assetId']),
+      instrumentAssetType: serializer.fromJson<String?>(
+        json['instrumentAssetType'],
+      ),
       clientId: serializer.fromJson<String?>(json['clientId']),
       dirty: serializer.fromJson<bool>(json['dirty']),
       lastModifiedAt: serializer.fromJson<String?>(json['lastModifiedAt']),
@@ -1759,6 +1795,7 @@ class Holding extends DataClass implements Insertable<Holding> {
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
       'assetId': serializer.toJson<int>(assetId),
+      'instrumentAssetType': serializer.toJson<String?>(instrumentAssetType),
       'clientId': serializer.toJson<String?>(clientId),
       'dirty': serializer.toJson<bool>(dirty),
       'lastModifiedAt': serializer.toJson<String?>(lastModifiedAt),
@@ -1784,6 +1821,7 @@ class Holding extends DataClass implements Insertable<Holding> {
   Holding copyWith({
     int? id,
     int? assetId,
+    Value<String?> instrumentAssetType = const Value.absent(),
     Value<String?> clientId = const Value.absent(),
     bool? dirty,
     Value<String?> lastModifiedAt = const Value.absent(),
@@ -1806,6 +1844,9 @@ class Holding extends DataClass implements Insertable<Holding> {
   }) => Holding(
     id: id ?? this.id,
     assetId: assetId ?? this.assetId,
+    instrumentAssetType: instrumentAssetType.present
+        ? instrumentAssetType.value
+        : this.instrumentAssetType,
     clientId: clientId.present ? clientId.value : this.clientId,
     dirty: dirty ?? this.dirty,
     lastModifiedAt: lastModifiedAt.present
@@ -1834,6 +1875,9 @@ class Holding extends DataClass implements Insertable<Holding> {
     return Holding(
       id: data.id.present ? data.id.value : this.id,
       assetId: data.assetId.present ? data.assetId.value : this.assetId,
+      instrumentAssetType: data.instrumentAssetType.present
+          ? data.instrumentAssetType.value
+          : this.instrumentAssetType,
       clientId: data.clientId.present ? data.clientId.value : this.clientId,
       dirty: data.dirty.present ? data.dirty.value : this.dirty,
       lastModifiedAt: data.lastModifiedAt.present
@@ -1881,6 +1925,7 @@ class Holding extends DataClass implements Insertable<Holding> {
     return (StringBuffer('Holding(')
           ..write('id: $id, ')
           ..write('assetId: $assetId, ')
+          ..write('instrumentAssetType: $instrumentAssetType, ')
           ..write('clientId: $clientId, ')
           ..write('dirty: $dirty, ')
           ..write('lastModifiedAt: $lastModifiedAt, ')
@@ -1908,6 +1953,7 @@ class Holding extends DataClass implements Insertable<Holding> {
   int get hashCode => Object.hashAll([
     id,
     assetId,
+    instrumentAssetType,
     clientId,
     dirty,
     lastModifiedAt,
@@ -1934,6 +1980,7 @@ class Holding extends DataClass implements Insertable<Holding> {
       (other is Holding &&
           other.id == this.id &&
           other.assetId == this.assetId &&
+          other.instrumentAssetType == this.instrumentAssetType &&
           other.clientId == this.clientId &&
           other.dirty == this.dirty &&
           other.lastModifiedAt == this.lastModifiedAt &&
@@ -1958,6 +2005,7 @@ class Holding extends DataClass implements Insertable<Holding> {
 class HoldingsCompanion extends UpdateCompanion<Holding> {
   final Value<int> id;
   final Value<int> assetId;
+  final Value<String?> instrumentAssetType;
   final Value<String?> clientId;
   final Value<bool> dirty;
   final Value<String?> lastModifiedAt;
@@ -1980,6 +2028,7 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
   const HoldingsCompanion({
     this.id = const Value.absent(),
     this.assetId = const Value.absent(),
+    this.instrumentAssetType = const Value.absent(),
     this.clientId = const Value.absent(),
     this.dirty = const Value.absent(),
     this.lastModifiedAt = const Value.absent(),
@@ -2003,6 +2052,7 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
   HoldingsCompanion.insert({
     this.id = const Value.absent(),
     required int assetId,
+    this.instrumentAssetType = const Value.absent(),
     this.clientId = const Value.absent(),
     this.dirty = const Value.absent(),
     this.lastModifiedAt = const Value.absent(),
@@ -2033,6 +2083,7 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
   static Insertable<Holding> custom({
     Expression<int>? id,
     Expression<int>? assetId,
+    Expression<String>? instrumentAssetType,
     Expression<String>? clientId,
     Expression<bool>? dirty,
     Expression<String>? lastModifiedAt,
@@ -2056,6 +2107,8 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (assetId != null) 'asset_id': assetId,
+      if (instrumentAssetType != null)
+        'instrument_asset_type': instrumentAssetType,
       if (clientId != null) 'client_id': clientId,
       if (dirty != null) 'dirty': dirty,
       if (lastModifiedAt != null) 'last_modified_at': lastModifiedAt,
@@ -2083,6 +2136,7 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
   HoldingsCompanion copyWith({
     Value<int>? id,
     Value<int>? assetId,
+    Value<String?>? instrumentAssetType,
     Value<String?>? clientId,
     Value<bool>? dirty,
     Value<String?>? lastModifiedAt,
@@ -2106,6 +2160,7 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
     return HoldingsCompanion(
       id: id ?? this.id,
       assetId: assetId ?? this.assetId,
+      instrumentAssetType: instrumentAssetType ?? this.instrumentAssetType,
       clientId: clientId ?? this.clientId,
       dirty: dirty ?? this.dirty,
       lastModifiedAt: lastModifiedAt ?? this.lastModifiedAt,
@@ -2137,6 +2192,11 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
     }
     if (assetId.present) {
       map['asset_id'] = Variable<int>(assetId.value);
+    }
+    if (instrumentAssetType.present) {
+      map['instrument_asset_type'] = Variable<String>(
+        instrumentAssetType.value,
+      );
     }
     if (clientId.present) {
       map['client_id'] = Variable<String>(clientId.value);
@@ -2205,6 +2265,7 @@ class HoldingsCompanion extends UpdateCompanion<Holding> {
     return (StringBuffer('HoldingsCompanion(')
           ..write('id: $id, ')
           ..write('assetId: $assetId, ')
+          ..write('instrumentAssetType: $instrumentAssetType, ')
           ..write('clientId: $clientId, ')
           ..write('dirty: $dirty, ')
           ..write('lastModifiedAt: $lastModifiedAt, ')
@@ -4933,6 +4994,17 @@ class $TransactionEventsTable extends TransactionEvents
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _relatedMoveClientIdMeta =
+      const VerificationMeta('relatedMoveClientId');
+  @override
+  late final GeneratedColumn<String> relatedMoveClientId =
+      GeneratedColumn<String>(
+        'related_move_client_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _titleMeta = const VerificationMeta('title');
   @override
   late final GeneratedColumn<String> title = GeneratedColumn<String>(
@@ -5019,6 +5091,7 @@ class $TransactionEventsTable extends TransactionEvents
     deletedAt,
     occurredAt,
     kind,
+    relatedMoveClientId,
     title,
     memo,
     source,
@@ -5084,6 +5157,15 @@ class $TransactionEventsTable extends TransactionEvents
       );
     } else if (isInserting) {
       context.missing(_kindMeta);
+    }
+    if (data.containsKey('related_move_client_id')) {
+      context.handle(
+        _relatedMoveClientIdMeta,
+        relatedMoveClientId.isAcceptableOrUnknown(
+          data['related_move_client_id']!,
+          _relatedMoveClientIdMeta,
+        ),
+      );
     }
     if (data.containsKey('title')) {
       context.handle(
@@ -5173,6 +5255,10 @@ class $TransactionEventsTable extends TransactionEvents
         DriftSqlType.string,
         data['${effectivePrefix}kind'],
       )!,
+      relatedMoveClientId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}related_move_client_id'],
+      ),
       title: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}title'],
@@ -5219,6 +5305,7 @@ class TransactionEvent extends DataClass
   final String? deletedAt;
   final String occurredAt;
   final String kind;
+  final String? relatedMoveClientId;
   final String title;
   final String memo;
   final String source;
@@ -5234,6 +5321,7 @@ class TransactionEvent extends DataClass
     this.deletedAt,
     required this.occurredAt,
     required this.kind,
+    this.relatedMoveClientId,
     required this.title,
     required this.memo,
     required this.source,
@@ -5258,6 +5346,9 @@ class TransactionEvent extends DataClass
     }
     map['occurred_at'] = Variable<String>(occurredAt);
     map['kind'] = Variable<String>(kind);
+    if (!nullToAbsent || relatedMoveClientId != null) {
+      map['related_move_client_id'] = Variable<String>(relatedMoveClientId);
+    }
     map['title'] = Variable<String>(title);
     map['memo'] = Variable<String>(memo);
     map['source'] = Variable<String>(source);
@@ -5287,6 +5378,9 @@ class TransactionEvent extends DataClass
           : Value(deletedAt),
       occurredAt: Value(occurredAt),
       kind: Value(kind),
+      relatedMoveClientId: relatedMoveClientId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(relatedMoveClientId),
       title: Value(title),
       memo: Value(memo),
       source: Value(source),
@@ -5314,6 +5408,9 @@ class TransactionEvent extends DataClass
       deletedAt: serializer.fromJson<String?>(json['deletedAt']),
       occurredAt: serializer.fromJson<String>(json['occurredAt']),
       kind: serializer.fromJson<String>(json['kind']),
+      relatedMoveClientId: serializer.fromJson<String?>(
+        json['relatedMoveClientId'],
+      ),
       title: serializer.fromJson<String>(json['title']),
       memo: serializer.fromJson<String>(json['memo']),
       source: serializer.fromJson<String>(json['source']),
@@ -5336,6 +5433,7 @@ class TransactionEvent extends DataClass
       'deletedAt': serializer.toJson<String?>(deletedAt),
       'occurredAt': serializer.toJson<String>(occurredAt),
       'kind': serializer.toJson<String>(kind),
+      'relatedMoveClientId': serializer.toJson<String?>(relatedMoveClientId),
       'title': serializer.toJson<String>(title),
       'memo': serializer.toJson<String>(memo),
       'source': serializer.toJson<String>(source),
@@ -5354,6 +5452,7 @@ class TransactionEvent extends DataClass
     Value<String?> deletedAt = const Value.absent(),
     String? occurredAt,
     String? kind,
+    Value<String?> relatedMoveClientId = const Value.absent(),
     String? title,
     String? memo,
     String? source,
@@ -5371,6 +5470,9 @@ class TransactionEvent extends DataClass
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
     occurredAt: occurredAt ?? this.occurredAt,
     kind: kind ?? this.kind,
+    relatedMoveClientId: relatedMoveClientId.present
+        ? relatedMoveClientId.value
+        : this.relatedMoveClientId,
     title: title ?? this.title,
     memo: memo ?? this.memo,
     source: source ?? this.source,
@@ -5396,6 +5498,9 @@ class TransactionEvent extends DataClass
           ? data.occurredAt.value
           : this.occurredAt,
       kind: data.kind.present ? data.kind.value : this.kind,
+      relatedMoveClientId: data.relatedMoveClientId.present
+          ? data.relatedMoveClientId.value
+          : this.relatedMoveClientId,
       title: data.title.present ? data.title.value : this.title,
       memo: data.memo.present ? data.memo.value : this.memo,
       source: data.source.present ? data.source.value : this.source,
@@ -5422,6 +5527,7 @@ class TransactionEvent extends DataClass
           ..write('deletedAt: $deletedAt, ')
           ..write('occurredAt: $occurredAt, ')
           ..write('kind: $kind, ')
+          ..write('relatedMoveClientId: $relatedMoveClientId, ')
           ..write('title: $title, ')
           ..write('memo: $memo, ')
           ..write('source: $source, ')
@@ -5442,6 +5548,7 @@ class TransactionEvent extends DataClass
     deletedAt,
     occurredAt,
     kind,
+    relatedMoveClientId,
     title,
     memo,
     source,
@@ -5461,6 +5568,7 @@ class TransactionEvent extends DataClass
           other.deletedAt == this.deletedAt &&
           other.occurredAt == this.occurredAt &&
           other.kind == this.kind &&
+          other.relatedMoveClientId == this.relatedMoveClientId &&
           other.title == this.title &&
           other.memo == this.memo &&
           other.source == this.source &&
@@ -5478,6 +5586,7 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
   final Value<String?> deletedAt;
   final Value<String> occurredAt;
   final Value<String> kind;
+  final Value<String?> relatedMoveClientId;
   final Value<String> title;
   final Value<String> memo;
   final Value<String> source;
@@ -5493,6 +5602,7 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
     this.deletedAt = const Value.absent(),
     this.occurredAt = const Value.absent(),
     this.kind = const Value.absent(),
+    this.relatedMoveClientId = const Value.absent(),
     this.title = const Value.absent(),
     this.memo = const Value.absent(),
     this.source = const Value.absent(),
@@ -5509,6 +5619,7 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
     this.deletedAt = const Value.absent(),
     required String occurredAt,
     required String kind,
+    this.relatedMoveClientId = const Value.absent(),
     this.title = const Value.absent(),
     this.memo = const Value.absent(),
     this.source = const Value.absent(),
@@ -5526,6 +5637,7 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
     Expression<String>? deletedAt,
     Expression<String>? occurredAt,
     Expression<String>? kind,
+    Expression<String>? relatedMoveClientId,
     Expression<String>? title,
     Expression<String>? memo,
     Expression<String>? source,
@@ -5542,6 +5654,8 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (occurredAt != null) 'occurred_at': occurredAt,
       if (kind != null) 'kind': kind,
+      if (relatedMoveClientId != null)
+        'related_move_client_id': relatedMoveClientId,
       if (title != null) 'title': title,
       if (memo != null) 'memo': memo,
       if (source != null) 'source': source,
@@ -5560,6 +5674,7 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
     Value<String?>? deletedAt,
     Value<String>? occurredAt,
     Value<String>? kind,
+    Value<String?>? relatedMoveClientId,
     Value<String>? title,
     Value<String>? memo,
     Value<String>? source,
@@ -5576,6 +5691,7 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
       deletedAt: deletedAt ?? this.deletedAt,
       occurredAt: occurredAt ?? this.occurredAt,
       kind: kind ?? this.kind,
+      relatedMoveClientId: relatedMoveClientId ?? this.relatedMoveClientId,
       title: title ?? this.title,
       memo: memo ?? this.memo,
       source: source ?? this.source,
@@ -5609,6 +5725,11 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
     }
     if (kind.present) {
       map['kind'] = Variable<String>(kind.value);
+    }
+    if (relatedMoveClientId.present) {
+      map['related_move_client_id'] = Variable<String>(
+        relatedMoveClientId.value,
+      );
     }
     if (title.present) {
       map['title'] = Variable<String>(title.value);
@@ -5644,6 +5765,7 @@ class TransactionEventsCompanion extends UpdateCompanion<TransactionEvent> {
           ..write('deletedAt: $deletedAt, ')
           ..write('occurredAt: $occurredAt, ')
           ..write('kind: $kind, ')
+          ..write('relatedMoveClientId: $relatedMoveClientId, ')
           ..write('title: $title, ')
           ..write('memo: $memo, ')
           ..write('source: $source, ')
@@ -14650,6 +14772,7 @@ typedef $$HoldingsTableCreateCompanionBuilder =
     HoldingsCompanion Function({
       Value<int> id,
       required int assetId,
+      Value<String?> instrumentAssetType,
       Value<String?> clientId,
       Value<bool> dirty,
       Value<String?> lastModifiedAt,
@@ -14674,6 +14797,7 @@ typedef $$HoldingsTableUpdateCompanionBuilder =
     HoldingsCompanion Function({
       Value<int> id,
       Value<int> assetId,
+      Value<String?> instrumentAssetType,
       Value<String?> clientId,
       Value<bool> dirty,
       Value<String?> lastModifiedAt,
@@ -14770,6 +14894,11 @@ class $$HoldingsTableFilterComposer
   });
   ColumnFilters<int> get id => $composableBuilder(
     column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get instrumentAssetType => $composableBuilder(
+    column: $table.instrumentAssetType,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -14956,6 +15085,11 @@ class $$HoldingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get instrumentAssetType => $composableBuilder(
+    column: $table.instrumentAssetType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get clientId => $composableBuilder(
     column: $table.clientId,
     builder: (column) => ColumnOrderings(column),
@@ -15086,6 +15220,11 @@ class $$HoldingsTableAnnotationComposer
   });
   GeneratedColumn<int> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get instrumentAssetType => $composableBuilder(
+    column: $table.instrumentAssetType,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get clientId =>
       $composableBuilder(column: $table.clientId, builder: (column) => column);
@@ -15272,6 +15411,7 @@ class $$HoldingsTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 Value<int> assetId = const Value.absent(),
+                Value<String?> instrumentAssetType = const Value.absent(),
                 Value<String?> clientId = const Value.absent(),
                 Value<bool> dirty = const Value.absent(),
                 Value<String?> lastModifiedAt = const Value.absent(),
@@ -15294,6 +15434,7 @@ class $$HoldingsTableTableManager
               }) => HoldingsCompanion(
                 id: id,
                 assetId: assetId,
+                instrumentAssetType: instrumentAssetType,
                 clientId: clientId,
                 dirty: dirty,
                 lastModifiedAt: lastModifiedAt,
@@ -15318,6 +15459,7 @@ class $$HoldingsTableTableManager
               ({
                 Value<int> id = const Value.absent(),
                 required int assetId,
+                Value<String?> instrumentAssetType = const Value.absent(),
                 Value<String?> clientId = const Value.absent(),
                 Value<bool> dirty = const Value.absent(),
                 Value<String?> lastModifiedAt = const Value.absent(),
@@ -15340,6 +15482,7 @@ class $$HoldingsTableTableManager
               }) => HoldingsCompanion.insert(
                 id: id,
                 assetId: assetId,
+                instrumentAssetType: instrumentAssetType,
                 clientId: clientId,
                 dirty: dirty,
                 lastModifiedAt: lastModifiedAt,
@@ -17437,6 +17580,7 @@ typedef $$TransactionEventsTableCreateCompanionBuilder =
       Value<String?> deletedAt,
       required String occurredAt,
       required String kind,
+      Value<String?> relatedMoveClientId,
       Value<String> title,
       Value<String> memo,
       Value<String> source,
@@ -17454,6 +17598,7 @@ typedef $$TransactionEventsTableUpdateCompanionBuilder =
       Value<String?> deletedAt,
       Value<String> occurredAt,
       Value<String> kind,
+      Value<String?> relatedMoveClientId,
       Value<String> title,
       Value<String> memo,
       Value<String> source,
@@ -17541,6 +17686,11 @@ class $$TransactionEventsTableFilterComposer
 
   ColumnFilters<String> get kind => $composableBuilder(
     column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get relatedMoveClientId => $composableBuilder(
+    column: $table.relatedMoveClientId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -17649,6 +17799,11 @@ class $$TransactionEventsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get relatedMoveClientId => $composableBuilder(
+    column: $table.relatedMoveClientId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get title => $composableBuilder(
     column: $table.title,
     builder: (column) => ColumnOrderings(column),
@@ -17718,6 +17873,11 @@ class $$TransactionEventsTableAnnotationComposer
 
   GeneratedColumn<String> get kind =>
       $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get relatedMoveClientId => $composableBuilder(
+    column: $table.relatedMoveClientId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get title =>
       $composableBuilder(column: $table.title, builder: (column) => column);
@@ -17812,6 +17972,7 @@ class $$TransactionEventsTableTableManager
                 Value<String?> deletedAt = const Value.absent(),
                 Value<String> occurredAt = const Value.absent(),
                 Value<String> kind = const Value.absent(),
+                Value<String?> relatedMoveClientId = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> memo = const Value.absent(),
                 Value<String> source = const Value.absent(),
@@ -17827,6 +17988,7 @@ class $$TransactionEventsTableTableManager
                 deletedAt: deletedAt,
                 occurredAt: occurredAt,
                 kind: kind,
+                relatedMoveClientId: relatedMoveClientId,
                 title: title,
                 memo: memo,
                 source: source,
@@ -17844,6 +18006,7 @@ class $$TransactionEventsTableTableManager
                 Value<String?> deletedAt = const Value.absent(),
                 required String occurredAt,
                 required String kind,
+                Value<String?> relatedMoveClientId = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> memo = const Value.absent(),
                 Value<String> source = const Value.absent(),
@@ -17859,6 +18022,7 @@ class $$TransactionEventsTableTableManager
                 deletedAt: deletedAt,
                 occurredAt: occurredAt,
                 kind: kind,
+                relatedMoveClientId: relatedMoveClientId,
                 title: title,
                 memo: memo,
                 source: source,

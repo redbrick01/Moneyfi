@@ -186,6 +186,20 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     }
   }
 
+  Future<void> _openFirstDeposit(HoldingItem account) async {
+    final holdingId = await _resolveCurrentHoldingId(account);
+    final assetId = account.assetId;
+    if (!mounted || holdingId == null || assetId == null) return;
+    final changed = await context.openCashTransactionCreate(
+      assetId: assetId,
+      holdingId: holdingId,
+      holdingClientId: account.clientId,
+      defaultName: account.name,
+      defaultType: '입금',
+    );
+    if (changed == true && mounted) _reloadDetail();
+  }
+
   Future<void> _toggleHoldingHidden(HoldingItem holding) async {
     final holdingId = await _resolveCurrentHoldingId(holding);
     if (holdingId == null) return;
@@ -241,11 +255,26 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
   }
 
   Future<_AssetDetailData?> _loadAssetDetailData() async {
-    final item = await _fetchAssetByIdWithRetry(
+    var item = await _fetchAssetByIdWithRetry(
       assetId: widget.assetId,
       assetClientId: widget.assetClientId,
     );
     if (item == null) return null;
+    final needsPrice = item.holdings.any(
+      (holding) =>
+          !holding.isCashLike &&
+          !holding.isClosedInvestmentPosition &&
+          !holding.hasCurrentPrice,
+    );
+    if (needsPrice) {
+      await MarketDataService.instance.recoverMissingHoldingPrices(
+        item.holdings,
+      );
+      item = await AppDatabase.instance.fetchAssetById(
+        item.id ?? widget.assetId,
+      );
+      if (item == null) return null;
+    }
     final now = DateTime.now();
 
     final totalValuationAmount = item.visibleHoldings.fold<double>(
@@ -620,7 +649,19 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
           final isCashAssetGroup = item.assetType == '현금';
           final isBeforeFirstBuy =
               !isCashAssetGroup && holdings.every(_isCashLikeHolding);
-          final hasFunding = cashLikeHoldings.any(
+          final settlementAccounts = <String, HoldingItem>{};
+          if (isBeforeFirstBuy) {
+            for (final account in item.holdings) {
+              if ((account.id ?? 0) < 0 &&
+                  (item.assetType != '코인' || account.currencyCode == 'KRW')) {
+                settlementAccounts.putIfAbsent(
+                  account.currencyCode,
+                  () => account,
+                );
+              }
+            }
+          }
+          final hasFunding = settlementAccounts.values.any(
             (account) => account.quantity > 0,
           );
           if (_wasWaitingForFirstFunding && isBeforeFirstBuy && hasFunding) {
@@ -866,6 +907,20 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                         onHoldingClosed: _reloadDetail,
                       ),
                       SizedBox(height: context.spacing.md),
+                      if (isBeforeFirstBuy &&
+                          settlementAccounts.isNotEmpty &&
+                          const {
+                            '주식',
+                            '펀드',
+                            '코인',
+                          }.contains(item.assetType)) ...[
+                        _buildFirstBuyGuide(
+                          item,
+                          settlementAccounts.values,
+                          hasFunding: hasFunding,
+                        ),
+                        SizedBox(height: context.spacing.md),
+                      ],
                       _DetailSection(
                         title: '보유 정보',
                         wrapBodyWithInnerCard: false,
@@ -957,11 +1012,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                             ? _buildEmptyDetailCard(
                                 context,
                                 title: '등록된 보유 종목이 없어요',
-                                description:
-                                    '주식, 펀드, 코인 같은 투자 종목을 매수하면 보유 내역과 거래 원장이 함께 생성돼요.',
-                                actionLabel: '종목 매수',
-                                onAction: () =>
-                                    _openHoldingForm(assetId: item.id),
+                                description: '종목을 검색하고 매수하세요.',
                               )
                             : _buildGroupedHoldingCards(
                                 context: context,
@@ -976,6 +1027,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                       title: '현금 계좌',
                       wrapBodyWithInnerCard: false,
                       trailing: IconButton(
+                        tooltip: '현금 계좌 추가',
                         onPressed: () => _openHoldingForm(
                           assetId: item.id,
                           isCashAccount: true,
@@ -987,13 +1039,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                           ? _buildEmptyDetailCard(
                               context,
                               title: '등록된 현금 계좌가 없어요',
-                              description:
-                                  '입금, 출금, 이체, 환전을 기록할 현금 계좌를 추가해 주세요.',
-                              actionLabel: '현금 계좌 추가',
-                              onAction: () => _openHoldingForm(
-                                assetId: item.id,
-                                isCashAccount: true,
-                              ),
+                              description: '+ 버튼을 눌러 현금 계좌를 추가하세요.',
                             )
                           : _buildGroupedCashAccountCards(
                               context: context,
@@ -1348,12 +1394,55 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
         ((totalRows - 1) * _kAssetDividerHeight);
   }
 
+  Widget _buildFirstBuyGuide(
+    AssetItem asset,
+    Iterable<HoldingItem> accounts, {
+    required bool hasFunding,
+  }) {
+    final title = hasFunding ? '첫 매수 기록하기' : '매수할 돈 준비하기';
+    final description = hasFunding
+        ? '종목을 검색한 뒤 실제 매수 단가와 수량을 입력하세요. 매수 대금은 같은 통화의 현금 계좌에서 차감돼요.'
+        : '매수할 종목과 같은 통화의 현금 계좌에 실제로 넣어 둔 금액을 입금으로 기록하세요.';
+    return _DetailSection(
+      title: '첫 매수 가이드',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: context.typography.cardTitle),
+          SizedBox(height: context.spacing.xs),
+          Text(description, style: context.typography.meta),
+          SizedBox(height: context.spacing.md),
+          if (hasFunding)
+            AppPrimaryButton(
+              label: '매수 종목 선택',
+              onPressed: () => _openHoldingForm(assetId: asset.id),
+            )
+          else
+            Wrap(
+              spacing: context.spacing.sm,
+              runSpacing: context.spacing.xs,
+              children: [
+                for (final account in accounts)
+                  AppPrimaryButton(
+                    label: switch (account.currencyCode) {
+                      'KRW' => '원화 입금 기록하기',
+                      'USD' => '달러 입금 기록하기',
+                      final currency => '$currency 입금 기록하기',
+                    },
+                    expand: false,
+                    onPressed: () => _openFirstDeposit(account),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyDetailCard(
     BuildContext context, {
     required String title,
     required String description,
-    required String actionLabel,
-    required VoidCallback onAction,
   }) {
     return AppInnerPanel(
       child: Column(
@@ -1367,8 +1456,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
           ),
           SizedBox(height: context.spacing.xs),
           Text(description, style: context.typography.meta),
-          SizedBox(height: context.spacing.md),
-          AppPrimaryButton(label: actionLabel, onPressed: onAction),
         ],
       ),
     );
@@ -1722,32 +1809,34 @@ class _HoldingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final subtitle = holding.quantityText.trim();
     final colorScheme = Theme.of(context).colorScheme;
-    final fallbackMarket = HoldingMarketSnapshot.fallback(holding);
-    final displayContent = showMarketQuote
-        ? FutureBuilder<HoldingMarketSnapshot>(
+    Widget content([HoldingMarketSnapshot? quote]) {
+      return _HoldingRowContent(
+        holding: holding,
+        subtitle: subtitle,
+        amountText: showMarketQuote
+            ? holding.primaryMetricValue
+            : holding.hasCurrentPrice
+            ? holding.value
+            : '-',
+        metricLine: showMarketQuote
+            ? _HoldingMarketQuoteLine(
+                dayChange: quote?.dayChange ?? '-',
+                dayChangeRate: quote?.dayChangeRate ?? '-',
+              )
+            : holding.hasCurrentPrice
+            ? _HoldingProfitLine(
+                profitAmount: holding.profitAmount,
+                profitRate: holding.profitRate,
+              )
+            : const SizedBox.shrink(),
+      );
+    }
+
+    final displayContent = marketSnapshotFuture == null
+        ? content()
+        : FutureBuilder<HoldingMarketSnapshot>(
             future: marketSnapshotFuture,
-            initialData: fallbackMarket,
-            builder: (context, snapshot) {
-              final market = snapshot.data ?? fallbackMarket;
-              return _HoldingRowContent(
-                holding: holding,
-                subtitle: subtitle,
-                amountText: market.currentPrice,
-                metricLine: _HoldingMarketQuoteLine(
-                  dayChange: market.dayChange,
-                  dayChangeRate: market.dayChangeRate,
-                ),
-              );
-            },
-          )
-        : _HoldingRowContent(
-            holding: holding,
-            subtitle: subtitle,
-            amountText: holding.value,
-            metricLine: _HoldingProfitLine(
-              profitAmount: holding.profitAmount,
-              profitRate: holding.profitRate,
-            ),
+            builder: (context, snapshot) => content(snapshot.data),
           );
 
     final rowChild = Material(

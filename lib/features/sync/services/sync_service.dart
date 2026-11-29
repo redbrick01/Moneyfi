@@ -119,6 +119,7 @@ class SyncService {
   Future<bool> pullRemoteCoreData({
     String reason = 'foreground',
     bool allowAccountSwitch = false,
+    bool allowSafeAccountSwitch = false,
   }) async {
     final userId = AuthService.currentUser?.id;
     if (userId == null || !canSync) {
@@ -135,6 +136,7 @@ class SyncService {
       reason: reason,
       userId: userId,
       allowAccountSwitch: allowAccountSwitch,
+      allowSafeAccountSwitch: allowSafeAccountSwitch,
     );
     _inFlightCorePull = future;
     _inFlightCorePullUserId = userId;
@@ -199,13 +201,15 @@ class SyncService {
     required String reason,
     required String userId,
     required bool allowAccountSwitch,
+    required bool allowSafeAccountSwitch,
   }) async {
     _isPullingCoreData = true;
     try {
       final owner = await AppDatabase.instance.localDataOwner();
-      if (await AppDatabase.instance.hasLocalCoreData() &&
+      if (!allowAccountSwitch &&
+          !allowSafeAccountSwitch &&
           owner != userId &&
-          !allowAccountSwitch) {
+          await AppDatabase.instance.hasLocalCoreData()) {
         debugPrint(
           '[core-pull] blocked: local data belongs to another or unknown account',
         );
@@ -265,6 +269,7 @@ class SyncService {
         ownerId: userId,
         enforceOwnerMatch: true,
         expectedOwnerId: owner,
+        requireOwnerlessMatch: allowSafeAccountSwitch && !allowAccountSwitch,
         canApply: () => AuthService.currentUser?.id == userId,
       );
       debugPrint('[core-pull] success reason=$reason');
