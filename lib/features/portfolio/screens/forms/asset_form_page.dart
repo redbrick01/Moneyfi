@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'package:moneyfy/components/panels/app_sheet_surface.dart';
+import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/db/app_database.dart';
+import 'package:moneyfy/features/portfolio/models/asset_group_icon.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
@@ -10,35 +13,30 @@ import 'package:moneyfy/components/forms/form_design.dart';
 enum _AssetTypePreset {
   stock(
     label: '주식',
-    icon: Icons.show_chart_rounded,
     currencyCode: 'KRW',
     quantityLabel: '보유 종목',
     averageLabel: '평균 수익률',
   ),
   fund(
     label: '펀드',
-    icon: Icons.pie_chart_rounded,
     currencyCode: 'KRW',
     quantityLabel: '보유 펀드',
     averageLabel: '평균 수익률',
   ),
   coin(
     label: '코인',
-    icon: Icons.currency_bitcoin_rounded,
     currencyCode: 'KRW',
     quantityLabel: '보유 코인',
     averageLabel: '평균 수익률',
   ),
   cash(
     label: '현금',
-    icon: Icons.account_balance_wallet_rounded,
     currencyCode: 'KRW',
     quantityLabel: '예치 계좌',
     averageLabel: '가용 현금',
   ),
   custom(
     label: '기타',
-    icon: Icons.widgets_outlined,
     currencyCode: 'KRW',
     quantityLabel: '보유 항목',
     averageLabel: '평균 수익률',
@@ -46,17 +44,17 @@ enum _AssetTypePreset {
 
   const _AssetTypePreset({
     required this.label,
-    required this.icon,
     required this.currencyCode,
     required this.quantityLabel,
     required this.averageLabel,
   });
 
   final String label;
-  final IconData icon;
   final String currencyCode;
   final String quantityLabel;
   final String averageLabel;
+
+  IconData get icon => AssetGroupIcon.defaultForType(label).icon;
 
   Set<String> get defaultCashCurrencies =>
       this == coin ? const {'KRW'} : const {'KRW', 'USD'};
@@ -75,6 +73,7 @@ class _AssetFormPageState extends State<AssetFormPage> {
   late final TextEditingController aliasController;
   late final TextEditingController noteController;
   _AssetTypePreset selectedType = _AssetTypePreset.stock;
+  IconData? selectedIcon;
   late bool usesDefaultAlias;
   bool isSaving = false;
 
@@ -94,6 +93,31 @@ class _AssetFormPageState extends State<AssetFormPage> {
     aliasController.dispose();
     noteController.dispose();
     super.dispose();
+  }
+
+  IconData get _defaultIcon => AssetGroupIcon.defaultForType(
+    widget.item?.assetType ?? selectedType.label,
+  ).icon;
+
+  IconData get _displayIcon =>
+      selectedIcon ?? widget.item?.icon ?? _defaultIcon;
+
+  Future<void> _chooseIcon() async {
+    final defaultIcon = _defaultIcon;
+    final icon = await showModalBottomSheet<IconData>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: VisualSpec.surface.transparent,
+      builder: (context) => _AssetGroupIconSheet(
+        currentIcon: _displayIcon,
+        defaultIcon: defaultIcon,
+      ),
+    );
+    if (!mounted || icon == null) return;
+    setState(() {
+      selectedIcon = widget.item == null && icon == defaultIcon ? null : icon;
+    });
   }
 
   Future<void> _save() async {
@@ -118,7 +142,7 @@ class _AssetFormPageState extends State<AssetFormPage> {
         currencyCode: selectedType.currencyCode,
         value: valueText,
         change: changeText,
-        icon: selectedType.icon,
+        icon: _displayIcon,
         quantityLabel: selectedType.quantityLabel,
         quantityValue: '',
         averageLabel: selectedType.averageLabel,
@@ -153,7 +177,7 @@ class _AssetFormPageState extends State<AssetFormPage> {
           currencyCode: asset.currencyCode,
           value: asset.holdings.isEmpty ? valueText : asset.value,
           change: asset.holdings.isEmpty ? changeText : asset.change,
-          icon: asset.icon,
+          icon: selectedIcon ?? asset.icon,
           quantityLabel: asset.quantityLabel,
           quantityValue: asset.holdings.isEmpty ? '' : asset.quantityValue,
           averageLabel: asset.averageLabel,
@@ -162,6 +186,7 @@ class _AssetFormPageState extends State<AssetFormPage> {
           holdings: asset.holdings,
           transactions: asset.transactions,
         ),
+        updateIcon: selectedIcon != null,
       );
     }
 
@@ -206,6 +231,15 @@ class _AssetFormPageState extends State<AssetFormPage> {
                 controller: aliasController,
                 onChanged: (_) => usesDefaultAlias = false,
               ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: isSaving ? null : _chooseIcon,
+                  icon: Icon(_displayIcon, size: VisualSpec.icon.sizeSmall),
+                  label: const Text('아이콘 변경'),
+                ),
+              ),
+              SizedBox(height: context.spacing.sm),
               MoneyfyFormField(
                 label: '메모',
                 controller: noteController,
@@ -215,6 +249,113 @@ class _AssetFormPageState extends State<AssetFormPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _AssetGroupIconSheet extends StatelessWidget {
+  const _AssetGroupIconSheet({
+    required this.currentIcon,
+    required this.defaultIcon,
+  });
+
+  final IconData currentIcon;
+  final IconData defaultIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final labelStyle = context.typography.caption;
+    final labelHeight =
+        MediaQuery.textScalerOf(
+          context,
+        ).scale(labelStyle.fontSize ?? context.fontSizes.s12) *
+        (labelStyle.height ?? 1.3);
+    final tileHeight =
+        VisualSpec.icon.sizeDefault +
+        context.spacing.sm * 2 +
+        context.spacing.xs / 2 +
+        labelHeight * 2;
+
+    return AppSheetSurface(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          context.contentHorizontalPadding,
+          context.spacing.sm,
+          context.contentHorizontalPadding,
+          context.spacing.lg,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Center(child: AppSheetHandle()),
+            SizedBox(height: context.spacing.md),
+            Text('자산군 아이콘', style: context.typography.sectionTitle),
+            SizedBox(height: context.spacing.sm),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 4,
+              crossAxisSpacing: context.spacing.xs,
+              mainAxisSpacing: context.spacing.xs,
+              mainAxisExtent: tileHeight,
+              children: [
+                for (final option in AssetGroupIcon.values)
+                  Semantics(
+                    button: true,
+                    selected: currentIcon == option.icon,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(context.radius.rMd),
+                      onTap: () => Navigator.of(context).pop(option.icon),
+                      child: Ink(
+                        decoration: BoxDecoration(
+                          color: currentIcon == option.icon
+                              ? colors.primaryContainer
+                              : colors.neutralSurfaceBase,
+                          borderRadius: BorderRadius.circular(
+                            context.radius.rMd,
+                          ),
+                          border: Border.all(
+                            color: currentIcon == option.icon
+                                ? colors.primary
+                                : colors.neutralOutline,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: context.spacing.xs / 2,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                option.icon,
+                                size: VisualSpec.icon.sizeDefault,
+                              ),
+                              SizedBox(height: context.spacing.xs / 2),
+                              Text(
+                                option.label,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: labelStyle,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            SizedBox(height: context.spacing.xs),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(defaultIcon),
+              child: const Text('기본 아이콘으로 되돌리기'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

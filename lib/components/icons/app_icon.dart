@@ -4,6 +4,7 @@ import 'package:moneyfy/design_system/spec.dart';
 
 enum AppIconName {
   sort,
+  back,
   add,
   edit,
   visibilityOn,
@@ -58,6 +59,7 @@ class AppIcon extends StatelessWidget {
   static IconData resolve(AppIconName name) {
     return switch (name) {
       AppIconName.sort => VisualSpec.icon.sort,
+      AppIconName.back => VisualSpec.icon.back,
       AppIconName.add => VisualSpec.icon.add,
       AppIconName.edit => VisualSpec.icon.edit,
       AppIconName.visibilityOn => VisualSpec.icon.visibilityOn,

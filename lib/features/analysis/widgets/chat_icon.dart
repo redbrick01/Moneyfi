@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:moneyfy/design_system/spec.dart';
 
-enum ChatGlyph { newChat, rooms, send, copy, sources, externalLink }
+enum ChatGlyph { rooms, send, copy, sources }
 
 class ChatIcon extends StatelessWidget {
   const ChatIcon(this.glyph, {super.key, this.size});
@@ -36,17 +36,11 @@ class _ChatIconPainter extends CustomPainter {
     final stroke = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.9
+      ..strokeWidth = 2
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     final path = Path();
     switch (glyph) {
-      case ChatGlyph.newChat:
-        path
-          ..moveTo(5, 12)
-          ..lineTo(19, 12)
-          ..moveTo(12, 5)
-          ..lineTo(12, 19);
       case ChatGlyph.rooms:
         path
           ..moveTo(6, 3.5)
@@ -88,21 +82,6 @@ class _ChatIconPainter extends CustomPainter {
           ..lineTo(15, 12)
           ..moveTo(9, 16)
           ..lineTo(12, 16);
-      case ChatGlyph.externalLink:
-        path
-          ..moveTo(11, 5)
-          ..lineTo(6, 5)
-          ..quadraticBezierTo(3.5, 5, 3.5, 7.5)
-          ..lineTo(3.5, 18)
-          ..quadraticBezierTo(3.5, 20.5, 6, 20.5)
-          ..lineTo(16.5, 20.5)
-          ..quadraticBezierTo(19, 20.5, 19, 18)
-          ..lineTo(19, 13)
-          ..moveTo(11, 13)
-          ..lineTo(20, 4)
-          ..moveTo(14, 4)
-          ..lineTo(20, 4)
-          ..lineTo(20, 10);
     }
     canvas.drawPath(path, stroke);
   }

@@ -51,7 +51,7 @@ class SectionHeader extends StatelessWidget {
             ...resolvedActions.take(2),
             PopupMenuButton<int>(
               tooltip: '더보기',
-              icon: AppIcon(AppIconName.more),
+              icon: AppIcon(AppIconName.more, size: VisualSpec.icon.sizeSmall),
               itemBuilder: (context) => [
                 for (var i = 0; i < overflowLabels.length; i++)
                   PopupMenuItem<int>(value: i, child: Text(overflowLabels[i])),

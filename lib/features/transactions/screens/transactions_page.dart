@@ -432,7 +432,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
               onPressed: data.accounts.isEmpty
                   ? null
                   : () => _openCreateFlow(data),
-              icon: const Icon(Icons.add_rounded),
+              icon: Icon(
+                VisualSpec.icon.add,
+                size: VisualSpec.icon.sizeDefault,
+              ),
             ),
           ],
           body: _buildBody(
@@ -514,7 +517,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
           EmptyStateCard(
             title: '조건에 맞는 거래가 없어요',
             description: '검색어나 필터를 조정해 보세요.',
-            icon: AppIconName.sort,
+            icon: AppIconName.inbox,
             actionLabel: '조건 초기화',
             onAction: _resetQuery,
             variant: EmptyStateVariant.embedded,
@@ -689,7 +692,10 @@ class _TransactionQueryPanel extends StatelessWidget {
                   style: context.typography.body,
                   decoration: InputDecoration(
                     hintText: '거래 검색',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 24),
+                    prefixIcon: Icon(
+                      VisualSpec.icon.search,
+                      size: VisualSpec.icon.sizeSmall,
+                    ),
                     prefixIconConstraints: BoxConstraints(
                       minWidth: context.spacing.xl + context.spacing.sm,
                       minHeight: context.spacing.xxl,
@@ -699,7 +705,10 @@ class _TransactionQueryPanel extends StatelessWidget {
                         : IconButton(
                             tooltip: '검색어 지우기',
                             onPressed: searchController.clear,
-                            icon: const Icon(Icons.close_rounded),
+                            icon: Icon(
+                              VisualSpec.icon.close,
+                              size: VisualSpec.icon.sizeSmall,
+                            ),
                           ),
                     suffixIconConstraints: BoxConstraints(
                       minWidth: context.spacing.xxl,
@@ -778,7 +787,7 @@ class _TransactionFilterButton extends StatelessWidget {
         children: [
           OutlinedButton.icon(
             onPressed: onPressed,
-            icon: const Icon(Icons.tune_rounded, size: 20),
+            icon: Icon(VisualSpec.icon.filter, size: VisualSpec.icon.sizeSmall),
             label: const Text('필터'),
             style: OutlinedButton.styleFrom(
               minimumSize: Size(0, context.spacing.xxl),

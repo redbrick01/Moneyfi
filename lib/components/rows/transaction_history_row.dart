@@ -260,7 +260,7 @@ class TransactionHistoryRow extends StatelessWidget {
           if (onOpenSource != null)
             IconButton(
               tooltip: '출발 종목 내역 보기',
-              icon: const Icon(Icons.history),
+              icon: Icon(Icons.history, size: VisualSpec.icon.sizeSmall),
               onPressed: onOpenSource,
             ),
           if (onEdit != null || delete != null || onReverse != null || onOpenOriginal != null)

@@ -504,7 +504,10 @@ class _ResearchToolbar extends StatelessWidget {
                   style: context.typography.body,
                   decoration: InputDecoration(
                     hintText: '리포트 검색',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 24),
+                    prefixIcon: Icon(
+                      VisualSpec.icon.search,
+                      size: VisualSpec.icon.sizeSmall,
+                    ),
                     prefixIconConstraints: BoxConstraints(
                       minWidth: context.spacing.xl + context.spacing.sm,
                       minHeight: context.spacing.xxl,
@@ -514,7 +517,10 @@ class _ResearchToolbar extends StatelessWidget {
                         : IconButton(
                             tooltip: '검색어 지우기',
                             onPressed: onReset,
-                            icon: const Icon(Icons.close_rounded),
+                            icon: Icon(
+                              VisualSpec.icon.close,
+                              size: VisualSpec.icon.sizeSmall,
+                            ),
                           ),
                     suffixIconConstraints: BoxConstraints(
                       minWidth: context.spacing.xxl,
@@ -622,8 +628,8 @@ class _ResearchFilterButton extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: onPressed,
             icon: Icon(
-              expanded ? Icons.expand_less_rounded : Icons.tune_rounded,
-              size: 20,
+              expanded ? VisualSpec.icon.expandLess : VisualSpec.icon.filter,
+              size: VisualSpec.icon.sizeSmall,
             ),
             label: const Text('필터'),
             style: OutlinedButton.styleFrom(
@@ -1454,8 +1460,8 @@ class _SourceDocumentRow extends StatelessWidget {
                   if (document.url.isNotEmpty) ...[
                     SizedBox(width: context.spacing.xs),
                     Icon(
-                      Icons.open_in_new_rounded,
-                      size: VisualSpec.icon.sizeDefault,
+                      VisualSpec.icon.externalLink,
+                      size: VisualSpec.icon.sizeSmall,
                       color: context.colors.neutralTextMuted,
                     ),
                   ],

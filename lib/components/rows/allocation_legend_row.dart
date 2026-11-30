@@ -102,27 +102,33 @@ class AllocationLegendRow extends StatelessWidget {
                 ),
               ),
               SizedBox(width: context.spacing.sm),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (amountText != null)
-                    Text(
-                      amountText!,
-                      style: context.typography.meta.copyWith(
-                        fontWeight: AppFontWeights.semibold,
-                        color: colorScheme.onSurface,
+              Expanded(
+                flex: 3,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: context.spacing.xs,
+                  runSpacing: context.spacing.xs,
+                  children: [
+                    if (amountText case final amount?)
+                      Text(
+                        amount,
+                        textAlign: TextAlign.end,
+                        style: context.typography.meta.copyWith(
+                          fontWeight: AppFontWeights.semibold,
+                          color: colorScheme.onSurface,
+                        ),
                       ),
+                    MoneyfyBadge(
+                      label: ratioText,
+                      size: MoneyfyPillSize.sm,
+                      variant: MoneyfyPillVariant.outline,
+                      backgroundColor: colorScheme.surface,
+                      borderColor: colorScheme.outlineVariant,
+                      textColor: colorScheme.onSurface,
                     ),
-                  if (amountText != null) SizedBox(width: context.spacing.xs),
-                  MoneyfyBadge(
-                    label: ratioText,
-                    size: MoneyfyPillSize.sm,
-                    variant: MoneyfyPillVariant.outline,
-                    backgroundColor: colorScheme.surface,
-                    borderColor: colorScheme.outlineVariant,
-                    textColor: colorScheme.onSurface,
-                  ),
-                ],
+                  ],
+                ),
               ),
               if (isSelected) ...[
                 SizedBox(width: context.spacing.xs),

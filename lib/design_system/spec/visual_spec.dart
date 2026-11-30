@@ -312,7 +312,10 @@ class _IconSpec {
   double get emptyIconAlphaLight => emptyAlphaLight;
   double get emptyIconAlphaDark => emptyAlphaDark;
 
-  final IconData sort = Icons.keyboard_arrow_down_rounded;
+  final IconData sort = Icons.sort_rounded;
+  final IconData search = Icons.search_rounded;
+  final IconData filter = Icons.tune_rounded;
+  final IconData back = Icons.arrow_back_rounded;
   final IconData add = Icons.add_rounded;
   final IconData edit = Icons.edit_outlined;
   final IconData visibilityOn = Icons.visibility_rounded;
@@ -325,6 +328,7 @@ class _IconSpec {
   final IconData logout = Icons.logout_rounded;
   final IconData close = Icons.close_rounded;
   final IconData info = Icons.info_outline_rounded;
+  final IconData externalLink = Icons.open_in_new_rounded;
   final IconData expandMore = Icons.keyboard_arrow_down_rounded;
   final IconData expandLess = Icons.keyboard_arrow_up_rounded;
   final IconData delete = Icons.delete_outline_rounded;
@@ -336,6 +340,8 @@ class _IconSpec {
   final IconData insights = Icons.insights_rounded;
   final IconData lightbulb = Icons.lightbulb_outline_rounded;
   final IconData error = Icons.error_outline_rounded;
+  final IconData warning = Icons.warning_amber_rounded;
+  final IconData danger = Icons.warning_rounded;
   final IconData inbox = Icons.inbox_rounded;
   final IconData check = Icons.check_rounded;
   final IconData checkCircle = Icons.check_circle_rounded;

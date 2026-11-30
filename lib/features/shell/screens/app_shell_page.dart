@@ -41,36 +41,31 @@ class _AppShellPageState extends State<AppShellPage>
       label: '홈',
       routeName: MoneyfyRouteNames.home,
       routePath: MoneyfyRoutePaths.home,
-      icon: Icons.home_outlined,
-      selectedIcon: Icons.home_rounded,
+      icon: Icons.home_rounded,
     ),
     _NavItem(
       label: '포트폴',
       routeName: MoneyfyRouteNames.portfolio,
       routePath: MoneyfyRoutePaths.portfolio,
-      icon: Icons.pie_chart_outline_rounded,
-      selectedIcon: Icons.pie_chart_rounded,
+      icon: Icons.pie_chart_rounded,
     ),
     _NavItem(
       label: '거래',
       routeName: MoneyfyRouteNames.transactions,
       routePath: MoneyfyRoutePaths.transactions,
-      icon: Icons.receipt_long_outlined,
-      selectedIcon: Icons.receipt_long_rounded,
+      icon: Icons.receipt_long_rounded,
     ),
     _NavItem(
       label: '분석',
       routeName: MoneyfyRouteNames.analysis,
       routePath: MoneyfyRoutePaths.analysis,
-      icon: Icons.bar_chart_outlined,
-      selectedIcon: Icons.bar_chart_rounded,
+      icon: Icons.bar_chart_rounded,
     ),
     _NavItem(
       label: 'My',
       routeName: MoneyfyRouteNames.my,
       routePath: MoneyfyRoutePaths.my,
-      icon: Icons.person_outline_rounded,
-      selectedIcon: Icons.person_rounded,
+      icon: Icons.person_rounded,
     ),
   ];
 
@@ -473,14 +468,12 @@ class _NavItem {
     required this.routeName,
     required this.routePath,
     required this.icon,
-    required this.selectedIcon,
   });
 
   final String label;
   final String routeName;
   final String routePath;
   final IconData icon;
-  final IconData selectedIcon;
 }
 
 class _FloatingTabBar extends StatelessWidget {
@@ -616,7 +609,7 @@ class _FloatingTabBarItem extends StatelessWidget {
             height: VisualSpec.icon.minTapTarget,
             child: Center(
               child: Icon(
-                isSelected ? item.selectedIcon : item.icon,
+                item.icon,
                 size: VisualSpec.icon.sizeDefault,
                 color: foregroundColor,
               ),

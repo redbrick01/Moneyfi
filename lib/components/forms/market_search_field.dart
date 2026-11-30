@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_typeahead/flutter_typeahead.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
+import 'package:moneyfy/design_system/spec.dart';
 
 /// Shows local matches while the quote service verifies the symbol.
 class MarketSearchField<T> extends StatefulWidget {
@@ -77,6 +78,14 @@ class _MarketSearchFieldState<T> extends State<MarketSearchField<T>> {
     suggestions.refresh();
   }
 
+  void _handleEdited() {
+    generation++;
+    suggestions.error = null;
+    suggestions.suggestions = [];
+    setState(() => verifying = false);
+    widget.onEdited();
+  }
+
   @override
   void dispose() {
     suggestions.dispose();
@@ -90,62 +99,77 @@ class _MarketSearchFieldState<T> extends State<MarketSearchField<T>> {
       children: [
         Text(widget.label, style: context.typography.meta),
         SizedBox(height: context.spacing.xs),
-        Row(
-          children: [
-            Expanded(
-              child: TypeAheadField<T>(
-                controller: widget.controller,
-                suggestionsController: suggestions,
-                debounceDuration: const Duration(milliseconds: 300),
-                suggestionsCallback: search,
-                retainOnLoading: false,
-                hideOnEmpty:
-                    verifying ||
-                    widget.controller.text.trim().isEmpty ||
-                    widget.selected != null,
-                errorBuilder: (context, _) => Padding(
-                  padding: EdgeInsets.all(context.spacing.sm),
-                  child: const Text('종목을 검색하지 못했어요. 다시 시도해 주세요.'),
-                ),
-                emptyBuilder: (context) => Padding(
-                  padding: EdgeInsets.all(context.spacing.sm),
-                  child: const Text('연관 종목이 없습니다.'),
-                ),
-                itemBuilder: widget.itemBuilder,
-                onSelected: (item) {
-                  generation++;
-                  setState(() => verifying = false);
-                  widget.onSelected(item);
-                },
-                builder: (context, controller, focusNode) => TextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (_) {
-                    generation++;
-                    suggestions.suggestions = [];
-                    setState(() => verifying = false);
-                    widget.onEdited();
-                  },
-                  onSubmitted: (_) => submit(),
-                  decoration: const InputDecoration(
-                    hintText: '종목명 또는 티커',
-                    prefixIcon: Icon(Icons.search_rounded),
-                  ),
-                ),
+        TypeAheadField<T>(
+          controller: widget.controller,
+          suggestionsController: suggestions,
+          debounceDuration: const Duration(milliseconds: 300),
+          suggestionsCallback: search,
+          retainOnLoading: false,
+          hideOnEmpty:
+              verifying ||
+              widget.controller.text.trim().isEmpty ||
+              widget.selected != null,
+          errorBuilder: (context, _) => Padding(
+            padding: EdgeInsets.all(context.spacing.sm),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: context.spacing.xs,
+              children: [
+                const Text('종목을 검색하지 못했어요.'),
+                TextButton(onPressed: submit, child: const Text('다시 시도')),
+              ],
+            ),
+          ),
+          emptyBuilder: (context) => Padding(
+            padding: EdgeInsets.all(context.spacing.sm),
+            child: const Text('연관 종목이 없습니다.'),
+          ),
+          itemBuilder: widget.itemBuilder,
+          onSelected: (item) {
+            generation++;
+            setState(() => verifying = false);
+            widget.onSelected(item);
+          },
+          builder: (context, controller, focusNode) => TextField(
+            controller: controller,
+            focusNode: focusNode,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => _handleEdited(),
+            onSubmitted: (_) => submit(),
+            decoration: InputDecoration(
+              hintText: '종목명 또는 티커',
+              prefixIcon: Icon(
+                VisualSpec.icon.search,
+                size: VisualSpec.icon.sizeSmall,
               ),
-            ),
-            IconButton(
-              tooltip: '검색',
-              onPressed: verifying ? null : submit,
-              icon: verifying
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+              suffixIcon: verifying
+                  ? const Align(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          semanticsLabel: '종목 검색 중',
+                        ),
+                      ),
                     )
-                  : const Icon(Icons.search_rounded),
+                  : controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: '검색어 지우기',
+                      icon: Icon(
+                        VisualSpec.icon.close,
+                        size: VisualSpec.icon.sizeSmall,
+                      ),
+                      onPressed: () {
+                        controller.clear();
+                        _handleEdited();
+                        focusNode.requestFocus();
+                      },
+                    ),
             ),
-          ],
+          ),
         ),
         ?widget.selected,
         if (widget.message case final message?)

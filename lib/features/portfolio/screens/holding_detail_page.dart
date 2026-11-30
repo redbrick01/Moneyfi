@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/components/chips/delta_chip.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
+import 'package:moneyfy/components/icons/app_icon.dart';
+import 'package:moneyfy/components/icons/app_icon_button.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
@@ -554,9 +556,10 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _TopActionButton(
+                    AppIconButton(
+                      tooltip: '뒤로',
                       onPressed: () => Navigator.of(context).maybePop(),
-                      icon: Icons.arrow_back_rounded,
+                      icon: AppIconName.back,
                     ),
                     SizedBox(height: context.spacing.md),
                     Text(holding.name, style: context.typography.sectionTitle),
@@ -621,15 +624,19 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            _TopActionButton(
+                            AppIconButton(
+                              tooltip: '뒤로',
                               onPressed: () => Navigator.of(context).maybePop(),
-                              icon: Icons.arrow_back_rounded,
+                              icon: AppIconName.back,
                             ),
                             if (canMoveHolding) ...[
                               const Spacer(),
                               PopupMenuButton<String>(
                                 tooltip: '종목 메뉴',
-                                icon: const Icon(Icons.more_horiz_rounded),
+                                icon: Icon(
+                                  VisualSpec.icon.more,
+                                  size: VisualSpec.icon.sizeSmall,
+                                ),
                                 onSelected: (_) => _moveHolding(displayHolding),
                                 itemBuilder: (_) => const [
                                   PopupMenuItem(
@@ -690,10 +697,12 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                             ),
                                       ),
                                     ),
-                                    _TopActionButton(
+                                    AppIconButton(
+                                      tooltip: '보유 종목 수정',
                                       onPressed: () =>
                                           _editHolding(displayHolding),
-                                      icon: Icons.edit_outlined,
+                                      icon: AppIconName.edit,
+                                      size: VisualSpec.icon.sizeSmall,
                                     ),
                                     SizedBox(
                                       width:
@@ -713,10 +722,12 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                           context.spacing.xs +
                                           context.spacing.xs / 4,
                                     ),
-                                    _TopActionButton(
+                                    AppIconButton(
+                                      tooltip: '보유 종목 삭제',
                                       onPressed: () =>
                                           _deleteHolding(displayHolding),
-                                      icon: Icons.delete_outline_rounded,
+                                      icon: AppIconName.delete,
+                                      size: VisualSpec.icon.sizeSmall,
                                     ),
                                   ],
                                 ),
@@ -1096,15 +1107,11 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                           SizedBox(height: context.spacing.md),
                           _CardSection(
                             title: '메모',
-                            trailing: IconButton(
+                            trailing: AppIconButton(
+                              tooltip: '메모 수정',
                               onPressed: () => _editHolding(displayHolding),
-                              icon: Icon(
-                                Icons.edit_outlined,
-                                size: VisualSpec.icon.sizeSmall,
-                              ),
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
+                              icon: AppIconName.edit,
+                              size: VisualSpec.icon.sizeSmall,
                             ),
                             child: Text(
                               displayHolding.note,
@@ -1616,29 +1623,6 @@ class _HoldingDetailSection {
   final String title;
   final List<_MetricTileData> items;
   final Widget? header;
-}
-
-class _TopActionButton extends StatelessWidget {
-  const _TopActionButton({required this.onPressed, required this.icon});
-
-  final VoidCallback onPressed;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 40,
-      height: 40,
-      child: IconButton(
-        onPressed: onPressed,
-        padding: EdgeInsets.zero,
-        visualDensity: VisualDensity.compact,
-        iconSize: 20,
-        splashRadius: 20,
-        icon: Icon(icon),
-      ),
-    );
-  }
 }
 
 List<_HoldingDetailSection> _buildHoldingDetailSections({

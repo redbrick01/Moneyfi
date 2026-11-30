@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moneyfy/design_system/spec.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
@@ -1290,8 +1291,8 @@ class _SignalTile extends StatelessWidget {
     };
     final icon = switch (signal.severity) {
       InvestmentReviewSignalSeverity.positive => Icons.trending_up_rounded,
-      InvestmentReviewSignalSeverity.warning => Icons.warning_rounded,
-      InvestmentReviewSignalSeverity.info => Icons.info_rounded,
+      InvestmentReviewSignalSeverity.warning => VisualSpec.icon.warning,
+      InvestmentReviewSignalSeverity.info => VisualSpec.icon.info,
     };
 
     return Row(

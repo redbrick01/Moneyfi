@@ -290,25 +290,6 @@ String _formatPercent(double value) {
   return '$prefix${value.toStringAsFixed(1)}%';
 }
 
-IconData _materialIconFromCodePoint(int codePoint) {
-  if (codePoint == Icons.show_chart_rounded.codePoint) {
-    return Icons.show_chart_rounded;
-  }
-  if (codePoint == Icons.pie_chart_rounded.codePoint) {
-    return Icons.pie_chart_rounded;
-  }
-  if (codePoint == Icons.currency_bitcoin_rounded.codePoint) {
-    return Icons.currency_bitcoin_rounded;
-  }
-  if (codePoint == Icons.account_balance_wallet_rounded.codePoint) {
-    return Icons.account_balance_wallet_rounded;
-  }
-  if (codePoint == Icons.widgets_outlined.codePoint) {
-    return Icons.widgets_outlined;
-  }
-  return Icons.widgets_outlined;
-}
-
 String _normalizeStoredDateKey(String value) {
   final trimmed = value.trim();
   if (trimmed.isEmpty) return trimmed;

@@ -621,13 +621,17 @@ class _AllocationSectionCard extends StatelessWidget {
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              final baseSize = constraints.maxWidth < 380
-                  ? VisualSpec.chart.donutSize
-                  : constraints.maxWidth * 0.36;
-              final chartSize = baseSize.clamp(
+              final wideChartSize = (constraints.maxWidth * 0.36).clamp(
                 VisualSpec.chart.donutMin,
                 VisualSpec.chart.donutMax,
               );
+              const minLegendWidth = 296.0;
+              final gap = context.spacing.md;
+              final sideBySide =
+                  constraints.maxWidth >= wideChartSize + gap + minLegendWidth;
+              final chartSize = sideBySide
+                  ? wideChartSize
+                  : math.min(VisualSpec.chart.donutSize, constraints.maxWidth);
               final legend = SlidableAutoCloseBehavior(
                 child: Column(
                   children: [
@@ -726,11 +730,11 @@ class _AllocationSectionCard extends StatelessWidget {
                 ],
               );
 
-              if (constraints.maxWidth < 380) {
+              if (!sideBySide) {
                 return Column(
                   children: [
                     chart,
-                    SizedBox(height: context.spacing.md),
+                    SizedBox(height: gap),
                     legend,
                   ],
                 );
@@ -740,7 +744,7 @@ class _AllocationSectionCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   chart,
-                  SizedBox(width: context.spacing.md),
+                  SizedBox(width: gap),
                   Expanded(child: legend),
                 ],
               );
@@ -896,11 +900,15 @@ class _HoldingLegendRow extends StatelessWidget {
                 ),
               ),
               SizedBox(width: context.spacing.sm),
-              Text(
-                _formatCurrency(item.amount),
-                style: context.typography.caption.copyWith(
-                  color: colorScheme.onSurface,
-                  fontWeight: AppFontWeights.semibold,
+              Expanded(
+                flex: 2,
+                child: Text(
+                  _formatCurrency(item.amount),
+                  textAlign: TextAlign.end,
+                  style: context.typography.caption.copyWith(
+                    color: colorScheme.onSurface,
+                    fontWeight: AppFontWeights.semibold,
+                  ),
                 ),
               ),
               SizedBox(width: context.spacing.xs),
@@ -956,7 +964,7 @@ class _SwipeToOpenAssetDetail extends StatelessWidget {
               child: Align(
                 alignment: Alignment.center,
                 child: Icon(
-                  Icons.open_in_new_rounded,
+                  VisualSpec.icon.chevronRight,
                   color: context.colors.primary,
                   size: VisualSpec.icon.sizeDefault,
                 ),
@@ -1329,7 +1337,7 @@ class _PortfolioDiagnosisSectionCard extends StatelessWidget {
                   label: '상세 진단 보기',
                   onPressed: onOpenDetail,
                   expand: true,
-                  icon: Icons.open_in_new_rounded,
+                  icon: VisualSpec.icon.chevronRight,
                 ),
               ],
             ),

@@ -10,6 +10,8 @@ import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/components/chips/delta_chip.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/formatters/number_format.dart' as app_number;
+import 'package:moneyfy/components/icons/app_icon.dart';
+import 'package:moneyfy/components/icons/app_icon_button.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/components/panels/app_floating_menu_surface.dart';
 import 'package:moneyfy/components/panels/app_inner_panel.dart';
@@ -725,19 +727,12 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                   ),
                                 ),
                               ),
-                              IconButton(
+                              AppIconButton(
+                                tooltip: '자산 수정',
                                 onPressed: () => _editAsset(item),
-                                icon: Icon(
-                                  Icons.edit_outlined,
-                                  size: VisualSpec.icon.sizeSmall,
-                                ),
+                                icon: AppIconName.edit,
+                                size: VisualSpec.icon.sizeSmall,
                                 color: _iconTone(context),
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 36,
-                                  height: 36,
-                                ),
-                                padding: EdgeInsets.zero,
                               ),
                               SizedBox(
                                 width:
@@ -755,19 +750,12 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 width:
                                     context.spacing.xs + context.spacing.xs / 4,
                               ),
-                              IconButton(
+                              AppIconButton(
+                                tooltip: '자산 삭제',
                                 onPressed: () => _deleteAsset(item),
-                                icon: Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: VisualSpec.icon.sizeSmall,
-                                ),
+                                icon: AppIconName.delete,
+                                size: VisualSpec.icon.sizeSmall,
                                 color: _iconTone(context),
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 36,
-                                  height: 36,
-                                ),
-                                padding: EdgeInsets.zero,
                               ),
                               if (item.isHidden)
                                 Padding(
@@ -816,12 +804,14 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                               curve: Curves.easeOutCubic,
                               alignment: Alignment.topCenter,
                               child: AppInnerPanel(
-                                padding: EdgeInsets.all(context.cardPadding()),
+                                padding: EdgeInsets.all(
+                                  context.cardPadding(),
+                                ).copyWith(bottom: context.spacing.xs / 2),
                                 child: Column(
                                   children: [
                                     _HeroMetricRow(
                                       label: isCashAssetGroup
-                                          ? '전월 대비 수익'
+                                          ? '전월 대비 증감'
                                           : '평가 손익',
                                       value: isCashAssetGroup
                                           ? monthlyDisplayValue
@@ -862,7 +852,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                                 ),
                                                 if (!isCashAssetGroup)
                                                   _HeroMetricRow(
-                                                    label: '전월 대비 수익',
+                                                    label: '전월 대비 증감',
                                                     value: monthlyDisplayValue,
                                                     rawValue: monthlyProfit,
                                                     percentValue:
@@ -875,7 +865,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                                     height: context.spacing.md,
                                                   ),
                                                 _HeroMetricRow(
-                                                  label: '전일 대비 수익',
+                                                  label: '전일 대비 증감',
                                                   value: dailyDisplayValue,
                                                   rawValue: dailyProfit,
                                                   percentValue: dailyProfitRate,
@@ -887,6 +877,18 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                           : const SizedBox(
                                               key: ValueKey('hero-collapsed'),
                                             ),
+                                    ),
+                                    SizedBox(height: context.spacing.sm),
+                                    const AppDivider(inset: 0),
+                                    AppExpandIconButton(
+                                      label: '자산군 상세',
+                                      expanded: _isHeroDetailExpanded,
+                                      onPressed: () {
+                                        setState(() {
+                                          _isHeroDetailExpanded =
+                                              !_isHeroDetailExpanded;
+                                        });
+                                      },
                                     ),
                                   ],
                                 ),
@@ -940,8 +942,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                               initialValue: _holdingSortOption,
                               onSelected: (value) =>
                                   setState(() => _holdingSortOption = value),
-                              padding: EdgeInsets.zero,
-                              splashRadius: 18,
                               color: context.surfaces.surfaceBase,
                               surfaceTintColor: Theme.of(
                                 context,
@@ -963,12 +963,10 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 vertical: context.spacing.xs,
                               ),
                               constraints: const BoxConstraints(minWidth: 190),
-                              icon: Icon(
-                                Icons.keyboard_arrow_down_rounded,
+                              icon: AppIcon(
+                                AppIconName.sort,
                                 size: VisualSpec.icon.sizeSmall,
-                                color: _iconTone(context),
                               ),
-                              iconSize: VisualSpec.icon.sizeSmall,
                               itemBuilder: (context) => [
                                 PopupMenuItem<_HoldingSortOption>(
                                   enabled: false,
@@ -982,29 +980,25 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 ),
                               ],
                             ),
-                            Container(
-                              width: 1,
-                              height: 24,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .outlineVariant
-                                  .withValues(alpha: 0.7),
-                            ),
+                            SizedBox(width: context.spacing.xs),
                             SizedBox(
-                              width:
-                                  context.spacing.xs + context.spacing.xs / 4,
+                              height: VisualSpec.icon.sizeDefault,
+                              child: VerticalDivider(
+                                width: 1,
+                                thickness: 1,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outlineVariant
+                                    .withValues(alpha: 0.8),
+                              ),
                             ),
-                            IconButton(
+                            SizedBox(width: context.spacing.xs),
+                            AppIconButton(
+                              tooltip: '종목 추가',
                               onPressed: () =>
                                   _openHoldingForm(assetId: item.id),
-                              icon: const Icon(Icons.add_rounded),
-                              color: _iconTone(context),
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints.tightFor(
-                                width: 36,
-                                height: 36,
-                              ),
-                              padding: EdgeInsets.zero,
+                              icon: AppIconName.add,
+                              size: VisualSpec.icon.sizeSmall,
                             ),
                           ],
                         ),
@@ -1026,13 +1020,14 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                     _DetailSection(
                       title: '현금 계좌',
                       wrapBodyWithInnerCard: false,
-                      trailing: IconButton(
+                      trailing: AppIconButton(
                         tooltip: '현금 계좌 추가',
                         onPressed: () => _openHoldingForm(
                           assetId: item.id,
                           isCashAccount: true,
                         ),
-                        icon: const Icon(Icons.add_rounded),
+                        icon: AppIconName.add,
+                        size: VisualSpec.icon.sizeSmall,
                         color: _iconTone(context),
                       ),
                       child: cashLikeHoldings.isEmpty
@@ -1050,12 +1045,11 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                     if (true) ...[SizedBox(height: context.spacing.md)],
                     _DetailSection(
                       title: '메모',
-                      trailing: IconButton(
+                      trailing: AppIconButton(
+                        tooltip: '메모 수정',
                         onPressed: () => _editAsset(item),
-                        icon: Icon(
-                          Icons.edit_outlined,
-                          size: VisualSpec.icon.sizeSmall,
-                        ),
+                        icon: AppIconName.edit,
+                        size: VisualSpec.icon.sizeSmall,
                         color: _iconTone(context),
                       ),
                       child: Text(item.note, style: theme.textTheme.bodyMedium),

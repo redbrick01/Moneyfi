@@ -181,14 +181,13 @@ void main() {
       ('분석', '분석'),
       ('My', 'My'),
     ]) {
-      await tester.tap(find.byKey(ValueKey('bottom-tab-$label')));
+      final tab = find.byKey(ValueKey('bottom-tab-$label'));
+      final tabIcon = find.descendant(of: tab, matching: find.byType(Icon));
+      final previousGlyph = tester.widget<Icon>(tabIcon).icon;
+      await tester.tap(tab);
       await settlePage(tester);
-      final selectedIcon = tester.widget<Icon>(
-        find.descendant(
-          of: find.byKey(ValueKey('bottom-tab-$label')),
-          matching: find.byType(Icon),
-        ),
-      );
+      final selectedIcon = tester.widget<Icon>(tabIcon);
+      expect(selectedIcon.icon, previousGlyph);
       expect(selectedIcon.color, VisualSpec.brand.lightSurface);
       if (pageText != null) {
         expect(find.text(pageText), findsWidgets);

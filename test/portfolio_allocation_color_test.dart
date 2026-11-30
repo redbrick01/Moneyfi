@@ -90,6 +90,71 @@ void main() {
     expect(selected, '자산 1');
   });
 
+  testWidgets('allocation chart stacks above the legend when space is tight', (
+    tester,
+  ) async {
+    final assets = [
+      for (final (id, title, amount) in [
+        (1, 'ISA', 9064450.0),
+        (2, '연금저축', 4398959.0),
+        (3, '현금', 300000.0),
+      ])
+        AssetItem(
+          id: id,
+          assetType: '주식',
+          title: title,
+          alias: '',
+          value: '',
+          change: '',
+          icon: Icons.show_chart,
+          quantityLabel: '',
+          quantityValue: '',
+          averageLabel: '',
+          averageValue: '',
+          note: '',
+          holdings: [
+            HoldingItem(
+              name: title,
+              symbol: '',
+              quantity: 1,
+              averagePrice: 1,
+              currentPrice: amount,
+              note: '',
+              transactions: const [],
+            ),
+          ],
+          transactions: const [],
+        ),
+    ];
+
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final width in [430.0, 280.0, 580.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: buildAllocationSectionForTesting(assets),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull, reason: 'Card width $width');
+      final chart = tester.getCenter(find.text('₩13,763,409'));
+      final legend = tester.getTopLeft(find.text('ISA'));
+      if (width < 580) {
+        expect(chart.dy, lessThan(legend.dy));
+      } else {
+        expect(chart.dx, lessThan(legend.dx));
+        expect(chart.dy, greaterThan(legend.dy));
+      }
+      expect(tester.getTopRight(find.text('65.9%')).dx, lessThan(width));
+    }
+  });
+
   test('shared chart palette uses allocation rank tokens', () {
     final source = File(
       'lib/design_system/spec/visual_spec.dart',

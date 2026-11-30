@@ -294,7 +294,7 @@ void main() {
       expect(find.text('거래 유형'), findsNothing);
       expect(find.text('거래 설정'), findsNothing);
       expect(find.byType(MoneyfyChoiceWrap<String>), findsNothing);
-      expect(find.text('포트폴리오 계산에 반영'), findsOneWidget);
+      expect(find.byType(SwitchListTile), findsNothing);
       holdingRouter.pop();
       await tester.pumpAndSettle();
 

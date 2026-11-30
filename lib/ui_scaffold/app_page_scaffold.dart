@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moneyfy/design_system/spec.dart';
 
 import 'package:moneyfy/widgets/app_refresh_indicator.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
@@ -251,7 +252,7 @@ class _Header extends StatelessWidget {
       ...actions.take(2),
       PopupMenuButton<int>(
         tooltip: '더보기',
-        icon: const AppIcon(AppIconName.more),
+        icon: AppIcon(AppIconName.more, size: VisualSpec.icon.sizeSmall),
         itemBuilder: (context) => [
           for (var i = 0; i < overflowLabels.length; i++)
             PopupMenuItem<int>(

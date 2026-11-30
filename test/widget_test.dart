@@ -19,6 +19,8 @@ import 'package:moneyfy/features/transactions/screens/forms/transaction_form_pag
 import 'package:moneyfy/features/transactions/screens/transactions_page.dart';
 import 'package:moneyfy/features/analysis/screens/investment_performance_page.dart';
 import 'package:moneyfy/features/analysis/screens/investment_review_page.dart';
+import 'package:moneyfy/features/analysis/screens/reddit_chat_page.dart';
+import 'package:moneyfy/features/analysis/widgets/chat_icon.dart';
 import 'package:moneyfy/features/portfolio/screens/portfolio_dashboard_page.dart';
 import 'package:moneyfy/features/portfolio/widgets/portfolio_transaction_history_card.dart';
 import 'package:moneyfy/features/analysis/screens/reddit_post_summaries_page.dart';
@@ -30,6 +32,23 @@ import 'package:moneyfy/utils/input_validators.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  Future<void> expectCompactSearchAtNarrowWidths(WidgetTester tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final width in [360.0, 390.0, 430.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pumpAndSettle();
+      for (final glyph in [VisualSpec.icon.search, VisualSpec.icon.filter]) {
+        expect(
+          tester.widget<Icon>(find.byIcon(glyph)).size,
+          VisualSpec.icon.sizeSmall,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }
+    await tester.binding.setSurfaceSize(null);
+    await tester.pumpAndSettle();
+  }
 
   Finder balanceEquation(String expression) {
     final [operands, result] = expression.split(' = ');
@@ -180,6 +199,77 @@ void main() {
     expect(calculatePerformanceRate(250000, 0), isNull);
   });
 
+  testWidgets('chat tools keep their size and actions at narrow widths', (
+    tester,
+  ) async {
+    final input = TextEditingController(text: '뉴스 요약');
+    var sends = 0;
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: MarketChatView(
+            rows: const [
+              {
+                'id': 'one',
+                'answer': '오늘 뉴스입니다.',
+                'question': '뉴스를 알려주세요.',
+                'status': 'done',
+                'sources': [
+                  {
+                    'rank': 1,
+                    'title': '시장 뉴스',
+                    'sourceType': 'news_article',
+                    'url': 'https://example.com/news',
+                  },
+                ],
+              },
+            ],
+            input: input,
+            busy: false,
+            sending: false,
+            onSend: () => sends++,
+          ),
+        ),
+      ),
+    );
+    final send = find.byTooltip('질문 보내기');
+    final copy = find.byTooltip('답변 복사');
+    final sources = find.widgetWithText(TextButton, '출처 1개');
+    for (final width in [360.0, 390.0, 430.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pumpAndSettle();
+      for (final (button, size) in [
+        (send, VisualSpec.icon.sizeDefault),
+        (copy, VisualSpec.icon.sizeSmall),
+        (sources, VisualSpec.icon.sizeSmall),
+      ]) {
+        final icon = find.descendant(
+          of: button,
+          matching: find.byType(ChatIcon),
+        );
+        expect(tester.getSize(icon), Size.square(size));
+        expect(
+          tester.getSize(button).shortestSide,
+          greaterThanOrEqualTo(VisualSpec.icon.minTapTarget),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(send);
+    expect(sends, 1);
+    await tester.tap(sources);
+    await tester.pumpAndSettle();
+    expect(find.text('답변 출처'), findsOneWidget);
+    expect(
+      tester.widget<Icon>(find.byIcon(VisualSpec.icon.externalLink)).size,
+      VisualSpec.icon.sizeSmall,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    input.dispose();
+  });
+
   testWidgets('reddit summary card presents compact visual hierarchy', (
     tester,
   ) async {
@@ -224,6 +314,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await expectCompactSearchAtNarrowWidths(tester);
     expect(find.text('핵심 요약'), findsNothing);
     expect(find.text('게시글'), findsOneWidget);
     expect(find.text('댓글'), findsOneWidget);
@@ -510,6 +601,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await expectCompactSearchAtNarrowWidths(tester);
     await tester.tap(find.text('배당·분배금'));
     await tester.pumpAndSettle();
     expect(find.text('표시 2건 · 조건 일치 2건'), findsOneWidget);
@@ -1356,6 +1448,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(amountTextField(tester, '실현손익 금액').decoration!.errorText, isNull);
       expect(amountTextField(tester, '실현손익 금액').controller!.text, '-1,234.50');
+      expect(balanceEquation(r'$1,000 + $500 = $1,500'), findsOneWidget);
+      expect(find.textContaining('실현손익 = '), findsNothing);
     },
   );
 
@@ -1745,7 +1839,9 @@ void main() {
     });
   }
 
-  testWidgets('sell edit restores available quantity', (tester) async {
+  testWidgets('sell edit restores available quantity and manual profit', (
+    tester,
+  ) async {
     await pumpTransactionForm(
       tester,
       holdings: [holding(id: 1, name: 'btc', quantity: 0.07345678)],
@@ -1760,6 +1856,7 @@ void main() {
         quantity: '0.05',
         grossAmount: 6,
         realizedProfitAmount: 2,
+        realizedProfitSource: 'manual',
         ledgerAction: 'sell',
       ),
     );
@@ -1767,6 +1864,10 @@ void main() {
     await ensureTextFieldVisible(tester, '매도 수량');
     expect(find.text('매도 가능 수량 0.12345678'), findsOneWidget);
     expect(amountTextField(tester, '매도 수량').controller!.text, '0.05');
+
+    await ensureTextFieldVisible(tester, '실현손익 금액');
+    expect(amountTextField(tester, '실현손익 금액').controller!.text, '2');
+    expect(find.text('자동 계산으로 되돌리기'), findsOneWidget);
   });
 
   testWidgets('sell form shows available quantity for the selected holding', (
@@ -2265,19 +2366,26 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.text('실현손익'),
+      find.text('실현손익 자동 계산'),
       180,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    expect(find.text('실현손익'), findsOneWidget);
-    expect(find.text('자동 계산'), findsOneWidget);
+    expect(find.text('실현손익 자동 계산'), findsOneWidget);
+    expect(amountTextFieldFinder('실현손익 금액'), findsNothing);
     await tester.tap(find.text('직접 입력'));
     await tester.pumpAndSettle();
 
     await ensureTextFieldVisible(tester, '실현손익 금액');
     expect(find.widgetWithText(TextField, '실현손익 금액'), findsOneWidget);
     expect(find.text('결제 계좌'), findsNothing);
+
+    final reset = find.widgetWithText(TextButton, '자동 계산으로 되돌리기');
+    await tester.ensureVisible(reset);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(find.text('실현손익 자동 계산'), findsOneWidget);
+    expect(amountTextFieldFinder('실현손익 금액'), findsNothing);
   });
 
   testWidgets(
@@ -2316,7 +2424,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('투자 회고'), findsOneWidget);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final width in [360.0, 390.0, 430.0]) {
+        await tester.binding.setSurfaceSize(Size(width, 800));
+        await tester.pumpAndSettle();
+        expect(find.text('투자 회고'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.binding.setSurfaceSize(null);
+      await tester.pumpAndSettle();
       expect(find.text('오늘'), findsWidgets);
       expect(find.text('주간'), findsWidgets);
       expect(find.text('월간'), findsWidgets);

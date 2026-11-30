@@ -126,13 +126,16 @@ class _ChatRoomsState extends State<_ChatRooms> {
         actions: [
           IconButton(
             tooltip: '새 채팅',
-            icon: const ChatIcon(ChatGlyph.newChat),
+            icon: Icon(VisualSpec.icon.add, size: VisualSpec.icon.sizeDefault),
             onPressed: () => _select(null, null),
           ),
           Builder(
             builder: (context) => IconButton(
               tooltip: '채팅 목록',
-              icon: const ChatIcon(ChatGlyph.rooms),
+              icon: ChatIcon(
+                ChatGlyph.rooms,
+                size: VisualSpec.icon.sizeDefault,
+              ),
               onPressed: () {
                 FocusManager.instance.primaryFocus?.unfocus();
                 Scaffold.of(context).openEndDrawer();
@@ -271,7 +274,10 @@ class _ChatRoomsDrawerState extends State<ChatRoomsDrawer> {
               title: Text('채팅', style: Theme.of(context).textTheme.titleLarge),
               trailing: IconButton(
                 tooltip: '닫기',
-                icon: const Icon(Icons.close_rounded),
+                icon: Icon(
+                  VisualSpec.icon.close,
+                  size: VisualSpec.icon.sizeSmall,
+                ),
                 onPressed: () => Scaffold.of(context).closeEndDrawer(),
               ),
             ),
@@ -546,7 +552,10 @@ class MarketChatView extends StatelessWidget {
                             foregroundColor: colors.surface,
                           ),
                           tooltip: '질문 보내기',
-                          icon: const ChatIcon(ChatGlyph.send),
+                          icon: ChatIcon(
+                            ChatGlyph.send,
+                            size: VisualSpec.icon.sizeDefault,
+                          ),
                           onPressed: busy || value.text.trim().isEmpty
                               ? null
                               : onSend,
@@ -646,8 +655,10 @@ class _Exchange extends StatelessWidget {
               children: [
                 IconButton(
                   tooltip: '답변 복사',
-                  iconSize: 17,
-                  icon: const ChatIcon(ChatGlyph.copy),
+                  icon: ChatIcon(
+                    ChatGlyph.copy,
+                    size: VisualSpec.icon.sizeSmall,
+                  ),
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: answer));
                     if (context.mounted) {
@@ -659,8 +670,14 @@ class _Exchange extends StatelessWidget {
                 ),
                 if (sources.isNotEmpty)
                   TextButton.icon(
-                    icon: const ChatIcon(ChatGlyph.sources, size: 16),
+                    icon: ChatIcon(
+                      ChatGlyph.sources,
+                      size: VisualSpec.icon.sizeSmall,
+                    ),
                     label: Text('출처 ${sources.length}개'),
+                    style: TextButton.styleFrom(
+                      minimumSize: Size(0, VisualSpec.icon.minTapTarget),
+                    ),
                     onPressed: () => showModalBottomSheet<void>(
                       context: context,
                       useSafeArea: true,
@@ -750,7 +767,10 @@ class _ChatSource extends StatelessWidget {
       trailing: canOpen
           ? Semantics(
               label: '기사 열기',
-              child: const ChatIcon(ChatGlyph.externalLink),
+              child: Icon(
+                VisualSpec.icon.externalLink,
+                size: VisualSpec.icon.sizeSmall,
+              ),
             )
           : null,
       onTap: canOpen

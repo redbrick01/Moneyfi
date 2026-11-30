@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:moneyfy/design_system/spec.dart';
 
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/metrics/app_metric_tile.dart';
@@ -2283,7 +2284,7 @@ class _PortfolioDiagnosis {
         label: '위험',
         message: '포트폴리오 쏠림이나 낙폭을 먼저 점검해야 해요.',
         reason: '상위 자산 비중, 집중도, 기간 내 최대 낙폭 중 하나 이상이 높은 구간에 있어요.',
-        icon: Icons.warning_amber_rounded,
+        icon: VisualSpec.icon.danger,
         color: colors.negativeOn,
         background: colors.neutralSurfaceRaised,
       );
@@ -2294,7 +2295,7 @@ class _PortfolioDiagnosis {
         label: '주의',
         message: '상위 자산 비중이 높아 변동성에 취약할 수 있어요.',
         reason: '집중도와 낙폭 지표를 함께 보고, 목표 비중과 크게 벗어난 자산이 있는지 확인해 보세요.',
-        icon: Icons.report_problem_outlined,
+        icon: VisualSpec.icon.warning,
         color: colors.warningOn,
         background: colors.neutralSurfaceRaised,
       );
@@ -2305,7 +2306,7 @@ class _PortfolioDiagnosis {
         label: '주의',
         message: '목표 비중과 크게 벗어난 자산이 있어요.',
         reason: '전체 위험은 높지 않지만, 목표 대비 초과 또는 부족한 자산을 조정 후보로 점검할 수 있어요.',
-        icon: Icons.tune_rounded,
+        icon: VisualSpec.icon.warning,
         color: colors.warningOn,
         background: colors.neutralSurfaceRaised,
       );
@@ -2316,7 +2317,7 @@ class _PortfolioDiagnosis {
         label: '점검',
         message: '손실 자산이 전체 성과를 낮추고 있어요.',
         reason: '집중도 위험은 제한적이지만, 성과 기여도에서 손실 영향이 큰 자산을 확인해 보세요.',
-        icon: Icons.query_stats_rounded,
+        icon: VisualSpec.icon.info,
         color: colors.primary,
         background: colors.neutralSurfaceRaised,
       );
@@ -2406,7 +2407,7 @@ List<_AttentionItem> _buildAttentionItems(
       color: performanceColor,
     ),
     _AttentionItem(
-      icon: Icons.filter_3_rounded,
+      icon: VisualSpec.icon.pieChart,
       title: '상위 1개 비중',
       body: topOne >= 50
           ? '단일 자산 비중이 높아 포트폴리오 체감 변동이 커질 수 있어요.'

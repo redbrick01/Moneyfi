@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'app_icon.dart';
 
@@ -33,6 +34,37 @@ class AppIconButton extends StatelessWidget {
         icon,
         size: size ?? VisualSpec.icon.sizeDefault,
         color: color,
+      ),
+    );
+  }
+}
+
+class AppExpandIconButton extends StatelessWidget {
+  const AppExpandIconButton({
+    super.key,
+    required this.label,
+    required this.expanded,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool expanded;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      expanded: expanded,
+      label: '$label ${expanded ? '접기' : '펼치기'}',
+      child: IconButton(
+        alignment: const Alignment(0, -0.5),
+        padding: EdgeInsets.zero,
+        icon: AppIcon(
+          expanded ? AppIconName.expandLess : AppIconName.expandMore,
+          color: context.colors.neutralTextMuted,
+        ),
+        onPressed: onPressed,
       ),
     );
   }

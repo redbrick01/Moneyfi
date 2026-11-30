@@ -349,7 +349,10 @@ class _RedditPostSummaryToolbar extends StatelessWidget {
                   style: context.typography.body,
                   decoration: InputDecoration(
                     hintText: 'Reddit 요약 검색',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 24),
+                    prefixIcon: Icon(
+                      VisualSpec.icon.search,
+                      size: VisualSpec.icon.sizeSmall,
+                    ),
                     prefixIconConstraints: BoxConstraints(
                       minWidth: context.spacing.xl + context.spacing.sm,
                       minHeight: context.spacing.xxl,
@@ -359,7 +362,10 @@ class _RedditPostSummaryToolbar extends StatelessWidget {
                         : IconButton(
                             tooltip: '검색어 지우기',
                             onPressed: searchController.clear,
-                            icon: const Icon(Icons.close_rounded),
+                            icon: Icon(
+                              VisualSpec.icon.close,
+                              size: VisualSpec.icon.sizeSmall,
+                            ),
                           ),
                     suffixIconConstraints: BoxConstraints(
                       minWidth: context.spacing.xxl,
@@ -446,7 +452,7 @@ class _RedditPostFilterButton extends StatelessWidget {
         children: [
           OutlinedButton.icon(
             onPressed: onPressed,
-            icon: const Icon(Icons.tune_rounded, size: 20),
+            icon: Icon(VisualSpec.icon.filter, size: VisualSpec.icon.sizeSmall),
             label: const Text('필터'),
             style: OutlinedButton.styleFrom(
               minimumSize: Size(0, context.spacing.xxl),
@@ -801,13 +807,16 @@ class _DateFilterField extends StatelessWidget {
                 IconButton(
                   tooltip: '날짜 초기화',
                   onPressed: () => onChanged(null),
-                  icon: const Icon(Icons.close_rounded),
+                  icon: Icon(
+                    VisualSpec.icon.close,
+                    size: VisualSpec.icon.sizeSmall,
+                  ),
                 ),
                 SizedBox(width: context.spacing.xs),
               ],
               Icon(
-                Icons.expand_more_rounded,
-                size: VisualSpec.icon.sizeDefault,
+                VisualSpec.icon.expandMore,
+                size: VisualSpec.icon.sizeSmall,
                 color: context.colors.neutralTextMuted,
               ),
             ],

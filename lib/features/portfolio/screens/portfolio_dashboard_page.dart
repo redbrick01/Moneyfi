@@ -393,7 +393,7 @@ class _AssetSectionBasePlate extends StatelessWidget {
             ),
             menuPadding: EdgeInsets.symmetric(vertical: context.spacing.xs),
             constraints: const BoxConstraints(minWidth: 190),
-            icon: AppIcon(AppIconName.sort),
+            icon: AppIcon(AppIconName.sort, size: VisualSpec.icon.sizeSmall),
             itemBuilder: (context) => [
               PopupMenuItem<_AssetSortOption>(
                 enabled: false,
@@ -407,7 +407,7 @@ class _AssetSectionBasePlate extends StatelessWidget {
           ),
           SizedBox(width: context.spacing.xs),
           SizedBox(
-            height: 24,
+            height: VisualSpec.icon.sizeDefault,
             child: VerticalDivider(
               width: 1,
               thickness: 1,
@@ -421,6 +421,7 @@ class _AssetSectionBasePlate extends StatelessWidget {
             tooltip: '자산 추가',
             onPressed: onAddPressed,
             icon: AppIconName.add,
+            size: VisualSpec.icon.sizeSmall,
           ),
         ],
       ),
@@ -750,9 +751,12 @@ class _SummaryCardState extends State<_SummaryCard> {
                                         curve: Curves.easeOutCubic,
                                         alignment: Alignment.topCenter,
                                         child: AppInnerPanel(
-                                          padding: EdgeInsets.all(
-                                            context.cardPadding(),
-                                          ),
+                                          padding:
+                                              EdgeInsets.all(
+                                                context.cardPadding(),
+                                              ).copyWith(
+                                                bottom: context.spacing.xs / 2,
+                                              ),
                                           child: Column(
                                             children: [
                                               _SummaryValueRow(
@@ -804,7 +808,7 @@ class _SummaryCardState extends State<_SummaryCard> {
                                                                 .md,
                                                           ),
                                                           _SummaryValueRow(
-                                                            label: '전월 대비 수익',
+                                                            label: '전월 대비 증감',
                                                             valueText:
                                                                 monthlyDisplayValue,
                                                             valueColor: _signedDisplayColor(
@@ -831,7 +835,7 @@ class _SummaryCardState extends State<_SummaryCard> {
                                                                 .md,
                                                           ),
                                                           _SummaryValueRow(
-                                                            label: '전일 대비 수익',
+                                                            label: '전일 대비 증감',
                                                             valueText:
                                                                 dailyDisplayValue,
                                                             valueColor: _signedDisplayColor(
@@ -866,34 +870,44 @@ class _SummaryCardState extends State<_SummaryCard> {
                                                 height: context.spacing.sm,
                                               ),
                                               const AppDivider(inset: 0),
-                                              SizedBox(
-                                                height: context.spacing.sm,
-                                              ),
                                               Row(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.end,
                                                 children: [
-                                                  Text(
-                                                    latestUpdatedAt == null
-                                                        ? (widget.isRefreshing
-                                                              ? '업데이트 중…'
-                                                              : '-')
-                                                        : widget.isRefreshing
-                                                        ? '${_formatTimestamp(latestUpdatedAt)} · 업데이트 중…'
-                                                        : _formatTimestamp(
-                                                            latestUpdatedAt,
+                                                  const Spacer(),
+                                                  AppExpandIconButton(
+                                                    label: '총 자산 상세',
+                                                    expanded:
+                                                        _isSummaryDetailExpanded,
+                                                    onPressed: () {
+                                                      setState(() {
+                                                        _isSummaryDetailExpanded =
+                                                            !_isSummaryDetailExpanded;
+                                                      });
+                                                    },
+                                                  ),
+                                                  Expanded(
+                                                    child: Text(
+                                                      latestUpdatedAt == null
+                                                          ? (widget.isRefreshing
+                                                                ? '업데이트 중…'
+                                                                : '-')
+                                                          : widget.isRefreshing
+                                                          ? '${_formatTimestamp(latestUpdatedAt)} · 업데이트 중…'
+                                                          : _formatTimestamp(
+                                                              latestUpdatedAt,
+                                                            ),
+                                                      textAlign: TextAlign.end,
+                                                      style: context
+                                                          .typography
+                                                          .caption
+                                                          .copyWith(
+                                                            fontSize: context
+                                                                .fontSizes
+                                                                .s12,
+                                                            color: Theme.of(context)
+                                                                .colorScheme
+                                                                .onSurfaceVariant,
                                                           ),
-                                                    style: context
-                                                        .typography
-                                                        .caption
-                                                        .copyWith(
-                                                          fontSize: context
-                                                              .fontSizes
-                                                              .s12,
-                                                          color: Theme.of(context)
-                                                              .colorScheme
-                                                              .onSurfaceVariant,
-                                                        ),
+                                                    ),
                                                   ),
                                                 ],
                                               ),

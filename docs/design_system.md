@@ -172,6 +172,13 @@ Surface rules:
 | News and research | [Shared news and research cards](../lib/widgets) | Preserve wrapping for long Korean titles and body copy. |
 | Charts | [Chart spec](../lib/design_system/spec/visual_spec.dart) and [allocation legend](../lib/components/rows/allocation_legend_row.dart) | Tokenize recurring color and geometry. Per-chart axes, label placement, and data-dependent dimensions live with the feature. |
 
+## Icons
+
+- Use 20dp for toolbar and inline actions such as search, sort, add, edit, delete, and more. Use 24dp for bottom tabs and primary standalone controls, such as back and send. Keep interactive icon targets at least 48dp and give icon-only buttons an accessible name.
+- Use the same rounded glyph for both states of a bottom tab. Selection is shown through the foreground color and the background pill.
+- Use vertical chevrons for disclosure, a sort glyph for sorting, a right chevron for in-app details, and the outward arrow for external links. Reuse the shared glyph and pair state icons with text. Information uses an outlined circle, caution an outlined triangle, and danger a filled triangle.
+- Match custom chat actions to the same 20dp and 24dp sizes. The [icon sheet](design/moneyfy_icon_sheet.png) shows the relative sizes and glyphs.
+
 ## Platform Assets
 
 - Launcher and launch-screen assets belong to the platform that packages them. See the [iOS asset catalog](../ios/Runner/Assets.xcassets), [macOS asset catalog](../macos/Runner/Assets.xcassets), and [Android resources](../android/app/src/main/res).

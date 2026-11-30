@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/components/chips/delta_chip.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
+import 'package:moneyfy/components/icons/app_icon.dart';
+import 'package:moneyfy/components/icons/app_icon_button.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
@@ -250,9 +252,10 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      _CashTopActionButton(
+                      AppIconButton(
+                        tooltip: '뒤로',
                         onPressed: () => Navigator.of(context).maybePop(),
-                        icon: Icons.arrow_back_rounded,
+                        icon: AppIconName.back,
                       ),
                     ],
                   ),
@@ -291,9 +294,11 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                                 ),
                               ),
                             ),
-                            _CashTopActionButton(
+                            AppIconButton(
+                              tooltip: '현금 계좌 수정',
                               onPressed: () => _editHolding(holding),
-                              icon: Icons.edit_outlined,
+                              icon: AppIconName.edit,
+                              size: VisualSpec.icon.sizeSmall,
                             ),
                             SizedBox(
                               width:
@@ -311,9 +316,11 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                               width:
                                   context.spacing.xs + context.spacing.xs / 4,
                             ),
-                            _CashTopActionButton(
+                            AppIconButton(
+                              tooltip: '현금 계좌 삭제',
                               onPressed: () => _deleteHolding(holding),
-                              icon: Icons.delete_outline_rounded,
+                              icon: AppIconName.delete,
+                              size: VisualSpec.icon.sizeSmall,
                             ),
                           ],
                         ),
@@ -524,13 +531,11 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                   SizedBox(height: context.spacing.sectionGap),
                   _CashCardSection(
                     title: '메모',
-                    trailing: IconButton(
+                    trailing: AppIconButton(
+                      tooltip: '메모 수정',
                       onPressed: () => _editHolding(holding),
-                      icon: Icon(
-                        Icons.edit_outlined,
-                        size: VisualSpec.icon.sizeSmall,
-                      ),
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      icon: AppIconName.edit,
+                      size: VisualSpec.icon.sizeSmall,
                     ),
                     child: Text(
                       holding.note,
@@ -565,29 +570,6 @@ String _ledgerLineMeta(TransactionItem item) {
     'opening_cash' => '초기 잔고 라인',
     _ => '조정 라인',
   };
-}
-
-class _CashTopActionButton extends StatelessWidget {
-  const _CashTopActionButton({required this.onPressed, required this.icon});
-
-  final VoidCallback onPressed;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 40,
-      height: 40,
-      child: IconButton(
-        onPressed: onPressed,
-        padding: EdgeInsets.zero,
-        visualDensity: VisualDensity.compact,
-        iconSize: 20,
-        splashRadius: 20,
-        icon: Icon(icon),
-      ),
-    );
-  }
 }
 
 class _CashCardSection extends StatelessWidget {

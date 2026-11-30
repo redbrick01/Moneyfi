@@ -1516,7 +1516,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                   ? holdingOptions.isNotEmpty || _selectedMarketResult != null
                   : currentHolding != null),
           children: [
-            if (!widget.assetBuyMode && fixed == null)
+            if (!widget.assetBuyMode && fixed == null && !isDividendEntry)
               MoneyfyFormSection(
                 title: showsTypePicker ? '거래 설정' : null,
                 child: Column(
@@ -1843,24 +1843,24 @@ class _RealizedProfitInput extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '실현손익',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: context.colors.neutralTextMuted,
-              fontWeight: AppFontWeights.semibold,
-            ),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (manualField == null)
+                Text(
+                  '실현손익 자동 계산',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.colors.neutralTextMuted,
+                    fontWeight: AppFontWeights.semibold,
+                  ),
+                ),
+              TextButton(
+                onPressed: () => onModeChanged(manualField == null),
+                child: Text(manualField == null ? '직접 입력' : '자동 계산으로 되돌리기'),
+              ),
+            ],
           ),
-          SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
-          MoneyfyChoiceWrap<bool>(
-            options: const [false, true],
-            value: manualField != null,
-            labelBuilder: (value) => value ? '직접 입력' : '자동 계산',
-            onChanged: onModeChanged,
-          ),
-          if (manualField case final field?) ...[
-            SizedBox(height: context.spacing.sm),
-            field,
-          ],
+          ?manualField,
         ],
       ),
     );

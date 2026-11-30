@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart' show Icons;
 import 'package:flutter/widgets.dart' show IconData;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:moneyfy/db/transaction_event_name.dart';
 import 'package:moneyfy/features/analysis/services/investment_review/daily_investment_review_models.dart';
+import 'package:moneyfy/features/portfolio/models/asset_group_icon.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/utils/number_formatters.dart';
@@ -3076,7 +3076,7 @@ class AppDatabase extends _$AppDatabase {
         change: visibleAssetHoldings.isEmpty
             ? assetRow.change
             : _formatPercent(profitRate),
-        icon: _materialIconFromCodePoint(assetRow.iconCodePoint),
+        icon: AssetGroupIcon.fromCodePoint(assetRow.iconCodePoint).icon,
         quantityLabel: assetRow.quantityLabel,
         quantityValue: visibleAssetHoldings.isEmpty
             ? assetRow.quantityValue
@@ -3241,7 +3241,7 @@ class AppDatabase extends _$AppDatabase {
           currencyCode: Value(currencyCode),
           value: value,
           change: change,
-          iconCodePoint: icon.codePoint,
+          iconCodePoint: AssetGroupIcon.codePointForStorage(icon),
           quantityLabel: quantityLabel,
           quantityValue: quantityValue,
           averageLabel: averageLabel,
@@ -3262,7 +3262,7 @@ class AppDatabase extends _$AppDatabase {
     return insertedId;
   }
 
-  Future<void> updateAssetItem(AssetItem item) async {
+  Future<void> updateAssetItem(AssetItem item, {bool updateIcon = true}) async {
     if (item.id == null) return;
 
     await (update(assets)..where((table) => table.id.equals(item.id!))).write(
@@ -3276,7 +3276,9 @@ class AppDatabase extends _$AppDatabase {
         currencyCode: Value(item.currencyCode),
         value: Value(item.value),
         change: Value(item.change),
-        iconCodePoint: Value(item.icon.codePoint),
+        iconCodePoint: updateIcon
+            ? Value(AssetGroupIcon.codePointForStorage(item.icon))
+            : const Value.absent(),
         quantityLabel: Value(item.quantityLabel),
         quantityValue: Value(item.quantityValue),
         averageLabel: Value(item.averageLabel),
