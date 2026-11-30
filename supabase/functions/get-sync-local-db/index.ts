@@ -69,8 +69,6 @@ Deno.serve(async (req) => {
       assetsResult,
       holdingsResult,
       cashAccountsResult,
-      transactionEventsResult,
-      transactionLinesResult,
     ] = await Promise.all([
       loadSyncRows(supabase, "assets", userId, () => supabase
         .from("assets")
@@ -101,6 +99,10 @@ Deno.serve(async (req) => {
         .is("deleted_at", null)
         .order("sort_order", { ascending: true })
         .order("id", { ascending: true })),
+    ]);
+
+    // Keep the two ledger scans from competing with the three portfolio reads.
+    const [transactionEventsResult, transactionLinesResult] = await Promise.all([
       loadSyncRows(supabase, "transaction_events", userId, () => supabase
         .from("transaction_events")
         .select(

@@ -400,10 +400,9 @@ async function validatePayloadRelationsBeforeMutation(
     incomingRows: JsonRow[],
     referencedClientIds: string[],
   ): Promise<Set<string>> {
-    const incomingClientIds = compactClientIds(incomingRows);
-    const requestedClientIds = [
-      ...new Set([...incomingClientIds, ...referencedClientIds]),
-    ];
+    const incomingClientIds = new Set(compactClientIds(incomingRows));
+    const requestedClientIds = [...new Set(referencedClientIds)]
+      .filter((id) => !incomingClientIds.has(id));
     const existing = await loadIdMap(
       adminClient,
       table,
@@ -943,34 +942,11 @@ Deno.serve(async (req) => {
     acceptedClientIds.assets = assetUpsert.acceptedClientIds;
     conflicts.push(...assetUpsert.conflicts);
 
-    const referencedAssetClientIds = new Set<string>(
-      compactClientIds(assetRows),
-    );
-    for (
-      const clientId of collectReferencedClientIds(
-        rawHoldingRows,
-        "asset_client_id",
-      )
-    ) {
-      referencedAssetClientIds.add(clientId);
-    }
-    for (
-      const clientId of collectReferencedClientIds(
-        rawCashAccountRows,
-        "asset_client_id",
-      )
-    ) {
-      referencedAssetClientIds.add(clientId);
-    }
-    for (
-      const clientId of collectReferencedClientIds(
-        rawTransactionLineRows,
-        "asset_client_id",
-      )
-    ) {
-      referencedAssetClientIds.add(clientId);
-    }
-
+    // Only holdings and cash accounts need server asset IDs attached here.
+    const referencedAssetClientIds = new Set([
+      ...collectReferencedClientIds(rawHoldingRows, "asset_client_id"),
+      ...collectReferencedClientIds(rawCashAccountRows, "asset_client_id"),
+    ]);
     const assetIdMap = await loadIdMap(
       adminClient,
       "assets",
@@ -1095,16 +1071,22 @@ Deno.serve(async (req) => {
       userId,
     );
 
-    const { data: ledgerResultData, error: ledgerError } = await adminClient.rpc(
-      "sync_portfolio_state_atomic",
-      {
-        p_user_id: userId,
-        p_holdings: holdingPreserveResult.rows,
-        p_cash_accounts: cashAccountRows,
-        p_events: transactionEventRows,
-        p_lines: rawTransactionLineRows,
-      },
-    );
+    // Asset-only and snapshot-note syncs have no portfolio state to commit.
+    const hasPortfolioChanges = holdingPreserveResult.rows.length > 0 ||
+      cashAccountRows.length > 0 || transactionEventRows.length > 0 ||
+      rawTransactionLineRows.length > 0;
+    const { data: ledgerResultData, error: ledgerError } = hasPortfolioChanges
+      ? await adminClient.rpc(
+        "sync_portfolio_state_atomic",
+        {
+          p_user_id: userId,
+          p_holdings: holdingPreserveResult.rows,
+          p_cash_accounts: cashAccountRows,
+          p_events: transactionEventRows,
+          p_lines: rawTransactionLineRows,
+        },
+      )
+      : { data: { ok: true }, error: null };
     if (ledgerError) {
       const status = ledgerError.code === "22023" || ledgerError.code === "23503"
         ? 422

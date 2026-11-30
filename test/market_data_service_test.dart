@@ -12,6 +12,83 @@ import 'package:moneyfy/features/analysis/services/benchmark_price_service.dart'
 import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 
 void main() {
+  test(
+    'automatic price reads share each slot and manual reads bypass it',
+    () async {
+      var now = DateTime.utc(2026, 11, 30, 0, 1);
+      final cache = StoredPriceReads(now: () => now);
+      var requests = 0;
+      Future<List<Map<String, dynamic>>> read({bool automatic = true}) =>
+          cache.read(
+            'owner',
+            allowCached: automatic,
+            fetch: () async => [
+              {'version': ++requests},
+            ],
+          );
+
+      for (var minute = 1; minute <= 4; minute++) {
+        now = DateTime.utc(2026, 11, 30, 0, minute);
+        expect((await read()).single['version'], 1);
+      }
+      expect((await read(automatic: false)).single['version'], 2);
+      expect((await read()).single['version'], 2);
+      now = DateTime.utc(2026, 11, 30, 0, 5);
+      expect((await read()).single['version'], 3);
+      cache.clear();
+      expect((await read()).single['version'], 4);
+    },
+  );
+
+  test(
+    'overlapping price reads stay with their owner and failures can retry',
+    () async {
+      final cache = StoredPriceReads(now: () => DateTime.utc(2026));
+      final pending = Completer<List<Map<String, dynamic>>>();
+      final first = cache.read(
+        'A',
+        allowCached: true,
+        fetch: () => pending.future,
+      );
+      final joined = cache.read(
+        'A',
+        allowCached: false,
+        fetch: () => throw StateError('duplicate'),
+      );
+      final b = await cache.read(
+        'B',
+        allowCached: true,
+        fetch: () async => [
+          {'owner': 'B'},
+        ],
+      );
+      pending.complete([
+        {'owner': 'A'},
+      ]);
+      expect(await first, await joined);
+      expect(
+        await cache.read(
+          'B',
+          allowCached: true,
+          fetch: () => throw StateError('duplicate'),
+        ),
+        b,
+      );
+      await expectLater(
+        cache.read(
+          'B',
+          allowCached: false,
+          fetch: () async => throw StateError('failed'),
+        ),
+        throwsStateError,
+      );
+      expect(
+        await cache.read('B', allowCached: true, fetch: () async => []),
+        isEmpty,
+      );
+    },
+  );
+
   HoldingItem holding({
     required String assetType,
     required String symbol,

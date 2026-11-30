@@ -11,8 +11,9 @@ function fixture(
     global: {
       fetch: async (input, init) => {
         const url = new URL(String(input));
-        requests.push(`${init?.method} ${url.pathname.split("/").pop()}`);
-        if (init?.method === "PATCH") {
+        const method = init && "method" in init ? init.method : "GET";
+        requests.push(`${method} ${url.pathname.split("/").pop()}`);
+        if (method === "PATCH") {
           equal(url.searchParams.get("user_id"), "eq.owner");
           equal(url.searchParams.get("id"), "eq.7");
           equal(url.searchParams.get("client_id"), "is.null");

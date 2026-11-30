@@ -239,7 +239,7 @@ class _AppShellPageState extends State<AppShellPage>
 
     _isPolling = true;
     try {
-      await MarketDataService.instance.refreshAllMarketData();
+      await MarketDataService.instance.refreshAllMarketData(automatic: true);
       await _syncDisplayCurrencySettings();
       if (!mounted) return;
       setState(() {
