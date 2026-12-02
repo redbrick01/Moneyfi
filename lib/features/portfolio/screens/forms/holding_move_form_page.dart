@@ -49,7 +49,7 @@ class _HoldingMoveFormPageState extends State<HoldingMoveFormPage> {
 
   Future<void> _loadAssets({bool reviewAgain = false}) async {
     try {
-      final groups = await _database.fetchAssets();
+      final groups = await _database.fetchAssetsForTrading();
       if (!mounted) return;
       final source = groups
           .where((group) => group.id == _source.assetId)

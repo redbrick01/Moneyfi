@@ -1216,7 +1216,7 @@ Future<_InvestmentPerformanceReport> _loadInvestmentPerformanceReport(
   Future<double?> Function(HoldingItem, DateTime)? historicalClose,
 }) async {
   final db = database ?? AppDatabase.instance;
-  final assets = loadedAssets ?? await db.fetchAssets();
+  final assets = loadedAssets ?? await db.fetchAssets(includeClosed: true);
   final ledgerPerformanceByHoldingId = await db
       .fetchLedgerHoldingPerformanceByHoldingId(from: range.from, to: range.to);
   final ledgerPortfolioPerformanceByCurrency = await db
@@ -1240,7 +1240,10 @@ Future<_InvestmentPerformanceReport> _loadInvestmentPerformanceReport(
       : const <String, double>{};
 
   final holdings = assets
-      .where((asset) => !asset.isHidden && asset.assetType != '현금')
+      .where(
+        (asset) =>
+            (asset.isClosed || !asset.isHidden) && asset.assetType != '현금',
+      )
       .expand((asset) => asset.holdings)
       .where(
         (holding) =>
@@ -1422,7 +1425,7 @@ Future<List<DailyPortfolioSnapshot>> loadInvestmentPeriodSnapshots(
         : _dateKey(DateTime(from.year, from.month, from.day - 1)),
     to: to,
   );
-  final currentAssets = assets ?? await db.fetchAssets();
+  final currentAssets = assets ?? await db.fetchAssets(includeClosed: true);
   if (!_hasHiddenAssets(currentAssets)) return snapshots;
   final visibility = SnapshotVisibility(currentAssets);
   final result = <DailyPortfolioSnapshot>[];
@@ -1471,7 +1474,8 @@ Future<List<DailyPortfolioSnapshot>> loadInvestmentPeriodSnapshots(
 
 bool _hasHiddenAssets(List<AssetItem> assets) => assets.any(
   (asset) =>
-      asset.isHidden || asset.holdings.any((holding) => holding.isHidden),
+      !asset.isClosed &&
+      (asset.isHidden || asset.holdings.any((holding) => holding.isHidden)),
 );
 
 Map<int, List<T>> _bySnapshot<T>(List<T> rows, int Function(T) id) {

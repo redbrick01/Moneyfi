@@ -139,6 +139,7 @@ extension HoldingMoveReversals on AppDatabase {
       throw StateError('원래 이동의 출발지와 목적지를 확인할 수 없습니다.');
     }
 
+    await _requireActiveAssets([fromId, toId]);
     final groups =
         await (select(assets)..where(
               (row) => row.id.isIn([fromId, toId]) & row.deletedAt.isNull(),

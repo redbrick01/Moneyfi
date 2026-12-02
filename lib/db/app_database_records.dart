@@ -445,8 +445,9 @@ String _visibleLedgerLineWhereClause({
             AND (
               $cashAccountAlias.id IS NULL
               OR $cashAccountAlias.hidden = 0
+              OR $assetAlias.closed_at IS NOT NULL
             )
-            AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0)
+            AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0 OR $assetAlias.closed_at IS NOT NULL)
           )
         '''
       : '';
@@ -464,13 +465,13 @@ String _visibleLedgerLineWhereClause({
         AND (
           (
             $lineAlias.holding_id IS NOT NULL
-            AND ($holdingAlias.id IS NULL OR $holdingAlias.hidden = 0)
-            AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0)
+            AND ($holdingAlias.id IS NULL OR $holdingAlias.hidden = 0 OR $assetAlias.closed_at IS NOT NULL)
+            AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0 OR $assetAlias.closed_at IS NOT NULL)
           )
           OR (
             $lineAlias.holding_id IS NULL
             AND ${includeCashAccounts ? '$lineAlias.cash_account_id IS NULL AND ' : ''}$lineAlias.asset_id IS NOT NULL
-            AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0)
+            AND ($assetAlias.id IS NULL OR $assetAlias.hidden = 0 OR $assetAlias.closed_at IS NOT NULL)
           )
           $cashAccountMatch
           $unlinkedMatch

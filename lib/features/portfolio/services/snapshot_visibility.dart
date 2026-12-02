@@ -68,6 +68,7 @@ class SnapshotVisibility {
     String? symbol,
     String? currencyCode,
   }) {
+    if (asset?.isClosed == true) return false;
     if (clientId != null && clientId.isNotEmpty) {
       return _holdingsByClientId[(cash, clientId)]?.isHidden ?? false;
     }
@@ -97,7 +98,7 @@ class SnapshotVisibility {
 
   bool includesTransaction(SnapshotTransactionRecord row) {
     final asset = _asset(row.assetId, null, row.assetTitle);
-    return asset?.isHidden != true &&
+    return (asset?.isClosed == true || asset?.isHidden != true) &&
         !_childIsHidden(
           asset,
           id: row.holdingId,
@@ -109,7 +110,7 @@ class SnapshotVisibility {
 
   bool includesCashTransaction(SnapshotCashTransactionRecord row) {
     final asset = _asset(row.assetId, null, row.assetTitle);
-    return asset?.isHidden != true &&
+    return (asset?.isClosed == true || asset?.isHidden != true) &&
         !_childIsHidden(
           asset,
           id: _cashHoldingId(row.cashAccountId),
@@ -159,7 +160,7 @@ class SnapshotVisibility {
     final result = <SnapshotDisplayItem>[];
     for (final item in items) {
       final asset = _asset(item.assetId, item.assetClientId, item.assetTitle);
-      if (asset?.isHidden == true) continue;
+      if (asset?.isHidden == true && asset?.isClosed != true) continue;
 
       final key = _assetKey(item.assetId, item.assetClientId, item.assetTitle);
       final relatedHoldings = holdingsByAsset[key] ?? const [];
@@ -215,6 +216,7 @@ class SnapshotVisibility {
       result.add(
         SnapshotDisplayItem(
           hasVisibleTotal:
+              asset?.isClosed == true ||
               asset?.holdings.any((h) => h.isHidden) != true ||
               (relatedHoldings.length + relatedCash.length >=
                       item.holdingCount &&

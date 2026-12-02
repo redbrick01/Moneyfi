@@ -533,6 +533,71 @@ void main() {
     expect(find.text('표시 0건 · 조건 일치 0건'), findsOneWidget);
   });
 
+  testWidgets(
+    'a closed asset keeps readable transactions and cannot add trades',
+    (tester) async {
+      const record = TransactionItem(
+        id: 1,
+        date: '2026-11-03',
+        type: '매도',
+        name: '종료 전 기록',
+        amount: '1000',
+        quantity: '1',
+        ledgerEventId: 1,
+      );
+      final asset = AssetItem(
+        id: 1,
+        assetType: '주식',
+        title: '종료된 자산',
+        alias: '',
+        isHidden: true,
+        closedAt: DateTime.utc(2026, 12, 2),
+        value: '0',
+        change: '',
+        icon: Icons.wallet,
+        quantityLabel: '',
+        quantityValue: '',
+        averageLabel: '',
+        averageValue: '',
+        note: '',
+        holdings: const [
+          HoldingItem(
+            id: 1,
+            assetId: 1,
+            isHidden: true,
+            name: '종료된 종목',
+            symbol: '',
+            quantity: 0,
+            averagePrice: 0,
+            currentPrice: 1000,
+            note: '',
+            transactions: [record],
+          ),
+        ],
+        transactions: const [],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: TransactionsPage(assetsFutureForTesting: Future.value([asset])),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('종료된 종목'), findsOneWidget);
+      final row = tester.widget<TransactionHistoryRow>(
+        find.byType(TransactionHistoryRow),
+      );
+      expect(row.onEdit, isNull);
+      expect(row.onDelete, isNull);
+      final addButton = tester.widget<IconButton>(
+        find.byWidgetPredicate(
+          (widget) => widget is IconButton && widget.tooltip == '거래 추가',
+        ),
+      );
+      expect(addButton.onPressed, isNull);
+    },
+  );
+
   testWidgets('transactions filter and search cash distributions by source', (
     tester,
   ) async {

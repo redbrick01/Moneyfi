@@ -178,7 +178,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
   Future<List<AssetItem>> _loadAssets() async {
     final assets =
         await (widget.assetsFutureForTesting ??
-            AppDatabase.instance.fetchAssets());
+            AppDatabase.instance.fetchAssetsForTrading());
     final item = widget.item;
     final eventId = item?.ledgerEventId;
     if (eventId != null && item!.includeInCalculations) {
@@ -415,7 +415,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       final fixed = widget.fixedInstrument != null;
       final displayedAssets = await _assetsFuture;
       final assets = fixed
-          ? await AppDatabase.instance.fetchAssets()
+          ? await AppDatabase.instance.fetchAssetsForTrading()
           : displayedAssets;
       if (fixed && widget.holdingId == null) {
         final displayed = _assetForMarketResult(
@@ -1592,7 +1592,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                                   mounted) {
                                 setState(
                                   () => _assetsFuture = AppDatabase.instance
-                                      .fetchAssets(),
+                                      .fetchAssetsForTrading(),
                                 );
                               }
                             },

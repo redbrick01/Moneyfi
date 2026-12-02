@@ -266,7 +266,17 @@ void main() {
         '테스트 종목 · 미국주식 → 장기투자',
       );
 
-      await db.deleteAssetItem(source);
+      final sourceHistory = await db.fetchAssetHistory(source);
+      expect(
+        sourceHistory.map((item) => item.type),
+        containsAll(['매수', '매도', '배당']),
+      );
+      await expectLater(db.deleteAssetItem(source), throwsStateError);
+      // A legacy device could already have deleted the source before this rule.
+      await db.customStatement(
+        'UPDATE assets SET deleted_at = ?, dirty = 1 WHERE id = ?',
+        [DateTime.now().toIso8601String(), source],
+      );
       final afterDeletion = (await db.fetchHoldingById(holdingId))!;
       expect(
         afterDeletion.transactions.map((item) => item.type),

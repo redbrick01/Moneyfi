@@ -4990,52 +4990,164 @@ void main() {
     },
   );
 
-  test('display snapshots keep deleted historical asset groups', () async {
-    final stockAssetId = await createAsset('주식');
-    final coinAssetId = await createAsset('코인');
-
-    await db.importRemotePortfolioSnapshots([
-      {
-        'snapshot_date': '2026-05-21',
-        'total_purchase_amount': 700,
-        'total_valuation_amount': 840,
-        'profit_amount': 140,
-        'profit_rate': 20,
-        'items': [
-          {
-            'asset_id': stockAssetId,
-            'asset_title': '주식',
-            'total_purchase_amount': 300,
-            'total_valuation_amount': 360,
-            'profit_amount': 60,
-            'profit_rate': 20,
-            'holding_count': 2,
-          },
-          {
-            'asset_id': coinAssetId,
-            'asset_title': '코인',
-            'total_purchase_amount': 400,
-            'total_valuation_amount': 480,
-            'profit_amount': 80,
-            'profit_rate': 20,
-            'holding_count': 3,
-          },
-        ],
-        'holding_items': const [],
-      },
-    ]);
-    await db.deleteAssetItem(coinAssetId);
-
-    final items = await db.fetchDisplayPortfolioSnapshotItemsByDates([
-      '2026-05-21',
-    ]);
-
-    expect(items.map((item) => item.assetTitle).toSet(), {'주식', '코인'});
-    expect(
-      items.singleWhere((item) => item.assetTitle == '코인').totalValuationAmount,
-      480,
+  test('closed asset keeps its ledger history and can be reused', () async {
+    final assetId = await createAsset('현금');
+    final accountId = await db.createCashAccount(
+      assetId: assetId,
+      currencyCode: 'USD',
+      name: '달러 예수금',
+      note: '',
     );
+    Future<void> cashFlow(String type, String amount) => db.createTransaction(
+      assetId: assetId,
+      holdingId: accountId,
+      date: '2026-05-21',
+      type: type,
+      name: type,
+      amount: amount,
+      quantity: '',
+    );
+    Future<void> close({bool pending = false}) => db.setAssetClosed(
+      assetId,
+      closed: true,
+      awaitRemoteConfirmation: pending,
+    );
+
+    await cashFlow('입금', '50');
+    await db.updateHoldingHidden(accountId, true);
+    await expectLater(
+      close(),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('달러 예수금 50.0 USD'),
+        ),
+      ),
+    );
+    await cashFlow('출금', '50');
+    final saved = (await findHolding(accountId)).transactions;
+    final stableId = (await db.fetchAssetById(assetId))!.clientId!;
+    final payload = await db.buildDirtySyncPayload();
+
+    await close(pending: true);
+    expect(await db.fetchAssetsForTrading(), isEmpty);
+    expect((await db.fetchAssetById(assetId))!.pendingClosed, isTrue);
+    await expectLater(cashFlow('입금', '1'), throwsStateError);
+    final requestedAt = '2026-12-02T01:00:00Z';
+    await db.completeAssetClosure(
+      stableId,
+      requestedClosed: true,
+      closedAt: requestedAt,
+    );
+    expect(await db.fetchAssets(), isEmpty);
+    final closed = (await db.fetchAssetByClientId(
+      stableId,
+      includeClosed: true,
+    ))!;
+    expect(closed.isClosed, isTrue);
+    expect(
+      closed.holdings.single.transactions.map((item) => item.id),
+      saved.map((item) => item.id),
+    );
+    await expectLater(
+      db.deleteLedgerTransactionItem(saved.first),
+      throwsStateError,
+    );
+    await expectLater(db.deleteAssetItem(assetId), throwsStateError);
+
+    // A clean installation restores the closed state and ledger by stable ID.
+    await db.replaceLocalSyncData({
+      ...payload,
+      'assets': [
+        for (final row
+            in (payload['assets'] as List).cast<Map<String, Object?>>())
+          {...row, 'closed_at': requestedAt},
+      ],
+    });
+    final restored = (await db.fetchAssetByClientId(
+      stableId,
+      includeClosed: true,
+    ))!;
+    expect(restored.isClosed, isTrue);
+    expect(
+      restored.holdings.single.transactions.map((item) => (item.type, item.amount)),
+      unorderedEquals(saved.map((item) => (item.type, item.amount))),
+    );
+    await db.setAssetClosed(
+      restored.id!,
+      closed: false,
+      awaitRemoteConfirmation: false,
+    );
+    final reopened = (await db.fetchAssetByClientId(stableId))!;
+    expect(reopened.holdings.single.quantity, 0);
+    expect(reopened.holdings.single.transactions, hasLength(2));
   });
+
+  test('a never-used empty asset can still be deleted', () async {
+    final assetId = await createAsset('기타');
+    expect(await db.canDeleteEmptyAsset(assetId), isTrue);
+    await db.deleteAssetItem(assetId);
+    expect(await db.fetchAssetById(assetId, includeClosed: true), isNull);
+  });
+
+  test(
+    'asset closure preserves captured historical groups and rejects deletion',
+    () async {
+      final stockAssetId = await createAsset('주식');
+      final coinAssetId = await createAsset('코인');
+
+      await db.importRemotePortfolioSnapshots([
+        {
+          'snapshot_date': '2026-05-21',
+          'total_purchase_amount': 700,
+          'total_valuation_amount': 840,
+          'profit_amount': 140,
+          'profit_rate': 20,
+          'items': [
+            {
+              'asset_id': stockAssetId,
+              'asset_title': '주식',
+              'total_purchase_amount': 300,
+              'total_valuation_amount': 360,
+              'profit_amount': 60,
+              'profit_rate': 20,
+              'holding_count': 2,
+            },
+            {
+              'asset_id': coinAssetId,
+              'asset_title': '코인',
+              'total_purchase_amount': 400,
+              'total_valuation_amount': 480,
+              'profit_amount': 80,
+              'profit_rate': 20,
+              'holding_count': 3,
+            },
+          ],
+          'holding_items': const [],
+        },
+      ]);
+      await expectLater(db.deleteAssetItem(coinAssetId), throwsStateError);
+      await db.setAssetClosed(
+        coinAssetId,
+        closed: true,
+        awaitRemoteConfirmation: false,
+      );
+      expect((await db.fetchAssets()).map((asset) => asset.title), ['주식']);
+
+      final items = await db.fetchDisplayPortfolioSnapshotItemsByDates([
+        '2026-05-21',
+      ]);
+
+      expect(items.map((item) => item.assetTitle).toSet(), {'주식', '코인'});
+      expect(
+        items
+            .singleWhere((item) => item.assetTitle == '코인')
+            .totalValuationAmount,
+        480,
+      );
+    },
+  );
 
   test(
     'snapshot restore opening ledger rows are hidden from transaction views',

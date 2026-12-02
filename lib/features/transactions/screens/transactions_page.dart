@@ -90,10 +90,15 @@ class _TransactionsPageState extends State<TransactionsPage> {
   Future<_TransactionsPageData> _loadPageData() async {
     final assets =
         await (widget.assetsFutureForTesting ??
-            AppDatabase.instance.fetchAssets());
+            AppDatabase.instance.fetchAssets(includeClosed: true));
     final accounts = <_TransactionAccountOption>[];
     final rawRows = <_TransactionEntry>[];
     final hiddenInvestmentEventIds = <int>{};
+    final lockedAssetIds = {
+      for (final asset in assets)
+        if (asset.isClosed || asset.pendingClosed == true) asset.id,
+    };
+    final lockedEventIds = <int>{};
 
     for (final asset in assets) {
       for (final holding in asset.holdings) {
@@ -112,9 +117,18 @@ class _TransactionsPageState extends State<TransactionsPage> {
           currencyCode: holding.currencyCode,
           exchangeRate: holding.exchangeRate,
         );
-        accounts.add(account);
+        if (!lockedAssetIds.contains(asset.id)) accounts.add(account);
+        for (final transaction in holding.transactions) {
+          final eventId = transaction.ledgerEventId;
+          if (eventId != null &&
+              (lockedAssetIds.contains(asset.id) ||
+                  (transaction.assetId != null &&
+                      lockedAssetIds.contains(transaction.assetId)))) {
+            lockedEventIds.add(eventId);
+          }
+        }
 
-        if (asset.isHidden || holding.isHidden) {
+        if (!asset.isClosed && (asset.isHidden || holding.isHidden)) {
           if (!account.isCash) {
             hiddenInvestmentEventIds.addAll(
               holding.transactions
@@ -133,6 +147,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
               currencyCode: holding.currencyCode,
               exchangeRate: holding.exchangeRate,
               originalIndex: index,
+              isReadOnly:
+                  lockedAssetIds.contains(asset.id) ||
+                  (holding.transactions[index].assetId != null &&
+                      lockedAssetIds.contains(
+                        holding.transactions[index].assetId,
+                      )),
             ),
           );
         }
@@ -145,7 +165,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
           entry.account.isCash &&
           hiddenInvestmentEventIds.contains(entry.transaction.ledgerEventId),
     );
-    final rows = _groupEntriesByLedgerEvent(rawRows);
+    final rows = _groupEntriesByLedgerEvent(
+      rawRows,
+      lockedEventIds: lockedEventIds,
+    );
     rows.sort(_compareTransactionEntries);
     return _TransactionsPageData(
       entries: List.unmodifiable(rows),
@@ -575,7 +598,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
           onTap: () =>
               _openTransactionForm(entry.account, item: entry.transaction),
           onDelete: () => _deleteTransaction(entry),
-          onReverse: entry.transaction.canReverseMove
+          onReverse: !entry.isReadOnly && entry.transaction.canReverseMove
               ? () async {
                   if (await showHoldingMoveReturn(context, entry.transaction) && mounted) {
                     final nextPage = _loadPageData();
@@ -1291,6 +1314,7 @@ class _TransactionEntryRow extends StatelessWidget {
       if (transaction.isHoldingMove && (transaction.quantityValue ?? 0) > 0)
         '수량 ${transaction.quantity}',
       if (transaction.moveReversed) '취소됨',
+      if (entry.isReadOnly) '사용 종료',
       if (transferRoute == null && !transaction.isHoldingMove)
         transaction.assetTitle ?? entry.account.subtitle,
       if (!transaction.includeInCalculations) '기록전용',
@@ -1314,7 +1338,7 @@ class _TransactionEntryRow extends StatelessWidget {
       isTrade: !entry.account.isCash && isTransactionHistoryTrade(transaction),
       showColumns: showColumns,
       groupTag: _TransactionsPageState._kSlidableGroupTag,
-      onEdit: transaction.isHoldingMove ? null : onTap,
+      onEdit: transaction.isHoldingMove || entry.isReadOnly ? null : onTap,
       onReverse: onReverse,
       onOpenOriginal: transaction.relatedMoveClientId == null ? null :
           () => showOriginalHoldingMove(context, transaction.relatedMoveClientId!),
@@ -1327,7 +1351,7 @@ class _TransactionEntryRow extends StatelessWidget {
               focusHistory: true,
               ),
             ),
-      onDelete: transaction.isHoldingMove ? null : onDelete,
+      onDelete: transaction.isHoldingMove || entry.isReadOnly ? null : onDelete,
     );
   }
 }
@@ -1518,6 +1542,7 @@ class _TransactionEntry {
     required this.exchangeRate,
     required this.originalIndex,
     this.relatedAccounts = const <_TransactionAccountOption>[],
+    this.isReadOnly = false,
     this.transferDestination,
   });
 
@@ -1527,6 +1552,7 @@ class _TransactionEntry {
   final double exchangeRate;
   final int originalIndex;
   final List<_TransactionAccountOption> relatedAccounts;
+  final bool isReadOnly;
   final _TransactionAccountOption? transferDestination;
 
   Object get entryKey =>
@@ -1618,8 +1644,9 @@ class _TransactionAccountOption {
 }
 
 List<_TransactionEntry> _groupEntriesByLedgerEvent(
-  List<_TransactionEntry> entries,
-) {
+  List<_TransactionEntry> entries, {
+  Set<int> lockedEventIds = const {},
+}) {
   final ungrouped = <_TransactionEntry>[];
   final byEvent = <int, List<_TransactionEntry>>{};
 
@@ -1634,11 +1661,18 @@ List<_TransactionEntry> _groupEntriesByLedgerEvent(
 
   return [
     ...ungrouped,
-    for (final group in byEvent.values) _representativeEventEntry(group),
+    for (final event in byEvent.entries)
+      _representativeEventEntry(
+        event.value,
+        isReadOnly: lockedEventIds.contains(event.key),
+      ),
   ];
 }
 
-_TransactionEntry _representativeEventEntry(List<_TransactionEntry> group) {
+_TransactionEntry _representativeEventEntry(
+  List<_TransactionEntry> group, {
+  required bool isReadOnly,
+}) {
   final sorted = group.toList(growable: false)
     ..sort(_compareRepresentativeEntries);
   final representative = sorted.first;
@@ -1649,6 +1683,7 @@ _TransactionEntry _representativeEventEntry(List<_TransactionEntry> group) {
     exchangeRate: representative.exchangeRate,
     originalIndex: representative.originalIndex,
     relatedAccounts: _uniqueEventAccounts(representative, group),
+    isReadOnly: isReadOnly || group.any((entry) => entry.isReadOnly),
     transferDestination: group
         .where((entry) => entry.transaction.ledgerAction == 'transfer_in')
         .map((entry) => entry.account)

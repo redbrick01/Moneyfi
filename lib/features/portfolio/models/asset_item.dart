@@ -389,6 +389,8 @@ class AssetItem {
     required this.title,
     required this.alias,
     this.isHidden = false,
+    this.closedAt,
+    this.pendingClosed,
     this.currencyCode = 'KRW',
     required this.value,
     required this.change,
@@ -408,6 +410,10 @@ class AssetItem {
   final String title;
   final String alias;
   final bool isHidden;
+  final DateTime? closedAt;
+  final bool? pendingClosed;
+
+  bool get isClosed => closedAt != null;
   final String currencyCode;
   final String value;
   final String change;

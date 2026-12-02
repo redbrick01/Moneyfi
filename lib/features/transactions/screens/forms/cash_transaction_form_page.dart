@@ -479,7 +479,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
       }
     }
     final assets = widget.assetsFutureForTesting == null
-        ? await AppDatabase.instance.fetchAssets()
+        ? await AppDatabase.instance.fetchAssetsForTrading()
         : await widget.assetsFutureForTesting!;
     final options = assets
         .expand(

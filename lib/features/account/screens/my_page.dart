@@ -21,15 +21,22 @@ import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/features/auth/services/app_data_lifecycle_service.dart';
 import 'package:moneyfy/features/analysis/services/gpt_db_summary_builder.dart';
 import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
+import 'package:moneyfy/features/portfolio/screens/closed_assets_page.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
 import 'package:moneyfy/ui_scaffold/app_page_scaffold.dart';
 import 'package:moneyfy/utils/input_validators.dart';
 
 class MyPage extends StatelessWidget {
-  const MyPage({super.key, this.scrollController, this.isActive = true});
+  const MyPage({
+    super.key,
+    this.scrollController,
+    this.isActive = true,
+    this.onAssetLifecycleChanged,
+  });
 
   final ScrollController? scrollController;
   final bool isActive;
+  final VoidCallback? onAssetLifecycleChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -37,15 +44,22 @@ class MyPage extends StatelessWidget {
       title: 'My',
       hasFloatingNavInset: true,
       scrollController: scrollController,
-      body: _MyPageBody(isActive: isActive),
+      body: _MyPageBody(
+        isActive: isActive,
+        onAssetLifecycleChanged: onAssetLifecycleChanged,
+      ),
     );
   }
 }
 
 class _MyPageBody extends StatelessWidget {
-  const _MyPageBody({required this.isActive});
+  const _MyPageBody({
+    required this.isActive,
+    required this.onAssetLifecycleChanged,
+  });
 
   final bool isActive;
+  final VoidCallback? onAssetLifecycleChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -100,7 +114,11 @@ class _MyPageBody extends StatelessWidget {
             ],
           );
         }
-        return _LoggedInView(user: user, isActive: isActive);
+        return _LoggedInView(
+          user: user,
+          isActive: isActive,
+          onAssetLifecycleChanged: onAssetLifecycleChanged,
+        );
       },
     );
   }
@@ -202,10 +220,15 @@ class _LoggedOutViewState extends State<_LoggedOutView> {
 }
 
 class _LoggedInView extends StatefulWidget {
-  const _LoggedInView({required this.user, required this.isActive});
+  const _LoggedInView({
+    required this.user,
+    required this.isActive,
+    required this.onAssetLifecycleChanged,
+  });
 
   final User user;
   final bool isActive;
+  final VoidCallback? onAssetLifecycleChanged;
 
   @override
   State<_LoggedInView> createState() => _LoggedInViewState();
@@ -558,6 +581,18 @@ class _LoggedInViewState extends State<_LoggedInView> {
                 trailing: _isCopyingDbSummary
                     ? _inlineProgressIndicator(context)
                     : null,
+              ),
+              AppDivider(),
+              SettingsActionRow(
+                icon: VisualSpec.icon.inbox,
+                title: '사용 종료한 자산군',
+                subtitle: '사용을 종료한 자산군을 확인하거나 다시 사용해요',
+                onTap: () async {
+                  await Navigator.of(context).push<void>(
+                    MaterialPageRoute(builder: (_) => const ClosedAssetsPage()),
+                  );
+                  if (mounted) widget.onAssetLifecycleChanged?.call();
+                },
               ),
               AppDivider(),
               SettingsActionRow(

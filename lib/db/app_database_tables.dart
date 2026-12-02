@@ -6,6 +6,8 @@ class Assets extends Table {
   BoolColumn get dirty => boolean().withDefault(const Constant(false))();
   TextColumn get lastModifiedAt => text().nullable()();
   TextColumn get deletedAt => text().nullable()();
+  TextColumn get closedAt => text().nullable()();
+  BoolColumn get pendingClosed => boolean().nullable()();
   TextColumn get assetType => text().withDefault(const Constant('주식'))();
   TextColumn get title => text()();
   TextColumn get alias => text().withDefault(const Constant(''))();

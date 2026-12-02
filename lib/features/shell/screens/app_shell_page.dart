@@ -329,6 +329,9 @@ class _AppShellPageState extends State<AppShellPage>
                   child: MyPage(
                     scrollController: _pageScrollControllers[_myTabIndex],
                     isActive: selectedIndex == _myTabIndex,
+                    onAssetLifecycleChanged: () {
+                      setState(() => _dataRefreshTick++);
+                    },
                   ),
                 ),
               ],

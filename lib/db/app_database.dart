@@ -17,6 +17,7 @@ import 'package:moneyfy/utils/number_formatters.dart';
 import 'package:moneyfy/utils/risk_adjusted_performance_calculator.dart';
 
 part 'app_database_records.dart';
+part 'app_database_asset_lifecycle.dart';
 part 'app_database_holding_reversals.dart';
 part 'app_database_tables.dart';
 part 'app_database_calculations.dart';
@@ -65,7 +66,7 @@ class AppDatabase extends _$AppDatabase {
   static final AppDatabase instance = AppDatabase._internal();
 
   @override
-  int get schemaVersion => 41;
+  int get schemaVersion => 42;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -84,6 +85,14 @@ class AppDatabase extends _$AppDatabase {
       await _backfillAllClientIds();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from < 42 && await _tableExists('assets')) {
+        if (!await _columnExists('assets', 'closed_at')) {
+          await migrator.addColumn(assets, assets.closedAt);
+        }
+        if (!await _columnExists('assets', 'pending_closed')) {
+          await migrator.addColumn(assets, assets.pendingClosed);
+        }
+      }
       await _createCurrentTablesIfNeeded();
       if (from < 41 &&
           await _tableExists('holdings') &&
@@ -2962,11 +2971,15 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  Future<List<AssetItem>> fetchAssets() async {
+  Future<List<AssetItem>> fetchAssets({bool includeClosed = false}) async {
     final usdKrwRate = await fetchLatestExchangeRate() ?? 1.0;
     final assetRows =
         await (select(assets)
-              ..where((table) => table.deletedAt.isNull())
+              ..where(
+                (table) => includeClosed
+                    ? table.deletedAt.isNull()
+                    : table.deletedAt.isNull() & table.closedAt.isNull(),
+              )
               ..orderBy([(table) => OrderingTerm.asc(table.sortOrder)]))
             .get();
     final holdingRows =
@@ -3067,6 +3080,8 @@ class AppDatabase extends _$AppDatabase {
         title: assetRow.title,
         alias: assetRow.alias.isEmpty ? assetRow.title : assetRow.alias,
         isHidden: assetRow.hidden,
+        closedAt: DateTime.tryParse(assetRow.closedAt ?? ''),
+        pendingClosed: assetRow.pendingClosed,
         currencyCode: assetRow.currencyCode,
         value: visibleAssetHoldings.isEmpty
             ? assetRow.value
@@ -3092,18 +3107,28 @@ class AppDatabase extends _$AppDatabase {
     }).toList();
   }
 
-  Future<AssetItem?> fetchAssetById(int assetId) async {
-    final items = await fetchAssets();
+  Future<List<AssetItem>> fetchAssetsForTrading() async => (await fetchAssets())
+      .where((asset) => asset.pendingClosed != true)
+      .toList(growable: false);
+
+  Future<AssetItem?> fetchAssetById(
+    int assetId, {
+    bool includeClosed = false,
+  }) async {
+    final items = await fetchAssets(includeClosed: includeClosed);
     for (final item in items) {
       if (item.id == assetId) return item;
     }
     return null;
   }
 
-  Future<AssetItem?> fetchAssetByClientId(String clientId) async {
+  Future<AssetItem?> fetchAssetByClientId(
+    String clientId, {
+    bool includeClosed = false,
+  }) async {
     final normalized = clientId.trim();
     if (normalized.isEmpty) return null;
-    final items = await fetchAssets();
+    final items = await fetchAssets(includeClosed: includeClosed);
     for (final item in items) {
       if ((item.clientId ?? '').trim() == normalized) return item;
     }
@@ -3262,32 +3287,36 @@ class AppDatabase extends _$AppDatabase {
     return insertedId;
   }
 
-  Future<void> updateAssetItem(AssetItem item, {bool updateIcon = true}) async {
-    if (item.id == null) return;
+  Future<void> updateAssetItem(AssetItem item, {bool updateIcon = true}) =>
+      transaction(() async {
+        if (item.id == null) return;
+        await _requireActiveAssets([item.id]);
 
-    await (update(assets)..where((table) => table.id.equals(item.id!))).write(
-      AssetsCompanion(
-        dirty: const Value(true),
-        lastModifiedAt: Value(_syncTimestamp()),
-        assetType: Value(item.assetType),
-        title: Value(item.title),
-        alias: Value(item.alias),
-        hidden: Value(item.isHidden),
-        currencyCode: Value(item.currencyCode),
-        value: Value(item.value),
-        change: Value(item.change),
-        iconCodePoint: updateIcon
-            ? Value(AssetGroupIcon.codePointForStorage(item.icon))
-            : const Value.absent(),
-        quantityLabel: Value(item.quantityLabel),
-        quantityValue: Value(item.quantityValue),
-        averageLabel: Value(item.averageLabel),
-        averageValue: Value(item.averageValue),
-        note: Value(item.note),
-      ),
-    );
-    await refreshTodaySnapshot();
-  }
+        await (update(
+          assets,
+        )..where((table) => table.id.equals(item.id!))).write(
+          AssetsCompanion(
+            dirty: const Value(true),
+            lastModifiedAt: Value(_syncTimestamp()),
+            assetType: Value(item.assetType),
+            title: Value(item.title),
+            alias: Value(item.alias),
+            hidden: Value(item.isHidden),
+            currencyCode: Value(item.currencyCode),
+            value: Value(item.value),
+            change: Value(item.change),
+            iconCodePoint: updateIcon
+                ? Value(AssetGroupIcon.codePointForStorage(item.icon))
+                : const Value.absent(),
+            quantityLabel: Value(item.quantityLabel),
+            quantityValue: Value(item.quantityValue),
+            averageLabel: Value(item.averageLabel),
+            averageValue: Value(item.averageValue),
+            note: Value(item.note),
+          ),
+        );
+        await refreshTodaySnapshot();
+      });
 
   Future<void> reorderAssets(List<int> assetIds) async {
     await transaction(() async {
@@ -3308,81 +3337,20 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> deleteAssetItem(int assetId) async {
     await transaction(() async {
-      final assetHoldingRows =
-          await (select(holdings)..where(
-                (table) =>
-                    table.assetId.equals(assetId) & table.deletedAt.isNull(),
-              ))
-              .get();
-      final holdingIds = assetHoldingRows.map((row) => row.id).toList();
-      final cashAccountRows =
-          await (select(cashAccounts)..where(
-                (table) =>
-                    table.assetId.equals(assetId) & table.deletedAt.isNull(),
-              ))
-              .get();
-      final cashAccountIds = cashAccountRows
-          .map((row) => row.id)
-          .toList(growable: false);
-
-      if (holdingIds.isNotEmpty) {
-        final linkedTransactionRows =
-            await (select(transactions)..where(
-                  (table) =>
-                      table.holdingId.isIn(holdingIds) &
-                      table.deletedAt.isNull(),
-                ))
-                .get();
-        await _softDeleteByIds(
-          'transactions',
-          linkedTransactionRows.map((row) => row.id).toList(growable: false),
-        );
+      if (!await canDeleteEmptyAsset(assetId)) {
+        throw StateError('종목, 계좌 또는 기록이 있는 자산군은 사용 종료해 주세요.');
       }
-      if (cashAccountIds.isNotEmpty) {
-        final linkedCashTransactionRows =
-            await (select(cashTransactions)..where(
-                  (table) =>
-                      table.cashAccountId.isIn(cashAccountIds) &
-                      table.deletedAt.isNull(),
-                ))
-                .get();
-        await _softDeleteByIds(
-          'cash_transactions',
-          linkedCashTransactionRows
-              .map((row) => row.id)
-              .toList(growable: false),
-        );
-        await _softDeleteByIds('cash_accounts', cashAccountIds);
-      }
-
-      final movedHoldingRows = selectOnly(holdings)
-        ..addColumns([holdings.id])
-        ..where(holdings.assetId.equals(assetId).not());
-      final assetTransactionRows =
-          await (select(transactions)..where(
-                (table) =>
-                    table.assetId.equals(assetId) &
-                    table.deletedAt.isNull() &
-                    (table.holdingId.isNull() |
-                        table.holdingId.isNotInQuery(movedHoldingRows)),
-              ))
-              .get();
-      await _softDeleteByIds(
-        'transactions',
-        assetTransactionRows.map((row) => row.id).toList(growable: false),
-      );
-      await _softDeleteByIds('holdings', holdingIds);
       await _softDeleteByIds('assets', [assetId]);
     });
-    await refreshTodaySnapshot();
   }
 
-  Future<void> updateAssetHidden(int assetId, bool isHidden) async {
-    await (update(assets)..where((table) => table.id.equals(assetId))).write(
-      AssetsCompanion(hidden: Value(isHidden)),
-    );
-    await refreshTodaySnapshot();
-  }
+  Future<void> updateAssetHidden(int assetId, bool isHidden) =>
+      transaction(() async {
+        await _requireActiveAssets([assetId]);
+        await (update(assets)..where((table) => table.id.equals(assetId)))
+            .write(AssetsCompanion(hidden: Value(isHidden)));
+        await refreshTodaySnapshot();
+      });
 
   Future<int> createHolding({
     required int assetId,
@@ -3394,7 +3362,8 @@ class AppDatabase extends _$AppDatabase {
     required double averagePrice,
     required double currentPrice,
     required String note,
-  }) async {
+  }) => transaction(() async {
+    await _requireActiveAssets([assetId]);
     final assetRow = await (select(
       assets,
     )..where((table) => table.id.equals(assetId))).getSingleOrNull();
@@ -3456,7 +3425,7 @@ class AppDatabase extends _$AppDatabase {
     );
     await refreshTodaySnapshot();
     return insertedId;
-  }
+  });
 
   Future<int> createHoldingWithInitialBuy({
     required int assetId,
@@ -3512,7 +3481,8 @@ class AppDatabase extends _$AppDatabase {
     required String name,
     required String note,
     double balance = 0,
-  }) async {
+  }) => transaction(() async {
+    await _requireActiveAssets([assetId]);
     final maxQuery = selectOnly(cashAccounts)
       ..addColumns([cashAccounts.sortOrder.max()])
       ..where(
@@ -3541,7 +3511,7 @@ class AppDatabase extends _$AppDatabase {
     );
     await refreshTodaySnapshot();
     return -inserted;
-  }
+  });
 
   Future<int> _insertCashAccount({
     required int assetId,
@@ -3549,7 +3519,8 @@ class AppDatabase extends _$AppDatabase {
     required String name,
     required String note,
     required double balance,
-  }) async {
+  }) => transaction(() async {
+    await _requireActiveAssets([assetId]);
     final maxQuery = selectOnly(cashAccounts)
       ..addColumns([cashAccounts.sortOrder.max()])
       ..where(
@@ -3576,12 +3547,13 @@ class AppDatabase extends _$AppDatabase {
         sortOrder: Value(currentMax + 1),
       ),
     );
-  }
+  });
 
   Future<int> _ensureSettlementCashAccount({
     required int assetId,
     required String currencyCode,
   }) async {
+    await _requireActiveAssets([assetId]);
     final existing =
         await (select(cashAccounts)
               ..where(
@@ -4004,6 +3976,7 @@ class AppDatabase extends _$AppDatabase {
     HoldingItem? expectedMergeTarget,
   }) async {
     await transaction(() async {
+      await _requireActiveAssets([sourceAssetId, destinationAssetId]);
       final holding =
           await (select(holdings)..where(
                 (row) => row.id.equals(holdingId) & row.deletedAt.isNull(),
@@ -4282,7 +4255,8 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  Future<void> updateHoldingItem(HoldingItem item) async {
+  Future<void> updateHoldingItem(HoldingItem item) => transaction(() async {
+    if (item.id != null) await _requireActiveHolding(item.id!);
     if (item.id == null) return;
 
     if (item.id! < 0 || item.assetType == '현금') {
@@ -4345,7 +4319,7 @@ class AppDatabase extends _$AppDatabase {
       ),
     );
     await refreshTodaySnapshot();
-  }
+  });
 
   Future<bool> updateHoldingCurrentPrice(
     int holdingId,
@@ -4423,25 +4397,30 @@ class AppDatabase extends _$AppDatabase {
                   lastModifiedAt: Value(_syncTimestamp()),
                 ),
               );
-      if (!canApply()) throw StateError('Account changed during price recovery');
+      if (!canApply()) {
+        throw StateError('Account changed during price recovery');
+      }
       return updated > 0;
     });
   }
 
-  Future<void> updateHoldingHidden(int holdingId, bool isHidden) async {
-    if (holdingId < 0) {
-      await (update(cashAccounts)
-            ..where((table) => table.id.equals(holdingId.abs())))
-          .write(CashAccountsCompanion(hidden: Value(isHidden)));
-      await refreshTodaySnapshot();
-      return;
-    }
-    await (update(holdings)..where((table) => table.id.equals(holdingId)))
-        .write(HoldingsCompanion(hidden: Value(isHidden)));
-    await refreshTodaySnapshot();
-  }
+  Future<void> updateHoldingHidden(int holdingId, bool isHidden) =>
+      transaction(() async {
+        await _requireActiveHolding(holdingId);
+        if (holdingId < 0) {
+          await (update(cashAccounts)
+                ..where((table) => table.id.equals(holdingId.abs())))
+              .write(CashAccountsCompanion(hidden: Value(isHidden)));
+          await refreshTodaySnapshot();
+          return;
+        }
+        await (update(holdings)..where((table) => table.id.equals(holdingId)))
+            .write(HoldingsCompanion(hidden: Value(isHidden)));
+        await refreshTodaySnapshot();
+      });
 
-  Future<void> deleteHoldingItem(int holdingId) async {
+  Future<void> deleteHoldingItem(int holdingId) => transaction(() async {
+    await _requireActiveHolding(holdingId);
     if (holdingId < 0) {
       await transaction(() async {
         final cashTransactionRows =
@@ -4475,7 +4454,7 @@ class AppDatabase extends _$AppDatabase {
       await _softDeleteByIds('holdings', [holdingId]);
     });
     await refreshTodaySnapshot();
-  }
+  });
 
   Future<void> reorderHoldings({
     required int assetId,
@@ -4726,6 +4705,9 @@ class AppDatabase extends _$AppDatabase {
 
     late final int sourceTransactionId;
     await transaction(() async {
+      await _requireActiveAssets([assetId]);
+      await _requireActiveHolding(sourceHoldingId);
+      await _requireActiveHolding(targetHoldingId);
       final sourceAccount =
           await (select(cashAccounts)..where(
                 (table) =>
@@ -4801,6 +4783,9 @@ class AppDatabase extends _$AppDatabase {
     final normalizedDate = _normalizeStoredDateKey(date);
     late final int sourceTransactionId;
     await transaction(() async {
+      await _requireActiveAssets([assetId]);
+      await _requireActiveHolding(sourceHoldingId);
+      if (targetHoldingId != null) await _requireActiveHolding(targetHoldingId);
       final sourceAccount =
           await (select(cashAccounts)..where(
                 (table) =>
@@ -4927,6 +4912,8 @@ class AppDatabase extends _$AppDatabase {
 
       late final int insertedId;
       await transaction(() async {
+        await _requireActiveAssets([assetId]);
+        await _requireActiveHolding(holdingId);
         if (includeInCalculations) {
           await _ensureSufficientCashBalance(
             cashAccountId: holdingId.abs(),
@@ -4978,6 +4965,11 @@ class AppDatabase extends _$AppDatabase {
         ? formatPlainQuantity(parsedQuantity.abs())
         : quantity.trim();
     await transaction(() async {
+      await _requireActiveAssets([assetId]);
+      await _requireActiveHolding(holdingId);
+      if (incomeCashAccountId != null) {
+        await _requireActiveHolding(-incomeCashAccountId.abs());
+      }
       final maxQuery = selectOnly(transactionEvents)
         ..addColumns([transactionEvents.sortOrder.max()])
         ..where(transactionEvents.deletedAt.isNull());
@@ -5358,6 +5350,7 @@ class AppDatabase extends _$AppDatabase {
   ) async {
     final eventId = await _activeLedgerEventIdForItem(item);
     if (eventId == null) return null;
+    await _requireActiveLedgerEvent(eventId);
 
     final originalEvent = await (select(
       transactionEvents,
@@ -5623,6 +5616,7 @@ class AppDatabase extends _$AppDatabase {
                         table.deletedAt.isNull(),
                   ))
                   .getSingleOrNull();
+        await _requireActiveAssets([row.assetId, linkedRow?.assetId]);
         await _softDeleteByIds('cash_transactions', [transactionId.abs()]);
         if (linkedTransactionId != null) {
           await _softDeleteByIds('cash_transactions', [linkedTransactionId]);
@@ -5652,6 +5646,10 @@ class AppDatabase extends _$AppDatabase {
               ))
               .getSingleOrNull();
       if (existing == null) return;
+      await _requireActiveAssets([existing.assetId]);
+      if (existing.holdingId != null) {
+        await _requireActiveHolding(existing.holdingId!);
+      }
 
       await _deleteLinkedCashTransactionForHoldingTrade(transactionId);
       await _softDeleteByIds('transactions', [transactionId]);
@@ -5683,6 +5681,7 @@ class AppDatabase extends _$AppDatabase {
     final legacyCashIds = <int>{};
 
     await transaction(() async {
+      await _requireActiveLedgerEvent(eventId);
       final lineRows = await customSelect(
         '''
           SELECT
@@ -7413,7 +7412,7 @@ class AppDatabase extends _$AppDatabase {
   ) async {
     if (snapshotDates.isEmpty) return const [];
 
-    final assets = await fetchAssets();
+    final assets = await fetchAssets(includeClosed: true);
     final assetById = {
       for (final asset in assets)
         if (asset.id != null) asset.id!: asset,
@@ -7464,7 +7463,7 @@ class AppDatabase extends _$AppDatabase {
           final matchedAsset = assetId == null
               ? assetByTitle[assetTitle]
               : assetById[assetId] ?? assetByTitle[assetTitle];
-          if (matchedAsset == null) {
+          if (matchedAsset == null || matchedAsset.isClosed) {
             return true;
           }
           if (matchedAsset.isHidden) {
@@ -7494,7 +7493,7 @@ class AppDatabase extends _$AppDatabase {
   fetchDisplayPortfolioSnapshotItemsByDates(List<String> snapshotDates) async {
     if (snapshotDates.isEmpty) return const [];
 
-    final assets = await fetchAssets();
+    final assets = await fetchAssets(includeClosed: true);
     final visibleAssets = assets
         .where((asset) => !asset.isHidden)
         .toList(growable: false);
@@ -7536,7 +7535,7 @@ class AppDatabase extends _$AppDatabase {
       final matchedAsset = assetId == null
           ? assetByTitle[assetTitleKey]
           : assetById[assetId] ?? assetByTitle[assetTitleKey];
-      if (matchedAsset?.isHidden == true) {
+      if (matchedAsset?.isHidden == true && matchedAsset?.isClosed != true) {
         continue;
       }
       final asset = assetId == null ? null : assetById[assetId];
@@ -7576,7 +7575,9 @@ class AppDatabase extends _$AppDatabase {
       final assetTitleKey = _normalizeSnapshotLookupText(row.assetTitle);
       final asset = assetById[row.assetId];
       final matchedAsset = asset ?? assetByTitle[assetTitleKey];
-      if (matchedAsset?.isHidden == true) continue;
+      if (matchedAsset?.isHidden == true && matchedAsset?.isClosed != true) {
+        continue;
+      }
       final resolvedAssetId = matchedAsset?.id ?? row.assetId;
       final representedKey = '${row.snapshotId}:$resolvedAssetId';
       final isVisibleManualAsset =
@@ -7596,7 +7597,9 @@ class AppDatabase extends _$AppDatabase {
                 assetClientId: Value(
                   matchedAsset.clientId ?? row.assetClientId,
                 ),
-                assetTitle: matchedAsset.displayName,
+                assetTitle: matchedAsset.isClosed
+                    ? row.assetTitle
+                    : matchedAsset.displayName,
               ),
       );
       representedAssetKeys.add(representedKey);
@@ -9142,6 +9145,15 @@ class AppDatabase extends _$AppDatabase {
       await delete(transactions).go();
       await delete(cashAccounts).go();
       await delete(holdings).go();
+      final pendingClosures = {
+        for (final asset in await select(assets).get())
+          if (asset.clientId != null &&
+              asset.pendingClosed != null &&
+              (ownerId == null ||
+                  ownerId == expectedOwnerId ||
+                  preserveOwnerlessReviews))
+            asset.clientId: asset.pendingClosed,
+      };
       await delete(assets).go();
 
       final assetIdByClientId = <String, int>{};
@@ -9152,6 +9164,8 @@ class AppDatabase extends _$AppDatabase {
             clientId: Value(clientId),
             lastModifiedAt: Value(_nullableString(row['last_modified_at'])),
             deletedAt: Value(_nullableString(row['deleted_at'])),
+            closedAt: Value(_nullableString(row['closed_at'])),
+            pendingClosed: Value(pendingClosures[clientId]),
             assetType: Value(_stringValue(row['asset_type'], '주식')),
             title: _stringValue(row['title'], ''),
             alias: Value(_stringValue(row['alias'], '')),

@@ -1097,6 +1097,9 @@ Deno.serve(async (req) => {
           step: "portfolio_state_atomic_rpc",
           error_code: ledgerError.code ?? null,
           error: ledgerError.message,
+          ...(ledgerError.message === "asset_closed"
+            ? { closed_assets: ledgerError.details }
+            : {}),
         },
         status,
       );

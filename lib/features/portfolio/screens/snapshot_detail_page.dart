@@ -81,7 +81,9 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
   ) async {
     final db = AppDatabase.instance;
     final snapshotDate = snapshot.snapshotDate;
-    final visibility = SnapshotVisibility(await db.fetchAssets());
+    final visibility = SnapshotVisibility(
+      await db.fetchAssets(includeClosed: true),
+    );
     final currentSnapshot = await db.fetchPortfolioSnapshotByDate(snapshotDate);
     final comparisonDate = _comparisonSnapshotDate(snapshotDate);
     final previousDayDate = _previousDaySnapshotDate(snapshotDate);

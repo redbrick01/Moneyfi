@@ -16,6 +16,8 @@ import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/components/panels/app_floating_menu_surface.dart';
 import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/asset_row.dart';
+import 'package:moneyfy/components/rows/transaction_history_row.dart';
+import 'package:moneyfy/components/feedback/app_snackbar.dart';
 import 'package:moneyfy/components/separators/app_divider.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
@@ -73,6 +75,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
   bool _wasWaitingForFirstFunding = false;
   final Map<String, Future<HoldingMarketSnapshot>> _holdingMarketSnapshots = {};
   late Future<_AssetDetailData?> _detailFuture;
+  bool _changingLifecycle = false;
   int _missingAssetRetryCount = 0;
   static const int _kMaxMissingAssetRetries = 3;
 
@@ -126,12 +129,134 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
       message: '${item.displayName} 자산군을 삭제하시겠습니까?',
     );
     if (confirmed != true) return;
-    await AppDatabase.instance.deleteAssetItem(assetId);
-    if (SyncService.instance.canSync) {
-      await SyncService.instance.syncNow(reason: 'delete_asset');
+    try {
+      await AppDatabase.instance.deleteAssetItem(assetId);
+      if (SyncService.instance.canSync) {
+        await SyncService.instance.syncNow(reason: 'delete_asset');
+      }
+      if (mounted) Navigator.of(context).pop();
+    } on StateError catch (error) {
+      if (mounted) AppSnackBar.showError(context, error.message.toString());
     }
-    if (!mounted) return;
-    Navigator.of(context).pop();
+  }
+
+  Future<void> _changeAssetLifecycle(AssetItem item) async {
+    if (_changingLifecycle) return;
+    final closed = !item.isClosed;
+    if (closed && item.pendingClosed == null) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('자산군 사용 종료'),
+          content: const Text(
+            '현재 포트폴리오와 신규 거래 목록에서 제외됩니다. 과거 거래와 스냅샷은 계속 볼 수 있습니다.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('취소'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('사용 종료'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted || _changingLifecycle) return;
+    }
+    setState(() => _changingLifecycle = true);
+    try {
+      final db = AppDatabase.instance;
+      final assetId = await _resolveCurrentAssetId(item);
+      if (assetId == null) return;
+      final sync = SyncService.instance;
+      if (item.pendingClosed == null) {
+        await db.setAssetClosed(
+          assetId,
+          closed: closed,
+          awaitRemoteConfirmation:
+              sync.canSync || await db.localDataOwner() != null,
+        );
+      }
+      if (sync.canSync) await sync.syncNow(reason: 'asset_lifecycle');
+      final current = await _lookupAsset(assetId, item.clientId);
+      if (!mounted) return;
+      if (current?.pendingClosed != null) {
+        AppSnackBar.showInfo(context, '연결되면 요청을 동기화합니다.');
+      } else if (current?.isClosed != closed) {
+        AppSnackBar.showError(context, '요청을 적용하지 못했어요. 최신 잔량과 잔액을 확인해 주세요.');
+      } else {
+        AppSnackBar.showInfo(
+          context,
+          closed ? '자산군 사용을 종료했어요.' : '자산군을 다시 사용할 수 있어요.',
+        );
+      }
+    } on StateError catch (error) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('자산군 상태 확인'),
+          content: Text(error.message.toString()),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('확인'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _changingLifecycle = false);
+        _reloadDetail();
+      }
+    }
+  }
+
+  Widget _closedAssetDetail(_AssetDetailData data) {
+    final item = data.item;
+    final records = data.history;
+    final closedAt = item.closedAt?.toLocal();
+    return ListView.builder(
+      padding: EdgeInsets.all(context.spacing.lg),
+      itemCount: records.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(item.displayName, style: context.typography.cardTitle),
+              if (closedAt != null) Text('사용 종료 · ${_snapshotDate(closedAt)}'),
+              TextButton(
+                onPressed: _changingLifecycle
+                    ? null
+                    : () => _changeAssetLifecycle(item),
+                child: Text(
+                  item.pendingClosed != null ? '동기화 대기 · 다시 시도' : '다시 사용',
+                ),
+              ),
+              SizedBox(height: context.spacing.lg),
+              Text('과거 거래', style: context.typography.sectionTitle),
+              if (records.isEmpty) const Text('표시할 거래 내역이 없어요.'),
+            ],
+          );
+        }
+        final record = records[index - 1];
+        return TransactionHistoryRow(
+          date: record.date,
+          typeLabel: record.type,
+          description: record.name,
+          amountText: record.amount,
+          amountColor: Theme.of(context).colorScheme.onSurface,
+          priceDetail: null,
+          showColumns: false,
+          groupTag: _kSlidableGroupTag,
+          onDelete: null,
+        );
+      },
+    );
   }
 
   Future<bool?> _confirmDelete({
@@ -224,20 +349,18 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     );
   }
 
-  Future<int?> _resolveCurrentAssetId(AssetItem? item) async {
-    final id = item?.id ?? widget.assetId;
-    final byId = await AppDatabase.instance.fetchAssetById(id);
-    if (byId?.id != null) return byId!.id;
-
-    final clientId = item?.clientId ?? widget.assetClientId;
-    if (clientId != null && clientId.trim().isNotEmpty) {
-      final byClientId = await AppDatabase.instance.fetchAssetByClientId(
-        clientId,
-      );
-      if (byClientId?.id != null) return byClientId!.id;
-    }
-    return null;
+  Future<AssetItem?> _lookupAsset(int id, String? clientId) {
+    final db = AppDatabase.instance;
+    return clientId != null && clientId.trim().isNotEmpty
+        ? db.fetchAssetByClientId(clientId, includeClosed: true)
+        : db.fetchAssetById(id, includeClosed: true);
   }
+
+  Future<int?> _resolveCurrentAssetId(AssetItem? item) async =>
+      (await _lookupAsset(
+        item?.id ?? widget.assetId,
+        item?.clientId ?? widget.assetClientId,
+      ))?.id;
 
   Future<int?> _resolveCurrentHoldingId(HoldingItem holding) async {
     final id = holding.id;
@@ -262,6 +385,21 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
       assetClientId: widget.assetClientId,
     );
     if (item == null) return null;
+    if (item.isClosed || item.pendingClosed != null) {
+      return _AssetDetailData(
+        item: item,
+        canDelete: false,
+        history: await AppDatabase.instance.fetchAssetHistory(
+          item.id ?? widget.assetId,
+        ),
+        monthlyProfit: 0,
+        monthlyProfitRate: 0,
+        hasMonthlyComparison: false,
+        dailyProfit: 0,
+        dailyProfitRate: 0,
+        hasDailyComparison: false,
+      );
+    }
     final needsPrice = item.holdings.any(
       (holding) =>
           !holding.isCashLike &&
@@ -272,9 +410,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
       await MarketDataService.instance.recoverMissingHoldingPrices(
         item.holdings,
       );
-      item = await AppDatabase.instance.fetchAssetById(
-        item.id ?? widget.assetId,
-      );
+      item = await _lookupAsset(item.id ?? widget.assetId, item.clientId);
       if (item == null) return null;
     }
     final now = DateTime.now();
@@ -346,6 +482,9 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
         : (dailyProfit / previousDayValue) * 100;
     return _AssetDetailData(
       item: item,
+      canDelete: await AppDatabase.instance.canDeleteEmptyAsset(
+        item.id ?? widget.assetId,
+      ),
       monthlyProfit: monthlyProfit,
       monthlyProfitRate: monthlyProfitRate,
       hasMonthlyComparison: hasMonthlyComparison,
@@ -362,14 +501,8 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     final normalizedClientId = assetClientId?.trim() ?? '';
     for (var attempt = 0; attempt < 8; attempt++) {
       try {
-        final item = await AppDatabase.instance.fetchAssetById(assetId);
+        final item = await _lookupAsset(assetId, normalizedClientId);
         if (item != null) return item;
-        if (normalizedClientId.isNotEmpty) {
-          final byClientId = await AppDatabase.instance.fetchAssetByClientId(
-            normalizedClientId,
-          );
-          if (byClientId != null) return byClientId;
-        }
       } catch (_) {
         // Transient DB/read contention can happen around app startup/sync.
       }
@@ -597,6 +730,9 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
             );
           }
           final item = data.item;
+          if (item.isClosed || item.pendingClosed != null) {
+            return _closedAssetDetail(data);
+          }
           final holdings = _sortHoldings(item.holdings);
           final investmentHoldings = holdings
               .where((holding) => !_isCashLikeHolding(holding))
@@ -750,11 +886,21 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 width:
                                     context.spacing.xs + context.spacing.xs / 4,
                               ),
-                              AppIconButton(
-                                tooltip: '자산 삭제',
-                                onPressed: () => _deleteAsset(item),
-                                icon: AppIconName.delete,
-                                size: VisualSpec.icon.sizeSmall,
+                              if (data.canDelete)
+                                AppIconButton(
+                                  tooltip: '자산 삭제',
+                                  onPressed: () => _deleteAsset(item),
+                                  icon: AppIconName.delete,
+                                  size: VisualSpec.icon.sizeSmall,
+                                  color: _iconTone(context),
+                                ),
+                              IconButton(
+                                tooltip: '사용 종료',
+                                onPressed: _changingLifecycle
+                                    ? null
+                                    : () => _changeAssetLifecycle(item),
+                                icon: const Icon(Icons.archive_outlined),
+                                iconSize: VisualSpec.icon.sizeSmall,
                                 color: _iconTone(context),
                               ),
                               if (item.isHidden)
@@ -1498,6 +1644,8 @@ String _snapshotDate(DateTime date) {
 class _AssetDetailData {
   const _AssetDetailData({
     required this.item,
+    required this.canDelete,
+    this.history = const [],
     required this.monthlyProfit,
     required this.monthlyProfitRate,
     required this.hasMonthlyComparison,
@@ -1507,6 +1655,8 @@ class _AssetDetailData {
   });
 
   final AssetItem item;
+  final bool canDelete;
+  final List<TransactionItem> history;
   final double monthlyProfit;
   final double monthlyProfitRate;
   final bool hasMonthlyComparison;

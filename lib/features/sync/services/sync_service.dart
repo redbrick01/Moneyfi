@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'sync_acknowledgement.dart';
 
@@ -6,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SyncService {
   SyncService._();
@@ -13,6 +15,7 @@ class SyncService {
   static final SyncService instance = SyncService._();
 
   bool _isSyncing = false;
+  int _assetLifecycleRevision = 0;
   bool _isPullingCoreData = false;
   bool _isPullingSnapshots = false;
   Future<bool>? _inFlightCorePull;
@@ -50,6 +53,7 @@ class SyncService {
         if (await AppDatabase.instance.hasLocalCoreData()) return false;
         await AppDatabase.instance.assignLocalDataOwner(startedUserId);
       }
+      if (!await _syncAssetClosures(startedUserId, closed: false)) return false;
       final payload = await _buildPayload();
       if (AuthService.currentUser?.id != startedUserId) return false;
       final session = AuthService.client.auth.currentSession;
@@ -58,13 +62,28 @@ class SyncService {
       );
       if (_isPayloadEmpty(payload)) {
         debugPrint('[sync] skipped empty payload reason=$reason');
-        return true;
+        return await _syncAssetClosures(startedUserId, closed: true);
       }
 
-      final response = await AuthService.client.functions.invoke(
-        'sync-local-db',
-        body: payload,
-      );
+      final response = await AuthService.client.functions
+          .invoke('sync-local-db', body: payload)
+          .onError<FunctionException>((error, stackTrace) async {
+            final details = error.details;
+            if (details is Map &&
+                details['error'] == 'asset_closed' &&
+                details['closed_assets'] is String &&
+                AuthService.currentUser?.id == startedUserId &&
+                await AppDatabase.instance.localDataOwner() == startedUserId) {
+              final decoded = jsonDecode(details['closed_assets'] as String);
+              if (decoded is Map) {
+                _assetLifecycleRevision++;
+                await AppDatabase.instance.applyRemoteAssetClosures(
+                  Map<String, String>.from(decoded),
+                );
+              }
+            }
+            Error.throwWithStackTrace(error, stackTrace);
+          });
       debugPrint('[sync] response reason=$reason status=${response.status}');
       if (response.status != 200) {
         debugPrint('[sync] non-200 reason=$reason');
@@ -98,7 +117,7 @@ class SyncService {
         acceptedClientIds,
       );
       debugPrint('[sync] success reason=$reason');
-      return true;
+      return await _syncAssetClosures(startedUserId, closed: true);
     } catch (error, stackTrace) {
       final session = AuthService.client.auth.currentSession;
       debugPrint('[sync] failed reason=$reason type=${error.runtimeType}');
@@ -110,6 +129,39 @@ class SyncService {
     } finally {
       _isSyncing = false;
     }
+  }
+
+  Future<bool> _syncAssetClosures(String userId, {required bool closed}) async {
+    final db = AppDatabase.instance;
+    for (final asset in await db.fetchPendingAssetClosures()) {
+      final clientId = asset.clientId;
+      final requestedClosed = asset.pendingClosed;
+      if (clientId == null || requestedClosed != closed) continue;
+      if (AuthService.currentUser?.id != userId) return false;
+      final result = await AuthService.client.rpc(
+        'set_asset_closed',
+        params: {
+          'p_client_id': clientId,
+          'p_closed': requestedClosed,
+          'p_expected_closed_at': asset.closedAt,
+        },
+      );
+      if (AuthService.currentUser?.id != userId ||
+          await db.localDataOwner() != userId) {
+        return false;
+      }
+      if (result is! Map ||
+          !['applied', 'conflict', 'has_balance'].contains(result['status'])) {
+        return false;
+      }
+      _assetLifecycleRevision++;
+      await db.completeAssetClosure(
+        clientId,
+        requestedClosed: closed,
+        closedAt: result['closed_at'] as String?,
+      );
+    }
+    return true;
   }
 
   void syncInBackground({String reason = 'background'}) {
@@ -215,7 +267,10 @@ class SyncService {
         );
         return false;
       }
-      if (await AppDatabase.instance.hasPendingSyncChanges()) {
+      if (await AppDatabase.instance.hasPendingSyncChanges() ||
+          (owner == userId &&
+              (await AppDatabase.instance.fetchPendingAssetClosures())
+                  .isNotEmpty)) {
         if (owner != userId ||
             !await syncNow(
               reason: '${reason}_before_pull',
@@ -225,6 +280,7 @@ class SyncService {
           return false;
         }
       }
+      final assetLifecycleRevision = _assetLifecycleRevision;
       debugPrint('[core-pull] start reason=$reason');
       final response = await AuthService.client.functions.invoke(
         'get-sync-local-db',
@@ -270,7 +326,9 @@ class SyncService {
         enforceOwnerMatch: true,
         expectedOwnerId: owner,
         requireOwnerlessMatch: allowSafeAccountSwitch && !allowAccountSwitch,
-        canApply: () => AuthService.currentUser?.id == userId,
+        canApply: () =>
+            AuthService.currentUser?.id == userId &&
+            assetLifecycleRevision == _assetLifecycleRevision,
       );
       debugPrint('[core-pull] success reason=$reason');
       return true;

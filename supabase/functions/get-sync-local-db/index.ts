@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
       loadSyncRows(supabase, "assets", userId, () => supabase
         .from("assets")
         .select(
-          "id, client_id, last_modified_at, deleted_at, asset_type, title, alias, currency_code, value, change, icon_code_point, quantity_label, quantity_value, average_label, average_value, note, sort_order",
+          "id, client_id, last_modified_at, deleted_at, closed_at, asset_type, title, alias, currency_code, value, change, icon_code_point, quantity_label, quantity_value, average_label, average_value, note, sort_order",
           { count: "exact" },
         )
         .eq("user_id", userId)
@@ -133,6 +133,7 @@ Deno.serve(async (req) => {
         ? null
         : String(row.last_modified_at),
       deleted_at: row.deleted_at == null ? null : String(row.deleted_at),
+      closed_at: row.closed_at == null ? null : String(row.closed_at),
       asset_type: String(row.asset_type ?? "주식"),
       title: String(row.title ?? ""),
       alias: String(row.alias ?? ""),

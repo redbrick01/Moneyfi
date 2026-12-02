@@ -67,6 +67,31 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, Asset> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _closedAtMeta = const VerificationMeta(
+    'closedAt',
+  );
+  @override
+  late final GeneratedColumn<String> closedAt = GeneratedColumn<String>(
+    'closed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pendingClosedMeta = const VerificationMeta(
+    'pendingClosed',
+  );
+  @override
+  late final GeneratedColumn<bool> pendingClosed = GeneratedColumn<bool>(
+    'pending_closed',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pending_closed" IN (0, 1))',
+    ),
+  );
   static const VerificationMeta _assetTypeMeta = const VerificationMeta(
     'assetType',
   );
@@ -223,6 +248,8 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, Asset> {
     dirty,
     lastModifiedAt,
     deletedAt,
+    closedAt,
+    pendingClosed,
     assetType,
     title,
     alias,
@@ -278,6 +305,21 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, Asset> {
       context.handle(
         _deletedAtMeta,
         deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('closed_at')) {
+      context.handle(
+        _closedAtMeta,
+        closedAt.isAcceptableOrUnknown(data['closed_at']!, _closedAtMeta),
+      );
+    }
+    if (data.containsKey('pending_closed')) {
+      context.handle(
+        _pendingClosedMeta,
+        pendingClosed.isAcceptableOrUnknown(
+          data['pending_closed']!,
+          _pendingClosedMeta,
+        ),
       );
     }
     if (data.containsKey('asset_type')) {
@@ -431,6 +473,14 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, Asset> {
         DriftSqlType.string,
         data['${effectivePrefix}deleted_at'],
       ),
+      closedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}closed_at'],
+      ),
+      pendingClosed: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pending_closed'],
+      ),
       assetType: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}asset_type'],
@@ -502,6 +552,8 @@ class Asset extends DataClass implements Insertable<Asset> {
   final bool dirty;
   final String? lastModifiedAt;
   final String? deletedAt;
+  final String? closedAt;
+  final bool? pendingClosed;
   final String assetType;
   final String title;
   final String alias;
@@ -522,6 +574,8 @@ class Asset extends DataClass implements Insertable<Asset> {
     required this.dirty,
     this.lastModifiedAt,
     this.deletedAt,
+    this.closedAt,
+    this.pendingClosed,
     required this.assetType,
     required this.title,
     required this.alias,
@@ -550,6 +604,12 @@ class Asset extends DataClass implements Insertable<Asset> {
     }
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<String>(deletedAt);
+    }
+    if (!nullToAbsent || closedAt != null) {
+      map['closed_at'] = Variable<String>(closedAt);
+    }
+    if (!nullToAbsent || pendingClosed != null) {
+      map['pending_closed'] = Variable<bool>(pendingClosed);
     }
     map['asset_type'] = Variable<String>(assetType);
     map['title'] = Variable<String>(title);
@@ -581,6 +641,12 @@ class Asset extends DataClass implements Insertable<Asset> {
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(deletedAt),
+      closedAt: closedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(closedAt),
+      pendingClosed: pendingClosed == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pendingClosed),
       assetType: Value(assetType),
       title: Value(title),
       alias: Value(alias),
@@ -609,6 +675,8 @@ class Asset extends DataClass implements Insertable<Asset> {
       dirty: serializer.fromJson<bool>(json['dirty']),
       lastModifiedAt: serializer.fromJson<String?>(json['lastModifiedAt']),
       deletedAt: serializer.fromJson<String?>(json['deletedAt']),
+      closedAt: serializer.fromJson<String?>(json['closedAt']),
+      pendingClosed: serializer.fromJson<bool?>(json['pendingClosed']),
       assetType: serializer.fromJson<String>(json['assetType']),
       title: serializer.fromJson<String>(json['title']),
       alias: serializer.fromJson<String>(json['alias']),
@@ -634,6 +702,8 @@ class Asset extends DataClass implements Insertable<Asset> {
       'dirty': serializer.toJson<bool>(dirty),
       'lastModifiedAt': serializer.toJson<String?>(lastModifiedAt),
       'deletedAt': serializer.toJson<String?>(deletedAt),
+      'closedAt': serializer.toJson<String?>(closedAt),
+      'pendingClosed': serializer.toJson<bool?>(pendingClosed),
       'assetType': serializer.toJson<String>(assetType),
       'title': serializer.toJson<String>(title),
       'alias': serializer.toJson<String>(alias),
@@ -657,6 +727,8 @@ class Asset extends DataClass implements Insertable<Asset> {
     bool? dirty,
     Value<String?> lastModifiedAt = const Value.absent(),
     Value<String?> deletedAt = const Value.absent(),
+    Value<String?> closedAt = const Value.absent(),
+    Value<bool?> pendingClosed = const Value.absent(),
     String? assetType,
     String? title,
     String? alias,
@@ -679,6 +751,10 @@ class Asset extends DataClass implements Insertable<Asset> {
         ? lastModifiedAt.value
         : this.lastModifiedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    closedAt: closedAt.present ? closedAt.value : this.closedAt,
+    pendingClosed: pendingClosed.present
+        ? pendingClosed.value
+        : this.pendingClosed,
     assetType: assetType ?? this.assetType,
     title: title ?? this.title,
     alias: alias ?? this.alias,
@@ -703,6 +779,10 @@ class Asset extends DataClass implements Insertable<Asset> {
           ? data.lastModifiedAt.value
           : this.lastModifiedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      closedAt: data.closedAt.present ? data.closedAt.value : this.closedAt,
+      pendingClosed: data.pendingClosed.present
+          ? data.pendingClosed.value
+          : this.pendingClosed,
       assetType: data.assetType.present ? data.assetType.value : this.assetType,
       title: data.title.present ? data.title.value : this.title,
       alias: data.alias.present ? data.alias.value : this.alias,
@@ -740,6 +820,8 @@ class Asset extends DataClass implements Insertable<Asset> {
           ..write('dirty: $dirty, ')
           ..write('lastModifiedAt: $lastModifiedAt, ')
           ..write('deletedAt: $deletedAt, ')
+          ..write('closedAt: $closedAt, ')
+          ..write('pendingClosed: $pendingClosed, ')
           ..write('assetType: $assetType, ')
           ..write('title: $title, ')
           ..write('alias: $alias, ')
@@ -759,12 +841,14 @@ class Asset extends DataClass implements Insertable<Asset> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     clientId,
     dirty,
     lastModifiedAt,
     deletedAt,
+    closedAt,
+    pendingClosed,
     assetType,
     title,
     alias,
@@ -779,7 +863,7 @@ class Asset extends DataClass implements Insertable<Asset> {
     averageValue,
     note,
     sortOrder,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -789,6 +873,8 @@ class Asset extends DataClass implements Insertable<Asset> {
           other.dirty == this.dirty &&
           other.lastModifiedAt == this.lastModifiedAt &&
           other.deletedAt == this.deletedAt &&
+          other.closedAt == this.closedAt &&
+          other.pendingClosed == this.pendingClosed &&
           other.assetType == this.assetType &&
           other.title == this.title &&
           other.alias == this.alias &&
@@ -811,6 +897,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
   final Value<bool> dirty;
   final Value<String?> lastModifiedAt;
   final Value<String?> deletedAt;
+  final Value<String?> closedAt;
+  final Value<bool?> pendingClosed;
   final Value<String> assetType;
   final Value<String> title;
   final Value<String> alias;
@@ -831,6 +919,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
     this.dirty = const Value.absent(),
     this.lastModifiedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
+    this.closedAt = const Value.absent(),
+    this.pendingClosed = const Value.absent(),
     this.assetType = const Value.absent(),
     this.title = const Value.absent(),
     this.alias = const Value.absent(),
@@ -852,6 +942,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
     this.dirty = const Value.absent(),
     this.lastModifiedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
+    this.closedAt = const Value.absent(),
+    this.pendingClosed = const Value.absent(),
     this.assetType = const Value.absent(),
     required String title,
     this.alias = const Value.absent(),
@@ -882,6 +974,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
     Expression<bool>? dirty,
     Expression<String>? lastModifiedAt,
     Expression<String>? deletedAt,
+    Expression<String>? closedAt,
+    Expression<bool>? pendingClosed,
     Expression<String>? assetType,
     Expression<String>? title,
     Expression<String>? alias,
@@ -903,6 +997,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
       if (dirty != null) 'dirty': dirty,
       if (lastModifiedAt != null) 'last_modified_at': lastModifiedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
+      if (closedAt != null) 'closed_at': closedAt,
+      if (pendingClosed != null) 'pending_closed': pendingClosed,
       if (assetType != null) 'asset_type': assetType,
       if (title != null) 'title': title,
       if (alias != null) 'alias': alias,
@@ -926,6 +1022,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
     Value<bool>? dirty,
     Value<String?>? lastModifiedAt,
     Value<String?>? deletedAt,
+    Value<String?>? closedAt,
+    Value<bool?>? pendingClosed,
     Value<String>? assetType,
     Value<String>? title,
     Value<String>? alias,
@@ -947,6 +1045,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
       dirty: dirty ?? this.dirty,
       lastModifiedAt: lastModifiedAt ?? this.lastModifiedAt,
       deletedAt: deletedAt ?? this.deletedAt,
+      closedAt: closedAt ?? this.closedAt,
+      pendingClosed: pendingClosed ?? this.pendingClosed,
       assetType: assetType ?? this.assetType,
       title: title ?? this.title,
       alias: alias ?? this.alias,
@@ -981,6 +1081,12 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
     }
     if (deletedAt.present) {
       map['deleted_at'] = Variable<String>(deletedAt.value);
+    }
+    if (closedAt.present) {
+      map['closed_at'] = Variable<String>(closedAt.value);
+    }
+    if (pendingClosed.present) {
+      map['pending_closed'] = Variable<bool>(pendingClosed.value);
     }
     if (assetType.present) {
       map['asset_type'] = Variable<String>(assetType.value);
@@ -1035,6 +1141,8 @@ class AssetsCompanion extends UpdateCompanion<Asset> {
           ..write('dirty: $dirty, ')
           ..write('lastModifiedAt: $lastModifiedAt, ')
           ..write('deletedAt: $deletedAt, ')
+          ..write('closedAt: $closedAt, ')
+          ..write('pendingClosed: $pendingClosed, ')
           ..write('assetType: $assetType, ')
           ..write('title: $title, ')
           ..write('alias: $alias, ')
@@ -13601,6 +13709,8 @@ typedef $$AssetsTableCreateCompanionBuilder =
       Value<bool> dirty,
       Value<String?> lastModifiedAt,
       Value<String?> deletedAt,
+      Value<String?> closedAt,
+      Value<bool?> pendingClosed,
       Value<String> assetType,
       required String title,
       Value<String> alias,
@@ -13623,6 +13733,8 @@ typedef $$AssetsTableUpdateCompanionBuilder =
       Value<bool> dirty,
       Value<String?> lastModifiedAt,
       Value<String?> deletedAt,
+      Value<String?> closedAt,
+      Value<bool?> pendingClosed,
       Value<String> assetType,
       Value<String> title,
       Value<String> alias,
@@ -13826,6 +13938,16 @@ class $$AssetsTableFilterComposer
 
   ColumnFilters<String> get deletedAt => $composableBuilder(
     column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get closedAt => $composableBuilder(
+    column: $table.closedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pendingClosed => $composableBuilder(
+    column: $table.pendingClosed,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -14114,6 +14236,16 @@ class $$AssetsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get closedAt => $composableBuilder(
+    column: $table.closedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get pendingClosed => $composableBuilder(
+    column: $table.pendingClosed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get assetType => $composableBuilder(
     column: $table.assetType,
     builder: (column) => ColumnOrderings(column),
@@ -14210,6 +14342,14 @@ class $$AssetsTableAnnotationComposer
 
   GeneratedColumn<String> get deletedAt =>
       $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get closedAt =>
+      $composableBuilder(column: $table.closedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get pendingClosed => $composableBuilder(
+    column: $table.pendingClosed,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get assetType =>
       $composableBuilder(column: $table.assetType, builder: (column) => column);
@@ -14487,6 +14627,8 @@ class $$AssetsTableTableManager
                 Value<bool> dirty = const Value.absent(),
                 Value<String?> lastModifiedAt = const Value.absent(),
                 Value<String?> deletedAt = const Value.absent(),
+                Value<String?> closedAt = const Value.absent(),
+                Value<bool?> pendingClosed = const Value.absent(),
                 Value<String> assetType = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> alias = const Value.absent(),
@@ -14507,6 +14649,8 @@ class $$AssetsTableTableManager
                 dirty: dirty,
                 lastModifiedAt: lastModifiedAt,
                 deletedAt: deletedAt,
+                closedAt: closedAt,
+                pendingClosed: pendingClosed,
                 assetType: assetType,
                 title: title,
                 alias: alias,
@@ -14529,6 +14673,8 @@ class $$AssetsTableTableManager
                 Value<bool> dirty = const Value.absent(),
                 Value<String?> lastModifiedAt = const Value.absent(),
                 Value<String?> deletedAt = const Value.absent(),
+                Value<String?> closedAt = const Value.absent(),
+                Value<bool?> pendingClosed = const Value.absent(),
                 Value<String> assetType = const Value.absent(),
                 required String title,
                 Value<String> alias = const Value.absent(),
@@ -14549,6 +14695,8 @@ class $$AssetsTableTableManager
                 dirty: dirty,
                 lastModifiedAt: lastModifiedAt,
                 deletedAt: deletedAt,
+                closedAt: closedAt,
+                pendingClosed: pendingClosed,
                 assetType: assetType,
                 title: title,
                 alias: alias,

@@ -298,6 +298,7 @@ async function loadAssets(supabase: SupabaseClient<any>, userId: string) {
       )
       .eq("user_id", userId)
       .is("deleted_at", null)
+      .is("closed_at", null)
       .order("sort_order").order("id")
   );
 
@@ -577,8 +578,8 @@ async function createSnapshotForUser(
     }))
   );
 
-  const { data: snapshotId, error } = await supabase.rpc(
-    "replace_portfolio_snapshot",
+  const { data: capture, error } = await supabase.rpc(
+    "capture_active_portfolio_snapshot",
     {
       p_user_id: userId,
       p_snapshot_date: snapshotDate,
@@ -595,12 +596,21 @@ async function createSnapshotForUser(
     },
   );
   if (error) throw new Error(`Failed to replace snapshot: ${error.message}`);
+  if (!capture?.created) {
+    return {
+      user_id: userId,
+      snapshot_date: snapshotDate,
+      created: false,
+      snapshot_id: capture?.snapshot_id,
+      reason: "preserved_historical_capture",
+    };
+  }
 
   return {
     user_id: userId,
     snapshot_date: snapshotDate,
     created: true,
-    snapshot_id: snapshotId,
+    snapshot_id: capture.snapshot_id,
     asset_count: assets.length,
     holding_item_count: holdingItems.length,
     cash_account_count: cashAccountItems.length,
