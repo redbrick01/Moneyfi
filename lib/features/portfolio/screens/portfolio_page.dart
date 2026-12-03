@@ -28,7 +28,6 @@ import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 import 'package:moneyfy/features/portfolio/services/portfolio_diagnosis_service.dart';
 import 'package:moneyfy/ui_scaffold/app_page_scaffold.dart';
 import 'package:moneyfy/utils/display_currency.dart';
-import 'forms/asset_form_page.dart';
 import 'package:moneyfy/features/shell/screens/target_allocation_sheet.dart';
 
 class PortfolioPage extends StatefulWidget {
@@ -46,10 +45,9 @@ class PortfolioPage extends StatefulWidget {
 }
 
 class _PortfolioPageState extends State<PortfolioPage> {
-  final Map<int, TextEditingController> _targetControllers = {};
   late Future<_PortfolioPageData> _pageFuture;
-  String? _selectedAssetLabel;
-  String? _selectedHoldingLabel;
+  int? _selectedAssetId;
+  String? _selectedHoldingKey;
   bool _isGeneratingDiagnosis = false;
 
   @override
@@ -76,23 +74,6 @@ class _PortfolioPageState extends State<PortfolioPage> {
     });
   }
 
-  Future<void> _openAssetForm([AssetItem? item]) async {
-    final bool? changed;
-    if (item == null) {
-      changed = await context.openAssetCreate();
-    } else {
-      changed = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(builder: (_) => AssetFormPage(item: item)),
-      );
-    }
-
-    if (changed == true && mounted) {
-      setState(() {
-        _pageFuture = _loadPortfolioPageData();
-      });
-    }
-  }
-
   Future<void> _openAssetDetail(int assetId) async {
     await context.openAssetDetail(AssetDetailRouteArgs(assetId: assetId));
     if (!mounted) return;
@@ -101,16 +82,29 @@ class _PortfolioPageState extends State<PortfolioPage> {
     });
   }
 
-  void _openPortfolioDiagnosisDetail() {
-    unawaited(context.openPortfolioDiagnosis());
+  Future<void> _openHoldingDetail(HoldingItem holding) async {
+    final id = holding.id;
+    if (id == null) return;
+    if (holding.isCashLike) {
+      await context.openCashAccountDetail(
+        CashAccountDetailRouteArgs(
+          holdingId: id,
+          holdingClientId: holding.clientId,
+        ),
+      );
+    } else {
+      await context.openHoldingDetail(
+        HoldingDetailRouteArgs(
+          holdingId: id,
+          holdingClientId: holding.clientId,
+        ),
+      );
+    }
+    if (mounted) setState(() => _pageFuture = _loadPortfolioPageData());
   }
 
-  @override
-  void dispose() {
-    for (final controller in _targetControllers.values) {
-      controller.dispose();
-    }
-    super.dispose();
+  void _openPortfolioDiagnosisDetail() {
+    unawaited(context.openPortfolioDiagnosis());
   }
 
   @override
@@ -166,20 +160,26 @@ class _PortfolioPageState extends State<PortfolioPage> {
         }
 
         final data = snapshot.data ?? const _PortfolioPageData.empty();
-        final items = _buildAllocations(data.assets);
+        final targetItems = _buildAllocations(data.assets, includeZero: true);
+        final items = targetItems.where((item) => item.amount > 0).toList();
 
-        if (_selectedAssetLabel != null &&
-            !items.any((element) => element.label == _selectedAssetLabel)) {
-          _selectedAssetLabel = null;
-          _selectedHoldingLabel = null;
+        if (_selectedAssetId != null &&
+            !items.any((element) => element.assetId == _selectedAssetId)) {
+          _selectedAssetId = null;
+          _selectedHoldingKey = null;
         }
 
-        _syncTargetControllers(items, data.targetRatios);
-        final targetRatios = _readTargetRatios(items);
-        final rebalanceEntries = _buildRebalanceEntries(
-          items: items,
-          targetRatios: targetRatios,
+        final targetTotal = targetItems.fold<double>(
+          0,
+          (sum, item) => sum + (data.targetRatios[item.assetId] ?? 0),
         );
+        final hasTargets = (targetTotal - 100).abs() < 0.001;
+        final rebalanceEntries = hasTargets
+            ? _buildRebalanceEntries(
+                items: targetItems,
+                targetRatios: data.targetRatios,
+              )
+            : <_RebalancingEntry>[];
         return AppPageScaffold(
           title: '포트폴리오',
           enablePullToRefresh: true,
@@ -196,58 +196,88 @@ class _PortfolioPageState extends State<PortfolioPage> {
                 },
               ),
               SizedBox(height: context.spacing.sectionGap),
-              if (items.isEmpty)
-                _PortfolioSectionBasePlate(
+              if (targetItems.isEmpty)
+                const _PortfolioSectionBasePlate(
                   child: AppInnerPanel(
                     child: _PortfolioEmptyContent(
                       title: '자산을 추가하면 비중을 볼 수 있어요',
-                      description:
-                          '자산군을 만든 뒤 보유 종목이나 현금 계좌를 추가하면 비중과 리밸런싱을 확인할 수 있어요.',
+                      description: '홈 탭의 자산 목록에서 + 버튼을 눌러 자산군을 추가해 주세요.',
                       icon: AppIconName.pieChart,
-                      actionLabel: '자산 추가',
-                      onAction: () => _openAssetForm(),
                     ),
                   ),
                 )
               else ...[
-                _AllocationSectionCard(
-                  items: items,
-                  selectedAssetLabel: _selectedAssetLabel,
-                  selectedHoldingLabel: _selectedHoldingLabel,
-                  onSelectAsset: (label) {
-                    setState(() {
-                      if (_selectedAssetLabel == label) {
-                        _selectedAssetLabel = null;
-                      } else {
-                        _selectedAssetLabel = label;
-                      }
-                      _selectedHoldingLabel = null;
-                    });
-                  },
-                  onSelectHolding: (label) {
-                    setState(() {
-                      _selectedHoldingLabel = _selectedHoldingLabel == label
-                          ? null
-                          : label;
-                    });
-                  },
-                  onOpenAssetDetail: _openAssetDetail,
-                ),
+                if (items.isNotEmpty)
+                  _AllocationSectionCard(
+                    items: items,
+                    selectedAssetId: _selectedAssetId,
+                    selectedHoldingKey: _selectedHoldingKey,
+                    onSelectAsset: (id) {
+                      setState(() {
+                        if (_selectedAssetId == id) {
+                          _selectedAssetId = null;
+                        } else {
+                          _selectedAssetId = id;
+                        }
+                        _selectedHoldingKey = null;
+                      });
+                    },
+                    onSelectHolding: (key) {
+                      setState(() {
+                        _selectedHoldingKey = _selectedHoldingKey == key
+                            ? null
+                            : key;
+                      });
+                    },
+                    onOpenAssetDetail: _openAssetDetail,
+                    onOpenHoldingDetail: _openHoldingDetail,
+                  ),
+                for (final asset in data.assets.where(
+                  (asset) =>
+                      asset.id != null &&
+                      !asset.isHidden &&
+                      asset.totalValuationAmount <= 0,
+                ))
+                  SectionCard(
+                    title: asset.displayName,
+                    child: Wrap(
+                      children: [
+                        if (asset.assetType != '현금')
+                          TextButton(
+                            onPressed: () =>
+                                _addHolding(asset.id!, cash: false),
+                            child: const Text('종목 추가'),
+                          ),
+                        TextButton(
+                          onPressed: () => _addHolding(asset.id!, cash: true),
+                          child: const Text('현금 계좌 추가'),
+                        ),
+                        TextButton(
+                          onPressed: () => _openAssetDetail(asset.id!),
+                          child: const Text('상세 보기'),
+                        ),
+                      ],
+                    ),
+                  ),
                 SizedBox(height: context.spacing.sectionGap),
                 _RebalancingSectionCard(
                   entries: rebalanceEntries,
-                  onOpenTargetSheet: () => _openTargetAllocationSheet(items),
+                  onOpenTargetSheet: () => _openTargetAllocationSheet(
+                    targetItems,
+                    data.targetRatios,
+                  ),
                 ),
                 SizedBox(height: context.spacing.sectionGap),
-                _PortfolioDiagnosisSectionCard(
-                  diagnosis: data.diagnosis,
-                  isGenerating: _isGeneratingDiagnosis,
-                  generatedAt: data.diagnosisCachedAt,
-                  onGenerate: data.diagnosisPayload == null
-                      ? null
-                      : () => _generatePortfolioDiagnosis(data),
-                  onOpenDetail: _openPortfolioDiagnosisDetail,
-                ),
+                if (items.isNotEmpty)
+                  _PortfolioDiagnosisSectionCard(
+                    diagnosis: data.diagnosis,
+                    isGenerating: _isGeneratingDiagnosis,
+                    generatedAt: data.diagnosisCachedAt,
+                    onGenerate: data.diagnosisPayload == null
+                        ? null
+                        : () => _generatePortfolioDiagnosis(data),
+                    onOpenDetail: _openPortfolioDiagnosisDetail,
+                  ),
               ],
             ],
           ),
@@ -256,38 +286,19 @@ class _PortfolioPageState extends State<PortfolioPage> {
     );
   }
 
-  void _syncTargetControllers(
+  Future<void> _addHolding(int assetId, {required bool cash}) async {
+    final changed = cash
+        ? await context.openCashAccountCreate(assetId: assetId)
+        : await context.openAssetBuyCreate(assetId: assetId);
+    if (mounted && changed == true) {
+      setState(() => _pageFuture = _loadPortfolioPageData());
+    }
+  }
+
+  Future<void> _openTargetAllocationSheet(
     List<_AllocationItem> items,
-    Map<int, double> targetRatios,
-  ) {
-    final assetIds = items.map((item) => item.assetId).toSet();
-
-    final staleKeys = _targetControllers.keys
-        .where((key) => !assetIds.contains(key))
-        .toList();
-    for (final key in staleKeys) {
-      _targetControllers.remove(key)?.dispose();
-    }
-
-    for (final item in items) {
-      _targetControllers.putIfAbsent(
-        item.assetId,
-        () => TextEditingController(
-          text: (targetRatios[item.assetId] ?? item.ratio).toStringAsFixed(1),
-        ),
-      );
-    }
-  }
-
-  Map<int, double> _readTargetRatios(List<_AllocationItem> items) {
-    return {
-      for (final item in items)
-        item.assetId:
-            double.tryParse(_targetControllers[item.assetId]?.text ?? '') ?? 0,
-    };
-  }
-
-  Future<void> _openTargetAllocationSheet(List<_AllocationItem> items) async {
+    Map<int, double> targets,
+  ) async {
     final entries = items
         .map(
           (item) => TargetAllocationEntry(
@@ -301,14 +312,14 @@ class _PortfolioPageState extends State<PortfolioPage> {
     final saved = await showTargetAllocationSheet(
       context: context,
       entries: entries,
-      controllers: _targetControllers,
+      targets: targets,
       onSave: (ratios) async {
         await AppDatabase.instance.saveAssetAllocationTargets(ratios);
       },
     );
 
     if (saved == true && mounted) {
-      setState(() {});
+      setState(() => _pageFuture = _loadPortfolioPageData());
       AppSnackBar.showSuccess(
         context,
         '목표 비중이 저장됐어요.',
@@ -393,15 +404,11 @@ class _PortfolioEmptyContent extends StatelessWidget {
     required this.title,
     required this.description,
     required this.icon,
-    this.actionLabel,
-    this.onAction,
   });
 
   final String title;
   final String description;
   final AppIconName icon;
-  final String? actionLabel;
-  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -435,14 +442,6 @@ class _PortfolioEmptyContent extends StatelessWidget {
             textAlign: TextAlign.center,
             style: context.typography.meta,
           ),
-          if (actionLabel != null && onAction != null) ...[
-            SizedBox(height: context.spacing.md),
-            AppPrimaryButton(
-              label: actionLabel!,
-              onPressed: onAction,
-              expand: true,
-            ),
-          ],
         ],
       ),
     );
@@ -474,8 +473,12 @@ class _AllocationItem {
     required this.color,
     required this.icon,
     required this.holdings,
+    this.holding,
   });
 
+  final HoldingItem? holding;
+  String get holdingKey =>
+      '${holding?.isCashLike}:${holding?.clientId ?? holding?.id ?? label}';
   final int assetId;
   final String label;
   final double amount;
@@ -485,12 +488,18 @@ class _AllocationItem {
   final List<HoldingItem> holdings;
 }
 
-List<_AllocationItem> _buildAllocations(List<AssetItem> assets) {
+List<_AllocationItem> _buildAllocations(
+  List<AssetItem> assets, {
+  bool includeZero = false,
+}) {
   final entries = assets
       .where((asset) => !asset.isHidden)
       .where((asset) => asset.id != null)
-      .map((asset) => (asset: asset, amount: asset.totalValuationAmount))
-      .where((entry) => entry.amount > 0)
+      .map(
+        (asset) =>
+            (asset: asset, amount: math.max(0.0, asset.totalValuationAmount)),
+      )
+      .where((entry) => includeZero || entry.amount > 0)
       .toList();
   final totalValue = entries.fold<double>(
     0,
@@ -547,37 +556,56 @@ List<_AllocationItem> _groupChartAllocations(List<_AllocationItem> items) {
 Widget buildAllocationSectionForTesting(
   List<AssetItem> assets, {
   ValueChanged<String>? onSelectAsset,
-}) => _AllocationSectionCard(
-  items: _buildAllocations(assets),
-  selectedAssetLabel: null,
-  selectedHoldingLabel: null,
-  onSelectAsset: onSelectAsset ?? (_) {},
-  onSelectHolding: (_) {},
-  onOpenAssetDetail: (_) {},
-);
+  ValueChanged<HoldingItem>? onOpenHoldingDetail,
+}) {
+  int? assetId;
+  String? holdingKey;
+  return StatefulBuilder(
+    builder: (context, setState) => _AllocationSectionCard(
+      items: _buildAllocations(assets),
+      selectedAssetId: assetId,
+      selectedHoldingKey: holdingKey,
+      onSelectAsset: (id) {
+        setState(() {
+          assetId = assetId == id ? null : id;
+          holdingKey = null;
+        });
+        onSelectAsset?.call(
+          assets.firstWhere((asset) => asset.id == id).displayName,
+        );
+      },
+      onSelectHolding: (key) =>
+          setState(() => holdingKey = holdingKey == key ? null : key),
+      onOpenAssetDetail: (_) {},
+      onOpenHoldingDetail: onOpenHoldingDetail ?? (_) {},
+    ),
+  );
+}
 
 class _AllocationSectionCard extends StatelessWidget {
   const _AllocationSectionCard({
     required this.items,
-    required this.selectedAssetLabel,
-    required this.selectedHoldingLabel,
+    required this.selectedAssetId,
+    required this.selectedHoldingKey,
     required this.onSelectAsset,
     required this.onSelectHolding,
     required this.onOpenAssetDetail,
+    required this.onOpenHoldingDetail,
   });
 
   final List<_AllocationItem> items;
-  final String? selectedAssetLabel;
-  final String? selectedHoldingLabel;
-  final ValueChanged<String> onSelectAsset;
+  final int? selectedAssetId;
+  final String? selectedHoldingKey;
+  final ValueChanged<int> onSelectAsset;
+  final ValueChanged<HoldingItem> onOpenHoldingDetail;
   final ValueChanged<String> onSelectHolding;
   final ValueChanged<int> onOpenAssetDetail;
 
   @override
   Widget build(BuildContext context) {
-    final selectedIndex = selectedAssetLabel == null
+    final selectedIndex = selectedAssetId == null
         ? null
-        : items.indexWhere((item) => item.label == selectedAssetLabel);
+        : items.indexWhere((item) => item.assetId == selectedAssetId);
     final selectedItem = selectedIndex == null || selectedIndex < 0
         ? null
         : items[selectedIndex];
@@ -591,7 +619,9 @@ class _AllocationSectionCard extends StatelessWidget {
         : _buildHoldingAllocationItems(selectedAssetItem, totalPortfolioValue);
     final showHoldingBreakdown = holdingItems.isNotEmpty;
     final selectedHoldingIndex = showHoldingBreakdown
-        ? holdingItems.indexWhere((item) => item.label == selectedHoldingLabel)
+        ? holdingItems.indexWhere(
+            (item) => item.holdingKey == selectedHoldingKey,
+          )
         : -1;
     final selectedHoldingItem = selectedHoldingIndex < 0
         ? null
@@ -608,11 +638,13 @@ class _AllocationSectionCard extends StatelessWidget {
     final chartSelectedIndex = selectedDetailIndex < 0
         ? null
         : math.min(selectedDetailIndex, chartItems.length - 1);
-    final sorted = [...items]..sort((a, b) => b.ratio.compareTo(a.ratio));
-    final topOne = sorted.isEmpty ? null : sorted.first;
-    final topThreeRatio = sorted
-        .take(3)
-        .fold<double>(0, (sum, item) => sum + item.ratio);
+    // Allocation items are ordered by descending valuation.
+    final concentration = [
+      if (items.length >= 2)
+        '가장 큰 자산군 · ${items.first.label} ${items.first.ratio.toStringAsFixed(1)}%',
+      if (items.length >= 4)
+        '상위 3개 합계 ${items.take(3).fold<double>(0, (sum, item) => sum + item.ratio).toStringAsFixed(1)}%',
+    ];
 
     return SectionCard(
       title: '자산 비중',
@@ -637,6 +669,7 @@ class _AllocationSectionCard extends StatelessWidget {
                   children: [
                     for (var i = 0; i < items.length; i++)
                       Padding(
+                        key: ValueKey(items[i].assetId),
                         padding: EdgeInsets.only(
                           bottom: i == items.length - 1
                               ? 0
@@ -650,23 +683,42 @@ class _AllocationSectionCard extends StatelessWidget {
                                 ? otherAnchor
                                 : null,
                             children: [
-                              AllocationLegendRow(
-                                color: items[i].color,
-                                icon: items[i].icon,
-                                title: items[i].label,
-                                ratioText:
-                                    '${items[i].ratio.toStringAsFixed(1)}%',
-                                amountText: _formatCurrency(items[i].amount),
-                                isSelected: selectedIndex == i,
-                                onTap: () => onSelectAsset(items[i].label),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: AllocationLegendRow(
+                                      color: items[i].color,
+                                      icon: items[i].icon,
+                                      title: items[i].label,
+                                      ratioText:
+                                          '${items[i].ratio.toStringAsFixed(1)}%',
+                                      amountText: _formatCurrency(
+                                        items[i].amount,
+                                      ),
+                                      isSelected: selectedIndex == i,
+                                      onTap: () =>
+                                          onSelectAsset(items[i].assetId),
+                                    ),
+                                  ),
+                                  _DetailShortcut(
+                                    visible:
+                                        selectedIndex == i &&
+                                        selectedHoldingItem == null,
+                                    tooltip: '${items[i].label} 상세 보기',
+                                    onPressed: () =>
+                                        onOpenAssetDetail(items[i].assetId),
+                                  ),
+                                ],
                               ),
                               if (selectedIndex == i &&
                                   showHoldingBreakdown) ...[
                                 SizedBox(height: context.spacing.xs),
                                 _HoldingBreakdownList(
+                                  asset: items[i],
                                   items: holdingItems,
-                                  selectedLabel: selectedHoldingLabel,
+                                  selectedKey: selectedHoldingKey,
                                   onSelectHolding: onSelectHolding,
+                                  onOpen: onOpenHoldingDetail,
                                   otherIndex: otherIndex,
                                   otherAnchor: otherAnchor,
                                 ),
@@ -704,9 +756,9 @@ class _AllocationSectionCard extends StatelessWidget {
                       );
                     }
                   } else if (showHoldingBreakdown) {
-                    onSelectHolding(holdingItems[index].label);
+                    onSelectHolding(holdingItems[index].holdingKey);
                   } else {
-                    onSelectAsset(items[index].label);
+                    onSelectAsset(items[index].assetId);
                   }
                 },
               );
@@ -750,17 +802,17 @@ class _AllocationSectionCard extends StatelessWidget {
               );
             },
           ),
-          SizedBox(height: context.spacing.md),
-          SizedBox(
-            width: double.infinity,
-            child: Text(
-              topOne == null
-                  ? '상위 비중 정보가 없습니다.'
-                  : '상위 1개: ${topOne.label} ${topOne.ratio.toStringAsFixed(1)}% · 상위 3개 합계 ${topThreeRatio.toStringAsFixed(1)}%',
-              style: context.typography.caption,
-              textAlign: TextAlign.center,
+          if (concentration.isNotEmpty) ...[
+            SizedBox(height: context.spacing.md),
+            SizedBox(
+              width: double.infinity,
+              child: Text(
+                concentration.join(' · '),
+                style: context.typography.caption,
+                textAlign: TextAlign.center,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -788,6 +840,7 @@ List<_AllocationItem> _buildHoldingAllocationItems(
         (entry) => _AllocationItem(
           assetId: assetItem.assetId,
           label: entry.value.holding.name,
+          holding: entry.value.holding,
           amount: entry.value.amount,
           ratio: totalPortfolioValue == 0
               ? 0
@@ -802,16 +855,20 @@ List<_AllocationItem> _buildHoldingAllocationItems(
 
 class _HoldingBreakdownList extends StatelessWidget {
   const _HoldingBreakdownList({
+    required this.asset,
     required this.items,
-    required this.selectedLabel,
+    required this.selectedKey,
     required this.onSelectHolding,
+    required this.onOpen,
     required this.otherIndex,
     required this.otherAnchor,
   });
 
+  final _AllocationItem asset;
   final List<_AllocationItem> items;
-  final String? selectedLabel;
+  final String? selectedKey;
   final ValueChanged<String> onSelectHolding;
+  final ValueChanged<HoldingItem> onOpen;
   final int? otherIndex;
   final GlobalKey otherAnchor;
 
@@ -826,11 +883,39 @@ class _HoldingBreakdownList extends StatelessWidget {
               padding: EdgeInsets.only(
                 bottom: i == items.length - 1 ? 0 : context.spacing.xs,
               ),
-              child: _HoldingLegendRow(
-                key: i == otherIndex ? otherAnchor : null,
-                item: items[i],
-                isSelected: selectedLabel == items[i].label,
-                onTap: () => onSelectHolding(items[i].label),
+              key: i == otherIndex ? otherAnchor : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _HoldingLegendRow(
+                          item: items[i],
+                          isSelected: selectedKey == items[i].holdingKey,
+                          onTap: () => onSelectHolding(items[i].holdingKey),
+                        ),
+                      ),
+                      if (items[i].holding?.id != null)
+                        _DetailShortcut(
+                          visible: selectedKey == items[i].holdingKey,
+                          tooltip: '${items[i].label} 상세 보기',
+                          onPressed: () => onOpen(items[i].holding!),
+                        ),
+                    ],
+                  ),
+                  if (selectedKey == items[i].holdingKey)
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.spacing.sm,
+                        vertical: context.spacing.xs,
+                      ),
+                      child: Text(
+                        '전체 자산의 ${items[i].ratio.toStringAsFixed(1)}% · ${asset.label} 안에서 ${(100 * items[i].amount / asset.amount).toStringAsFixed(1)}%',
+                        style: context.typography.caption,
+                      ),
+                    ),
+                ],
               ),
             ),
         ],
@@ -841,7 +926,6 @@ class _HoldingBreakdownList extends StatelessWidget {
 
 class _HoldingLegendRow extends StatelessWidget {
   const _HoldingLegendRow({
-    super.key,
     required this.item,
     required this.isSelected,
     required this.onTap,
@@ -922,6 +1006,47 @@ class _HoldingLegendRow extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailShortcut extends StatelessWidget {
+  const _DetailShortcut({
+    required this.visible,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final bool visible;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: visible ? 1.0 : 0.0),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : context.motion.fast,
+      curve: Curves.easeOutCubic,
+      builder: (context, progress, child) {
+        if (progress == 0) return const SizedBox.shrink();
+        return ClipRect(
+          child: Align(
+            widthFactor: progress,
+            alignment: Alignment.centerLeft,
+            child: Opacity(opacity: progress, child: child),
+          ),
+        );
+      },
+      child: ExcludeSemantics(
+        excluding: !visible,
+        child: IconButton(
+          tooltip: tooltip,
+          onPressed: visible ? onPressed : null,
+          icon: const Icon(Icons.chevron_right),
         ),
       ),
     );
@@ -1163,6 +1288,22 @@ class _RebalancingEntry {
   final double targetRatio;
   final double deltaRatioPp;
   final double deltaAmount;
+
+  String get ratioChange {
+    var digits = 1;
+    while (deltaAmount.round() != 0 &&
+        digits < 12 &&
+        currentRatio.toStringAsFixed(digits) ==
+            targetRatio.toStringAsFixed(digits)) {
+      digits++;
+    }
+    return '${currentRatio.toStringAsFixed(digits)}% → ${targetRatio.toStringAsFixed(digits)}%';
+  }
+
+  String get adjustment {
+    if (deltaAmount.round() == 0) return '조정 없음';
+    return '${_formatCurrency(deltaAmount.abs())} ${deltaAmount > 0 ? '늘리기' : '줄이기'}';
+  }
 }
 
 List<_RebalancingEntry> _buildRebalanceEntries({
@@ -1174,7 +1315,7 @@ List<_RebalancingEntry> _buildRebalanceEntries({
   final totalValue = items.fold<double>(0, (sum, item) => sum + item.amount);
 
   final entries = items.map((item) {
-    final targetRatio = targetRatios[item.assetId] ?? item.ratio;
+    final targetRatio = targetRatios[item.assetId] ?? 0.0;
     final targetAmount = totalValue * (targetRatio / 100);
     final deltaAmount = targetAmount - item.amount;
     return _RebalancingEntry(
@@ -1208,24 +1349,22 @@ class _RebalancingSectionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '목표 대비 차이를 기반으로 매수/매도 필요 금액을 계산합니다.',
+            entries.isEmpty
+                ? '자산군별 목표 비중을 설정해 주세요.'
+                : '현재 비중과 목표 비중을 비교해 조정 금액을 계산합니다.',
             style: context.typography.meta,
           ),
           SizedBox(height: context.spacing.md),
-          if (entries.isEmpty)
-            Text('리밸런싱할 자산이 없습니다.', style: context.typography.meta),
           for (var i = 0; i < entries.length; i++) ...[
             RebalanceRow(
               icon: entries[i].icon,
               title: entries[i].label,
-              helper:
-                  '${entries[i].currentRatio.toStringAsFixed(1)}% → ${entries[i].targetRatio.toStringAsFixed(1)}%',
-              value:
-                  '${entries[i].deltaAmount >= 0 ? '+' : '-'}${_formatCurrency(entries[i].deltaAmount.abs())}',
+              helper: entries[i].ratioChange,
+              value: entries[i].adjustment,
               valueColor: entries[i].deltaAmount >= 0
                   ? context.colors.positiveOn
                   : context.colors.negativeOn,
-              singleLine: true,
+              singleLine: false,
             ),
             if (i != entries.length - 1) AppDivider(),
           ],
@@ -1281,6 +1420,7 @@ class _PortfolioDiagnosisSectionCard extends StatelessWidget {
               isLoading: isGenerating,
               onPressed: onGenerate,
             ),
+            AppSecondaryButton(label: '집중도·성과 보기', onPressed: onOpenDetail),
           ],
         ),
       );
@@ -1334,7 +1474,7 @@ class _PortfolioDiagnosisSectionCard extends StatelessWidget {
                 ),
                 SizedBox(height: context.spacing.xs),
                 AppGhostButton(
-                  label: '상세 진단 보기',
+                  label: '집중도·성과 보기',
                   onPressed: onOpenDetail,
                   expand: true,
                   icon: VisualSpec.icon.chevronRight,

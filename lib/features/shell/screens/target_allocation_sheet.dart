@@ -23,7 +23,7 @@ class TargetAllocationEntry {
 Future<bool?> showTargetAllocationSheet({
   required BuildContext context,
   required List<TargetAllocationEntry> entries,
-  required Map<int, TextEditingController> controllers,
+  required Map<int, double> targets,
   required Future<void> Function(Map<int, double> ratios) onSave,
 }) {
   return showModalBottomSheet<bool>(
@@ -32,7 +32,7 @@ Future<bool?> showTargetAllocationSheet({
     builder: (context) {
       return _TargetAllocationSheet(
         entries: entries,
-        controllers: controllers,
+        targets: targets,
         onSave: onSave,
       );
     },
@@ -42,12 +42,12 @@ Future<bool?> showTargetAllocationSheet({
 class _TargetAllocationSheet extends StatefulWidget {
   const _TargetAllocationSheet({
     required this.entries,
-    required this.controllers,
+    required this.targets,
     required this.onSave,
   });
 
   final List<TargetAllocationEntry> entries;
-  final Map<int, TextEditingController> controllers;
+  final Map<int, double> targets;
   final Future<void> Function(Map<int, double> ratios) onSave;
 
   @override
@@ -55,6 +55,21 @@ class _TargetAllocationSheet extends StatefulWidget {
 }
 
 class _TargetAllocationSheetState extends State<_TargetAllocationSheet> {
+  late final controllers = {
+    for (final item in widget.entries)
+      item.assetId: TextEditingController(
+        text: (widget.targets[item.assetId] ?? 0).toStringAsFixed(1),
+      ),
+  };
+
+  @override
+  void dispose() {
+    for (final controller in controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
   bool _isSaving = false;
   String? _errorMessage;
 
@@ -144,7 +159,7 @@ class _TargetAllocationSheetState extends State<_TargetAllocationSheet> {
                   final item = widget.entries[index];
                   return _TargetInputRow(
                     entry: item,
-                    controller: widget.controllers[item.assetId]!,
+                    controller: controllers[item.assetId]!,
                     onChanged: () => setState(() {}),
                   );
                 },
@@ -182,19 +197,19 @@ class _TargetAllocationSheetState extends State<_TargetAllocationSheet> {
   Map<int, double> _buildSaveMap() {
     return {
       for (final item in widget.entries)
-        item.assetId: _parseRatio(widget.controllers[item.assetId]?.text) ?? 0,
+        item.assetId: _parseRatio(controllers[item.assetId]?.text) ?? 0,
     };
   }
 
   double _sumRatios() {
     return widget.entries.fold<double>(0, (sum, item) {
-      return sum + (_parseRatio(widget.controllers[item.assetId]?.text) ?? 0);
+      return sum + (_parseRatio(controllers[item.assetId]?.text) ?? 0);
     });
   }
 
   bool _hasInvalidValues() {
     for (final item in widget.entries) {
-      final value = _parseRatio(widget.controllers[item.assetId]?.text);
+      final value = _parseRatio(controllers[item.assetId]?.text);
       if (value == null || value < 0 || value > 100) {
         return true;
       }

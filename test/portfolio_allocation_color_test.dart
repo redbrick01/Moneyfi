@@ -29,6 +29,7 @@ void main() {
   ) async {
     expect(VisualSpec.brand.allocationRankPalette.toSet(), hasLength(6));
     String? selected;
+    HoldingItem? opened;
     final assets = [
       for (var value = 1; value <= 8; value++)
         AssetItem(
@@ -46,6 +47,7 @@ void main() {
           note: '',
           holdings: [
             HoldingItem(
+              id: value,
               name: '종목 $value',
               symbol: '',
               quantity: 1,
@@ -67,6 +69,7 @@ void main() {
             child: buildAllocationSectionForTesting(
               assets,
               onSelectAsset: (label) => selected = label,
+              onOpenHoldingDetail: (holding) => opened = holding,
             ),
           ),
         ),
@@ -74,6 +77,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.textContaining('상위 3개 합계 58.3%'), findsOneWidget);
     expect(find.text('기타 8.3%'), findsOneWidget);
     final donut = find.ancestor(
       of: find.text('₩36').first,
@@ -86,8 +90,25 @@ void main() {
     expect(painter, paintsExactlyCountTimes(#drawArc, 7));
     final last = find.text('자산 1');
     await tester.ensureVisible(last);
+    expect(find.byTooltip('자산 1 상세 보기'), findsNothing);
     await tester.tap(last);
     expect(selected, '자산 1');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('자산 1 상세 보기'), findsOneWidget);
+    final holdingRow = find.text('종목 1').last;
+    await tester.ensureVisible(holdingRow);
+    await tester.tap(holdingRow);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('자산 1 상세 보기'), findsNothing);
+    expect(find.text('전체 자산의 2.8% · 자산 1 안에서 100.0%'), findsOneWidget);
+    final shortcut = find.byTooltip('종목 1 상세 보기');
+    await tester.ensureVisible(shortcut);
+    await tester.tap(shortcut);
+    expect(opened?.id, 1);
+    await tester.tap(holdingRow);
+    await tester.pumpAndSettle();
+    expect(shortcut, findsNothing);
+    expect(find.textContaining('전체 자산의'), findsNothing);
   });
 
   testWidgets('allocation chart stacks above the legend when space is tight', (
@@ -143,6 +164,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull, reason: 'Card width $width');
+      expect(find.text('가장 큰 자산군 · ISA 65.9%'), findsOneWidget);
+      expect(find.textContaining('상위 3개 합계'), findsNothing);
       final chart = tester.getCenter(find.text('₩13,763,409'));
       final legend = tester.getTopLeft(find.text('ISA'));
       if (width < 580) {
@@ -152,6 +175,15 @@ void main() {
         expect(chart.dy, greaterThan(legend.dy));
       }
       expect(tester.getTopRight(find.text('65.9%')).dx, lessThan(width));
+    }
+    for (final count in [1, 2]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(body: buildAllocationSectionForTesting(assets.take(count).toList())),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('가장 큰 자산군'), count == 1 ? findsNothing : findsOneWidget);
+      expect(find.textContaining('상위 3개 합계'), findsNothing);
     }
   });
 
@@ -175,7 +207,7 @@ void main() {
       'class _AllocationSectionCard',
     );
 
-    expect(stateSource, contains('_selectedHoldingLabel'));
+    expect(stateSource, contains('_selectedHoldingKey'));
     expect(allocationCardSource, contains('_buildHoldingAllocationItems'));
     expect(allocationCardSource, contains('selectedAssetItem'));
     expect(allocationCardSource, contains('_HoldingBreakdownList'));

@@ -10,15 +10,7 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
     addTearDown(tester.view.resetViewInsets);
 
-    final controllers = {
-      1: TextEditingController(text: '50'),
-      2: TextEditingController(text: '0'),
-    };
-    addTearDown(() {
-      for (final controller in controllers.values) {
-        controller.dispose();
-      }
-    });
+    Map<int, double>? saved;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -42,8 +34,10 @@ void main() {
                         currentRatio: 0,
                       ),
                     ],
-                    controllers: controllers,
-                    onSave: (_) async {},
+                    targets: const {},
+                    onSave: (ratios) async {
+                      saved = ratios;
+                    },
                   );
                 },
                 child: const Text('open'),
@@ -60,5 +54,23 @@ void main() {
     expect(find.text('저장'), findsOneWidget);
     expect(find.text('취소'), findsOneWidget);
     expect(find.text('합계가 100%여야 저장할 수 있어요.'), findsNothing);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    expect(tester.widget<TextField>(fields.first).controller!.text, '0.0');
+    await tester.enterText(fields.first, '80');
+    await tester.tap(find.text('취소'));
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(fields.first).controller!.text, '0.0');
+    await tester.enterText(fields.first, '80');
+    await tester.enterText(fields.last, '20');
+    await tester.pumpAndSettle();
+    expect(find.text('저장할 수 있어요.'), findsOneWidget);
+    await tester.tap(find.text('저장'));
+    await tester.pumpAndSettle();
+    expect(saved, {1: 80, 2: 20});
   });
 }

@@ -33,23 +33,33 @@ class _PortfolioInstrumentSearchState extends State<PortfolioInstrumentSearch> {
     super.dispose();
   }
 
+  List<({AssetItem asset, HoldingItem holding})> _matches(
+    MarketSearchResult result,
+  ) => [
+    for (final asset in widget.assets)
+      if (marketSearchAssetTypes(asset.assetType).contains(result.assetType))
+        for (final holding in asset.holdings)
+          if (holding.id != null &&
+              holding.quantity > 0 &&
+              holding.currencyCode == result.currencyCode &&
+              holding.symbol.trim().toUpperCase() ==
+                  result.symbol.trim().toUpperCase() &&
+              (holding.currencyCode != 'USD' ||
+                  holding.exchangeCode.isEmpty ||
+                  result.exchangeCode.isEmpty ||
+                  holding.exchangeCode == result.exchangeCode))
+            (asset: asset, holding: holding),
+  ];
+  String _destination(MarketSearchResult result) {
+    final groups = _matches(result).map((match) => match.asset).toSet();
+    if (groups.isEmpty) return '시세 보기';
+    if (groups.length == 1) return '보유 중 · ${groups.first.displayName}';
+    return '${groups.length}개 자산군에 보유';
+  }
+
   Future<void> openResult(MarketSearchResult result) async {
     FocusScope.of(context).unfocus();
-    final matches = [
-      for (final asset in widget.assets)
-        if (marketSearchAssetTypes(asset.assetType).contains(result.assetType))
-          for (final holding in asset.holdings)
-            if (holding.id != null &&
-                holding.quantity > 0 &&
-                holding.currencyCode == result.currencyCode &&
-                holding.symbol.trim().toUpperCase() ==
-                    result.symbol.trim().toUpperCase() &&
-                (holding.currencyCode != 'USD' ||
-                    holding.exchangeCode.isEmpty ||
-                    result.exchangeCode.isEmpty ||
-                    holding.exchangeCode == result.exchangeCode))
-              (asset: asset, holding: holding),
-    ];
+    final matches = _matches(result);
     if (matches.isEmpty) {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
@@ -115,7 +125,7 @@ class _PortfolioInstrumentSearchState extends State<PortfolioInstrumentSearch> {
         },
         itemBuilder: (_, result) => ListTile(
           title: Text(result.name),
-          subtitle: Text(result.marketLabel),
+          subtitle: Text('${result.marketLabel} · ${_destination(result)}'),
         ),
         onSelected: openResult,
         onEdited: () {},
