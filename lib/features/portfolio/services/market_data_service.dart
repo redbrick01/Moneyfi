@@ -49,6 +49,11 @@ class MarketRefreshResult {
 
 enum QuoteRead { normal, cachedOnly, refresh }
 
+typedef StoredPriceSnapshot = ({
+  String? revision,
+  List<Map<String, dynamic>> prices,
+});
+
 /// Shares one account's full price read until the next five-minute cron slot.
 class StoredPriceReads {
   StoredPriceReads({DateTime Function()? now}) : _now = now ?? DateTime.now;
@@ -56,41 +61,43 @@ class StoredPriceReads {
   final DateTime Function() _now;
   static const _interval = Duration(minutes: 5);
   String? _owner;
-  Future<List<Map<String, dynamic>>>? _pending;
-  List<Map<String, dynamic>>? _prices;
+  Future<StoredPriceSnapshot>? _pending;
+  StoredPriceSnapshot? _snapshot;
   int? _slot;
 
   void clear() {
     _owner = null;
     _pending = null;
-    _prices = null;
+    _snapshot = null;
     _slot = null;
   }
 
   Future<List<Map<String, dynamic>>> read(
     String owner, {
     required bool allowCached,
-    required Future<List<Map<String, dynamic>>> Function() fetch,
+    required Future<StoredPriceSnapshot> Function(StoredPriceSnapshot?) fetch,
   }) async {
     if (_owner != owner) {
       clear();
       _owner = owner;
     }
     final pending = _pending;
-    if (pending != null) return pending;
+    if (pending != null) return (await pending).prices;
     final slot = _now().millisecondsSinceEpoch ~/ _interval.inMilliseconds;
-    final prices = _prices;
-    if (allowCached && slot == _slot && prices != null) return prices;
+    final snapshot = _snapshot;
+    if (allowCached && slot == _slot && snapshot != null) {
+      return snapshot.prices;
+    }
 
-    _prices = null;
-    final request = _pending = fetch();
+    _slot = null;
+    final request = _pending = fetch(allowCached ? snapshot : null);
     try {
       final result = await request;
       if (identical(_pending, request)) {
-        _prices = result;
+        _snapshot = result;
         _slot = slot;
       }
-      return result;
+      return result.prices;
     } finally {
       if (identical(_pending, request)) _pending = null;
     }
@@ -303,9 +310,9 @@ class MarketDataService {
         ? await _storedPrices.read(
             userId,
             allowCached: automatic,
-            fetch: () => _fetchStoredPrices(userId),
+            fetch: (previous) => _fetchStoredPrices(userId, previous: previous),
           )
-        : await _fetchStoredPrices(userId, clientId: clientId);
+        : (await _fetchStoredPrices(userId, clientId: clientId)).prices;
     return AppDatabase.instance.applyServerHoldingPrices(
       prices,
       ownerId: userId,
@@ -316,24 +323,39 @@ class MarketDataService {
     );
   }
 
-  Future<List<Map<String, dynamic>>> _fetchStoredPrices(
+  Future<StoredPriceSnapshot> _fetchStoredPrices(
     String userId, {
     String? clientId,
+    StoredPriceSnapshot? previous,
   }) async {
     final response = await AuthService.client.functions.invoke(
       'update-holding-prices',
-      body: {'mode': 'read', 'user_id': userId, 'client_id': ?clientId},
+      body: {
+        'mode': 'read',
+        'user_id': userId,
+        'client_id': ?clientId,
+        if (clientId == null) 'price_revision': previous?.revision ?? '',
+      },
     );
     final payload = response.data;
-    if (response.status != 200 ||
-        payload is! Map ||
-        payload['ok'] != true ||
-        payload['prices'] is! List) {
+    if (response.status != 200 || payload is! Map || payload['ok'] != true) {
       throw StateError('Server holding prices are unavailable');
     }
-    return (payload['prices'] as List)
-        .whereType<Map<String, dynamic>>()
-        .toList();
+    final revision = payload['price_revision'];
+    if (payload['unchanged'] == true &&
+        previous != null &&
+        revision is String &&
+        revision == previous.revision) {
+      return previous;
+    }
+    final prices = payload['prices'];
+    if (prices is! List) {
+      throw StateError('Server holding prices are unavailable');
+    }
+    return (
+      revision: revision is String ? revision : null,
+      prices: prices.whereType<Map<String, dynamic>>().toList(),
+    );
   }
 
   Future<void> clearLocalCache() async {

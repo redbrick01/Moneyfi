@@ -10,6 +10,7 @@ class SettingsActionRow extends StatelessWidget {
     required this.icon,
     required this.title,
     this.subtitle,
+    this.subtitleMaxLines = 2,
     this.onTap,
     this.enabled = true,
     this.isDestructive = false,
@@ -19,6 +20,7 @@ class SettingsActionRow extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? subtitle;
+  final int? subtitleMaxLines;
   final VoidCallback? onTap;
   final bool enabled;
   final bool isDestructive;
@@ -87,8 +89,10 @@ class SettingsActionRow extends StatelessWidget {
                         SizedBox(height: context.spacing.xs / 2),
                         Text(
                           subtitle!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                          maxLines: subtitleMaxLines,
+                          overflow: subtitleMaxLines == null
+                              ? TextOverflow.visible
+                              : TextOverflow.ellipsis,
                           style: context.typography.meta,
                         ),
                       ],

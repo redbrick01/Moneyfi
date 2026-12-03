@@ -40,9 +40,11 @@ export function stockQuotePlan(market: Market, now: Date): StockQuotePlan | null
   if (millis >= session.open * 1000 && millis < close) {
     return { kind: "intraday", date, checkedAt: now.toISOString() };
   }
-  // Allow the daily feed to publish, then retry missing quotes for 90 minutes.
-  // All retries use the same timestamp so the quote RPC accepts each close once.
-  if (millis >= close + 5 * 60_000 && millis < close + 90 * 60_000) {
+  // Once the daily feed is available, catch up missing closes even after an outage.
+  // After 90 minutes, use one five-minute cron slot per quarter hour until midnight.
+  const minutesSinceClose = Math.floor((millis - close) / 60_000);
+  if (minutesSinceClose >= 5 &&
+      (minutesSinceClose < 90 || minutesSinceClose % 15 < 5)) {
     return { kind: "close", date, checkedAt: new Date(close).toISOString() };
   }
   return null;

@@ -22,9 +22,16 @@ void main() {
           cache.read(
             'owner',
             allowCached: automatic,
-            fetch: () async => [
-              {'version': ++requests},
-            ],
+            fetch: (previous) async {
+              if (!automatic) expect(previous, isNull);
+              if (requests == 2) expect(previous?.revision, '2');
+              return (
+                revision: '${++requests}',
+                prices: [
+                  {'version': requests},
+                ],
+              );
+            },
           );
 
       for (var minute = 1; minute <= 4; minute++) {
@@ -44,33 +51,39 @@ void main() {
     'overlapping price reads stay with their owner and failures can retry',
     () async {
       final cache = StoredPriceReads(now: () => DateTime.utc(2026));
-      final pending = Completer<List<Map<String, dynamic>>>();
+      final pending = Completer<StoredPriceSnapshot>();
       final first = cache.read(
         'A',
         allowCached: true,
-        fetch: () => pending.future,
+        fetch: (_) => pending.future,
       );
       final joined = cache.read(
         'A',
         allowCached: false,
-        fetch: () => throw StateError('duplicate'),
+        fetch: (_) => throw StateError('duplicate'),
       );
       final b = await cache.read(
         'B',
         allowCached: true,
-        fetch: () async => [
-          {'owner': 'B'},
-        ],
+        fetch: (_) async => (
+          revision: null,
+          prices: [
+            {'owner': 'B'},
+          ],
+        ),
       );
-      pending.complete([
-        {'owner': 'A'},
-      ]);
+      pending.complete((
+        revision: null,
+        prices: [
+          {'owner': 'A'},
+        ],
+      ));
       expect(await first, await joined);
       expect(
         await cache.read(
           'B',
           allowCached: true,
-          fetch: () => throw StateError('duplicate'),
+          fetch: (_) => throw StateError('duplicate'),
         ),
         b,
       );
@@ -78,12 +91,17 @@ void main() {
         cache.read(
           'B',
           allowCached: false,
-          fetch: () async => throw StateError('failed'),
+          fetch: (_) async => throw StateError('failed'),
         ),
         throwsStateError,
       );
       expect(
-        await cache.read('B', allowCached: true, fetch: () async => []),
+        await cache.read(
+          'B',
+          allowCached: true,
+          fetch: (_) async =>
+              (revision: null, prices: <Map<String, dynamic>>[]),
+        ),
         isEmpty,
       );
     },

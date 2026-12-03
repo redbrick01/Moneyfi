@@ -580,25 +580,52 @@ Deno.serve(async (req) => {
       };
     }
 
+    let priceRevision: string | undefined;
+    if (
+      readOnly && targetUserId && body.client_id == null &&
+      typeof body.price_revision === "string"
+    ) {
+      const { data, error } = await supabase.rpc("holding_price_read_revision", {
+        p_user_id: targetUserId,
+      });
+      if (error || typeof data !== "string") {
+        throw new Error("Could not check the price revision");
+      }
+      priceRevision = data;
+      if (priceRevision === body.price_revision) {
+        return Response.json({
+          ok: true,
+          price_revision: priceRevision,
+          unchanged: true,
+        });
+      }
+    }
+
     const now = new Date();
     const plans = { KR: stockQuotePlan("KR", now), US: stockQuotePlan("US", now) };
-    const useQuoteChecks = readOnly || plans.KR?.kind === "close" || plans.US?.kind === "close";
+    const useQuoteChecks = readOnly || plans.KR?.kind === "close" ||
+      plans.US?.kind === "close";
+    const eligibleMarkets = [
+      "continuous",
+      ...(["KR", "US"] as const).filter((market) => plans[market]),
+    ];
     const { data } = await fetchAllRows(() => {
       let query = supabase
-        .from(useQuoteChecks ? "holdings_with_quote_checks" : "holdings")
+        .from("holding_quote_candidates")
         .select(
-          `id, asset_id, client_id, user_id, symbol, currency_code, exchange_code, deleted_at, current_price, instrument_asset_type, ${useQuoteChecks ? "market_updated_at:quote_checked_at" : "market_updated_at"}, assets!inner(asset_type)`,
+          `id, asset_id, client_id, user_id, symbol, currency_code, exchange_code, current_price, instrument_asset_type:asset_type, ${useQuoteChecks ? "market_updated_at:quote_checked_at" : "market_updated_at"}`,
           { count: "exact" },
-        )
-        .is("deleted_at", null)
-        .is("assets.deleted_at", null)
-        .gt("quantity", 0);
+        );
 
       if (targetUserId) {
         query = query.eq("user_id", targetUserId);
       }
-      if (readOnly && body.client_id != null) {
-        query = query.eq("client_id", body.client_id);
+      if (readOnly) {
+        query = query.not("client_id", "is", null)
+          .not("quote_checked_at", "is", null).gt("current_price", 0);
+        if (body.client_id != null) query = query.eq("client_id", body.client_id);
+      } else {
+        query = query.in("quote_market", eligibleMarkets);
       }
       return query.order("id");
     });
@@ -613,6 +640,7 @@ Deno.serve(async (req) => {
     if (readOnly) {
       return Response.json({
         ok: true,
+        price_revision: priceRevision,
         prices: candidates.map(({ holding }) => holding).filter((holding) =>
           holding.client_id && holding.market_updated_at &&
           holding.current_price != null && holding.current_price > 0

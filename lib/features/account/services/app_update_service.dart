@@ -38,7 +38,7 @@ final _releaseTag = RegExp(
 
 Future<AppRelease?> fetchLatestAppRelease(
   http.Client client,
-  UpdatePackage package,
+  UpdatePackage? package,
 ) async {
   final response = await client
       .get(
@@ -64,12 +64,14 @@ Future<AppRelease?> fetchLatestAppRelease(
   if (tag is! String || !_releaseTag.hasMatch(tag) || assets is! List) {
     throw const FormatException('Invalid release information');
   }
-  final hasPackage = assets.any(
-    (asset) =>
-        asset is Map &&
-        asset['name'] == package.fileName &&
-        asset['state'] == 'uploaded',
-  );
+  final hasPackage =
+      package != null &&
+      assets.any(
+        (asset) =>
+            asset is Map &&
+            asset['name'] == package.fileName &&
+            asset['state'] == 'uploaded',
+      );
   return (
     version: tag.substring(1),
     downloadUri: hasPackage

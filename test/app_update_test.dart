@@ -8,6 +8,7 @@ import 'package:moneyfy/design_system/app_theme.dart';
 import 'package:moneyfy/features/account/screens/my_page.dart';
 import 'package:moneyfy/features/account/services/app_update_service.dart';
 import 'package:moneyfy/features/account/widgets/app_update_setting.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 String _releaseBody(
   String fileName, {
@@ -84,6 +85,15 @@ void main() {
     );
   });
 
+  test('checks the public version on devices without an installer', () async {
+    final client = MockClient(
+      (_) async => http.Response(_releaseBody('moneyfy-android.apk'), 200),
+    );
+    final release = await fetchLatestAppRelease(client, null);
+    expect(release?.version, '12.10.3');
+    expect(release?.downloadUri, isNull);
+  });
+
   test('distinguishes no public release from a server failure', () async {
     expect(
       await fetchLatestAppRelease(
@@ -104,6 +114,13 @@ void main() {
   testWidgets('My shows the download card without configuring login', (
     tester,
   ) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Moneyfy',
+      packageName: 'moneyfy',
+      version: '1.2.3',
+      buildNumber: '45',
+      buildSignature: '',
+    );
     await http.runWithClient(
       () async {
         await tester.pumpWidget(
@@ -115,9 +132,12 @@ void main() {
           greaterThan(tester.getBottomLeft(find.text('동기화 설정이 필요해요')).dy),
         );
         if (appReleaseVersion.isEmpty) {
+          const developmentVersion = '현재 버전 1.2.3+45 (개발 빌드)';
+          expect(find.text(developmentVersion), findsOneWidget);
           await tester.tap(find.text('업데이트 확인'));
           await tester.pumpAndSettle();
           expect(find.text('공개 버전 다운로드'), findsOneWidget);
+          expect(find.text(developmentVersion), findsOneWidget);
         } else if (!isNewerAppVersion('12.10.3', appReleaseVersion)) {
           expect(find.textContaining('현재 설치된 버전이 최신이에요.'), findsOneWidget);
           expect(find.text('다운로드'), findsNothing);
@@ -125,7 +145,7 @@ void main() {
         } else {
           expect(find.text('새 업데이트가 있어요'), findsOneWidget);
         }
-        expect(find.text('Moneyfy 12.10.3'), findsOneWidget);
+        expect(find.text('최신 공개 버전 12.10.3'), findsOneWidget);
         expect(find.text('다운로드'), findsOneWidget);
         expect(find.byType(AlertDialog), findsNothing);
       },
@@ -175,13 +195,17 @@ void main() {
           expect(requests, 2);
           expect(find.text('새 업데이트가 있어요'), findsNothing);
           expect(find.textContaining('현재 설치된 버전이 최신이에요.'), findsNothing);
+          expect(find.textContaining('최신 공개 버전 12.10.3'), findsOneWidget);
 
           assetState = 'uploaded';
           await setMyActive(false);
           await setMyActive(true);
           expect(requests, 3);
           expect(find.text('새 업데이트가 있어요'), findsOneWidget);
-          expect(find.textContaining('Moneyfy 12.10.3 · 다운로드'), findsOneWidget);
+          expect(
+            find.textContaining('최신 공개 버전 12.10.3 · 다운로드'),
+            findsOneWidget,
+          );
 
           tag = 'v12.9.8';
           await setMyActive(false);

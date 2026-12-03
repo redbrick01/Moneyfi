@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:moneyfy/components/cards/status_card.dart';
@@ -30,7 +31,8 @@ class AppUpdateSetting extends StatefulWidget {
 class _AppUpdateSettingState extends State<AppUpdateSetting> {
   static const _upToDateMessage = '현재 설치된 버전이 최신이에요.';
   final _package = UpdatePackage.current;
-  AppRelease? _availableUpdate;
+  AppRelease? _latestRelease;
+  String? _developmentVersion;
   bool _isUpToDate = false;
   bool _isChecking = false;
   bool _isOpeningDownload = false;
@@ -38,47 +40,65 @@ class _AppUpdateSettingState extends State<AppUpdateSetting> {
   @override
   void initState() {
     super.initState();
+    if (widget.installedVersion.isEmpty) _loadDevelopmentVersion();
     if (widget.isActive) _checkAutomatically();
   }
 
   @override
   void didUpdateWidget(covariant AppUpdateSetting oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.installedVersion.isEmpty &&
+        oldWidget.installedVersion.isNotEmpty) {
+      _loadDevelopmentVersion();
+    }
     if (widget.isActive && !oldWidget.isActive) _checkAutomatically();
   }
 
-  void _checkAutomatically() {
-    final package = _package;
-    if (package == null || widget.installedVersion.isEmpty) return;
-    _checkForUpdate(package);
+  Future<void> _loadDevelopmentVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted || info.version.isEmpty) return;
+      final buildNumber = info.buildNumber;
+      setState(() {
+        _developmentVersion = buildNumber.isEmpty
+            ? info.version
+            : '${info.version}+$buildNumber';
+      });
+    } catch (_) {
+      // The public release can still be checked if package metadata is missing.
+    }
   }
 
-  Future<void> _checkForUpdate(
-    UpdatePackage package, {
-    bool manual = false,
-  }) async {
+  void _checkAutomatically() {
+    if (_package == null || widget.installedVersion.isEmpty) return;
+    _checkForUpdate();
+  }
+
+  Future<void> _checkForUpdate({bool manual = false}) async {
     if (_isChecking) return;
     setState(() => _isChecking = true);
     final client = http.Client();
     try {
-      final release = await fetchLatestAppRelease(client, package);
+      final release = await fetchLatestAppRelease(client, _package);
       if (!mounted) return;
       final installedVersion = widget.installedVersion;
       final isNewer =
           release != null &&
           (installedVersion.isEmpty ||
               isNewerAppVersion(release.version, installedVersion));
-      final availableUpdate = isNewer && release.downloadUri != null
-          ? release
-          : null;
       setState(() {
-        _availableUpdate = availableUpdate;
+        _latestRelease = release;
         _isUpToDate = release != null && !isNewer;
       });
-      if (availableUpdate != null || !manual || !widget.isActive) return;
+      if ((isNewer && release.downloadUri != null) ||
+          !manual ||
+          !widget.isActive) {
+        return;
+      }
       final message = switch (release) {
         null => '공개 릴리스가 아직 없어요.',
         _ when !isNewer => _upToDateMessage,
+        _ when _package == null => '이 기기용 공개 설치 파일은 제공하지 않아요.',
         _ => '이 기기용 설치 파일이 아직 게시되지 않았어요.',
       };
       AppSnackBar.showInfo(context, message, hasFloatingNavInset: true);
@@ -115,11 +135,17 @@ class _AppUpdateSettingState extends State<AppUpdateSetting> {
 
   @override
   Widget build(BuildContext context) {
-    final installedVersion = widget.installedVersion;
-    final release = _availableUpdate;
+    final isDevelopment = widget.installedVersion.isEmpty;
+    final currentVersion = isDevelopment
+        ? '현재 버전 ${_developmentVersion ?? '확인 불가'} (개발 빌드)'
+        : '현재 버전 ${widget.installedVersion}';
+    final release = _latestRelease;
+    final latestVersion = release == null
+        ? null
+        : '최신 공개 버전 ${release.version}';
     final uri = release?.downloadUri;
-    if (release != null && uri != null) {
-      final title = installedVersion.isEmpty ? '공개 버전 다운로드' : '새 업데이트가 있어요';
+    if (latestVersion != null && uri != null && !_isUpToDate) {
+      final title = isDevelopment ? '공개 버전 다운로드' : '새 업데이트가 있어요';
       final downloadLabel = _isOpeningDownload ? '다운로드 여는 중…' : '다운로드';
       final onDownload = _isOpeningDownload ? null : () => _download(uri);
       return Semantics(
@@ -128,19 +154,16 @@ class _AppUpdateSettingState extends State<AppUpdateSetting> {
             ? SettingsActionRow(
                 icon: VisualSpec.icon.sync,
                 title: title,
-                subtitle:
-                    'Moneyfy ${release.version} · $downloadLabel'
-                    '${installedVersion.isEmpty ? '' : '\n현재 버전 $installedVersion'}',
+                subtitle: '$latestVersion · $downloadLabel\n$currentVersion',
+                subtitleMaxLines: null,
                 enabled: !_isOpeningDownload,
                 onTap: onDownload,
               )
             : StatusCard(
                 icon: AppIconName.sync,
                 title: title,
-                description: 'Moneyfy ${release.version}',
-                meta: installedVersion.isEmpty
-                    ? null
-                    : '현재 버전 $installedVersion',
+                description: latestVersion,
+                meta: currentVersion,
                 primaryLabel: downloadLabel,
                 onPrimary: onDownload,
                 iconBackgroundColor: context.colors.primaryContainer,
@@ -149,21 +172,18 @@ class _AppUpdateSettingState extends State<AppUpdateSetting> {
       );
     }
 
-    final package = _package;
     final row = SettingsActionRow(
       icon: VisualSpec.icon.sync,
       title: _isChecking ? '업데이트 확인 중…' : '업데이트 확인',
-      subtitle: package == null
-          ? '이 기기용 공개 설치 파일은 제공하지 않아요.'
-          : installedVersion.isEmpty
-          ? '개발 빌드'
-          : _isUpToDate && !_isChecking
-          ? '$_upToDateMessage\n현재 버전 $installedVersion'
-          : '현재 버전 $installedVersion',
-      enabled: package != null && !_isChecking,
-      onTap: package == null
-          ? null
-          : () => _checkForUpdate(package, manual: true),
+      subtitle: [
+        if (_isUpToDate && !_isChecking) _upToDateMessage,
+        currentVersion,
+        ?latestVersion,
+        if (_package == null) '이 기기용 공개 설치 파일은 제공하지 않아요.',
+      ].join('\n'),
+      subtitleMaxLines: null,
+      enabled: !_isChecking,
+      onTap: () => _checkForUpdate(manual: true),
     );
     return widget.embedded ? row : SectionCard(child: row);
   }
