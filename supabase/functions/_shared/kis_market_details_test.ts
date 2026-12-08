@@ -174,3 +174,51 @@ Deno.test("stock details expose market, valuation, and 52-week fields for both e
     },
   });
 });
+
+Deno.test("missing overseas session fields fall back to the latest dated daily quote", async () => {
+  const response = await readMarketDetail(
+    "stock_details",
+    { symbol: "AAPL", exchange: "NAS" },
+    (path, trId, query, allowNoDailyData) => {
+      if (path === endpoints.overseas.path) {
+        return Promise.resolve({
+          output: { last: "195.50", base: "190", open: "0.00", tvol: 0, pvol: "500" },
+        });
+      }
+      assert.equal(path, "/uapi/overseas-price/v1/quotations/dailyprice");
+      assert.equal(trId, "HHDFS76240000");
+      assert.equal(allowNoDailyData, true);
+      assert.deepEqual(query, {
+        AUTH: "", EXCD: "NAS", SYMB: "AAPL", GUBN: "0", BYMD: "", MODP: "0",
+      });
+      return Promise.resolve({
+        output2: [
+          { xymd: "20261208", open: 0, tvol: 0 },
+          { xymd: "20261204", open: "192" },
+          { xymd: "20261207", open: "193", tvol: "1200", other: "omitted" },
+        ],
+      });
+    },
+    endpoints,
+  );
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    output: { last: "195.50", base: "190", open: "0.00", tvol: 0, pvol: "500" },
+    dailySession: { xymd: "20261207", open: "193", tvol: "1200" },
+  });
+});
+
+Deno.test("a failed daily session read preserves the overseas quote", async () => {
+  const response = await readMarketDetail(
+    "stock_details",
+    { symbol: "AAPL", exchange: "NAS" },
+    (path) => path === endpoints.overseas.path
+      ? Promise.resolve({ output: { last: "195.50", base: "190", open: 0 } })
+      : Promise.reject(new Error("daily prices unavailable")),
+    endpoints,
+  );
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    output: { last: "195.50", base: "190", open: 0 },
+  });
+});

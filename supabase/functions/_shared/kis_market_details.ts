@@ -48,6 +48,39 @@ function selectFields(value: unknown, fields: string[]) {
   );
 }
 
+const sessionFields = ["open", "high", "low", "tvol", "tamt"];
+
+function isPositive(value: string | number | undefined) {
+  const number = Number(value?.toString().replaceAll(",", ""));
+  return Number.isFinite(number) && number > 0;
+}
+
+async function readLatestOverseasSession(
+  kisRead: KisRead,
+  query: Record<string, string>,
+) {
+  const daily = await kisRead(
+    "/uapi/overseas-price/v1/quotations/dailyprice",
+    "HHDFS76240000",
+    { ...query, GUBN: "0", BYMD: "", MODP: "0" },
+    true,
+  );
+  if (!Array.isArray(daily.output2)) return undefined;
+
+  let latest: ReturnType<typeof selectFields> | undefined;
+  for (const row of daily.output2) {
+    const session = selectFields(row, ["xymd", ...sessionFields]);
+    if (
+      !marketDate(session.xymd) ||
+      !sessionFields.some((key) => isPositive(session[key]))
+    ) {
+      continue;
+    }
+    if (!latest || String(session.xymd) > String(latest.xymd)) latest = session;
+  }
+  return latest;
+}
+
 export async function readDailyCloseRows(
   kisRead: KisRead,
   symbol: string,
@@ -139,26 +172,21 @@ export async function readMarketDetail(
   const domesticQuery = { FID_COND_MRKT_DIV_CODE: "J", FID_INPUT_ISCD: symbol };
   if (mode === "stock_details") {
     const endpoint = overseas ? endpoints.overseas : endpoints.domestic;
+    const overseasQuery = { AUTH: "", EXCD: exchange, SYMB: symbol };
     const quote = await kisRead(
       endpoint.path,
       endpoint.trId,
-      overseas ? { AUTH: "", EXCD: exchange, SYMB: symbol } : domesticQuery,
+      overseas ? overseasQuery : domesticQuery,
     );
-    return Response.json({
-      ok: true,
-      output: selectFields(
-        quote.output,
-        overseas
-          ? [
+    const output = selectFields(
+      quote.output,
+      overseas
+        ? [
             "rsym",
             "last",
             "base",
-            "open",
-            "high",
-            "low",
-            "tvol",
+            ...sessionFields,
             "pvol",
-            "tamt",
             "pamt",
             "perx",
             "pbrx",
@@ -167,7 +195,7 @@ export async function readMarketDetail(
             "h52p",
             "l52p",
           ]
-          : [
+        : [
             "stck_prpr",
             "rprs_mrkt_kor_name",
             "bstp_kor_isnm",
@@ -188,8 +216,19 @@ export async function readMarketDetail(
             "w52_lwpr",
             "hts_frgn_ehrt",
           ],
-      ),
-    });
+    );
+    let dailySession: Awaited<ReturnType<typeof readLatestOverseasSession>>;
+    if (
+      overseas && (isPositive(output.last) || isPositive(output.base)) &&
+      !sessionFields.some((key) => isPositive(output[key]))
+    ) {
+      try {
+        dailySession = await readLatestOverseasSession(kisRead, overseasQuery);
+      } catch {
+        console.warn("KIS overseas daily session unavailable");
+      }
+    }
+    return Response.json({ ok: true, output, dailySession });
   }
 
   if (mode === "fund_nav") {

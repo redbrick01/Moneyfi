@@ -768,6 +768,7 @@ class MarketDataService {
     final needsExchange = configuredExchange.isEmpty;
     var exchange = configuredExchange;
     DateTime? receivedAt;
+    Map<String, dynamic>? dailySession;
     Map<String, dynamic> output = const {};
     for (final candidate
         in needsExchange ? const ['NAS', 'NYS', 'AMS'] : [configuredExchange]) {
@@ -789,6 +790,7 @@ class MarketDataService {
         continue;
       }
       receivedAt = json['_receivedAt'] as DateTime?;
+      dailySession = (json['dailySession'] as Map?)?.cast<String, dynamic>();
       exchange = candidate;
       output = data;
       break;
@@ -809,10 +811,13 @@ class MarketDataService {
         dayChange != null && previousClose != null && previousClose != 0
         ? (dayChange / previousClose) * 100
         : null;
+    final marketSessionDate = _parseKisDateKey(dailySession?['xymd']);
+    final session = marketSessionDate == null ? output : dailySession!;
 
     final snapshot = HoldingMarketSnapshot(
       isFallback: latestPrice == null,
       receivedAt: receivedAt,
+      marketSessionDate: marketSessionDate,
       marketName: _marketNameForExchange(exchange),
       sectorName: '-',
       currentPrice: _formatMoney(currentPrice, currencyCode: 'USD'),
@@ -820,12 +825,21 @@ class MarketDataService {
       dayChange: _formatSignedMoney(dayChange, currencyCode: 'USD'),
       dayChangeRate: _formatSignedPercent(dayChangeRate),
       previousClose: _formatMoney(output['base'], currencyCode: 'USD'),
-      openPrice: _formatMoney(output['open'], currencyCode: 'USD'),
-      highPrice: _formatMoney(output['high'], currencyCode: 'USD'),
-      lowPrice: _formatMoney(output['low'], currencyCode: 'USD'),
-      volume: _formatNumber(output['tvol'] ?? output['pvol']),
+      openPrice: _formatMoney(
+        _positivePrice(session['open']),
+        currencyCode: 'USD',
+      ),
+      highPrice: _formatMoney(
+        _positivePrice(session['high']),
+        currencyCode: 'USD',
+      ),
+      lowPrice: _formatMoney(
+        _positivePrice(session['low']),
+        currencyCode: 'USD',
+      ),
+      volume: _formatNumber(_positivePrice(session['tvol'])),
       turnover: _formatMoney(
-        output['tamt'] ?? output['pamt'],
+        _positivePrice(session['tamt']),
         currencyCode: 'USD',
       ),
       per: _formatRaw(output['perx']),

@@ -56,6 +56,7 @@ class HoldingMarketSnapshot {
     required this.currentPrice,
     this.currentPriceValue,
     this.receivedAt,
+    this.marketSessionDate,
     required this.dayChange,
     required this.dayChangeRate,
     required this.previousClose,
@@ -157,6 +158,7 @@ class HoldingMarketSnapshot {
   final double? currentPriceValue;
   bool get hasPrice => (currentPriceValue ?? 0) > 0;
   final DateTime? receivedAt;
+  final DateTime? marketSessionDate;
   final String dayChange;
   final String dayChangeRate;
   final String previousClose;

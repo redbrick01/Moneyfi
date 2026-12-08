@@ -669,6 +669,7 @@ void main() {
     });
 
     test('parses overseas stock quotes and exchange codes', () async {
+      Map<String, dynamic>? dailySession;
       final service = MarketDataService.test(
         kisBaseUrl: 'https://kis.test',
         kisAppKey: 'app-key',
@@ -693,12 +694,15 @@ void main() {
           expect(request.headers['tr_id'], 'HHDFS76200200');
           return jsonResponse({
             'rt_cd': '0',
+            'dailySession': ?dailySession,
             'output': {
               'last': '195.5',
               'base': '190',
               'open': '191',
               'high': '198',
               'low': '189',
+              'tvol': '0',
+              'tamt': '',
               'pvol': '12345',
               'pamt': '2400000',
               'perx': '31.2',
@@ -712,15 +716,14 @@ void main() {
         }),
       );
 
-      final snapshot = await service.fetchSnapshot(
-        holding(
-          assetType: '주식',
-          assetTitle: '애플',
-          symbol: 'AAPL',
-          currencyCode: 'USD',
-          exchangeCode: 'NAS',
-        ),
+      final apple = holding(
+        assetType: '주식',
+        assetTitle: '애플',
+        symbol: 'AAPL',
+        currencyCode: 'USD',
+        exchangeCode: 'NAS',
       );
+      final snapshot = await service.fetchSnapshot(apple);
 
       expect(snapshot.marketName, 'NASDAQ');
       expect(snapshot.currentPriceValue, 195.5);
@@ -728,9 +731,30 @@ void main() {
       expect(snapshot.dayChange, r'+$5.50');
       expect(snapshot.dayChangeRate, '+2.89%');
       expect(snapshot.previousClose, r'$190');
+      expect(snapshot.openPrice, r'$191');
+      expect(snapshot.volume, '-');
+      expect(snapshot.turnover, '-');
       expect(snapshot.week52High, r'$210');
       expect(snapshot.week52HighValue, 210);
       expect(snapshot.week52LowValue, 150);
+
+      dailySession = {
+        'xymd': '20261207',
+        'open': '193',
+        'high': '197',
+        'low': '192',
+        'tvol': '1200',
+        'tamt': '234000',
+      };
+      final withDailySession = await service.fetchSnapshot(apple);
+      expect(withDailySession.marketSessionDate, DateTime.utc(2026, 12, 7));
+      expect(withDailySession.openPrice, r'$193');
+      expect(withDailySession.highPrice, r'$197');
+      expect(withDailySession.lowPrice, r'$192');
+      expect(withDailySession.volume, '1,200');
+      expect(withDailySession.turnover, r'$234000');
+      expect(withDailySession.currentPrice, snapshot.currentPrice);
+      expect(withDailySession.previousClose, snapshot.previousClose);
     });
 
     test(

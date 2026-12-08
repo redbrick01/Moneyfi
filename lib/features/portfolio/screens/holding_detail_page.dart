@@ -1664,6 +1664,10 @@ List<_HoldingDetailSection> _buildHoldingDetailSections({
 
   switch (assetType) {
     case '주식':
+      final sessionDate = market.marketSessionDate;
+      final sessionLabel = sessionDate == null
+          ? ''
+          : ' (${sessionDate.month}/${sessionDate.day})';
       return [
         portfolioSection,
         _HoldingDetailSection(
@@ -1685,11 +1689,11 @@ List<_HoldingDetailSection> _buildHoldingDetailSections({
             _MetricTileData(label: '전일종가', value: market.previousClose),
             _MetricTileData(label: '등락액', value: market.dayChange),
             _MetricTileData(label: '등락률', value: market.dayChangeRate),
-            _MetricTileData(label: '시가', value: market.openPrice),
-            _MetricTileData(label: '고가', value: market.highPrice),
-            _MetricTileData(label: '저가', value: market.lowPrice),
-            _MetricTileData(label: '거래량', value: market.volume),
-            _MetricTileData(label: '거래대금', value: market.turnover),
+            _MetricTileData(label: '시가$sessionLabel', value: market.openPrice),
+            _MetricTileData(label: '고가$sessionLabel', value: market.highPrice),
+            _MetricTileData(label: '저가$sessionLabel', value: market.lowPrice),
+            _MetricTileData(label: '거래량$sessionLabel', value: market.volume),
+            _MetricTileData(label: '거래대금$sessionLabel', value: market.turnover),
             _MetricTileData(label: '시장', value: market.marketName),
           ],
         ),
