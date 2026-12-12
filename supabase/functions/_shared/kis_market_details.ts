@@ -128,6 +128,39 @@ export async function readMarketDetail(
   kisRead: KisRead,
   endpoints: QuoteEndpoints,
 ) {
+  if (mode === "stock_details" && body.symbols !== undefined) {
+    const symbols = body.symbols;
+    if (
+      !Array.isArray(symbols) || symbols.length < 2 || symbols.length > 30 ||
+      symbols.some((code) => typeof code !== "string" || !/^[0-9A-Z]{6}$/.test(code)) ||
+      new Set(symbols).size !== symbols.length || body.exchange
+    ) {
+      return Response.json({ ok: false, error: "invalid_instrument" }, { status: 400 });
+    }
+    const query: Record<string, string> = {};
+    symbols.forEach((code, i) => {
+      query[`FID_COND_MRKT_DIV_CODE_${i + 1}`] = "J";
+      query[`FID_INPUT_ISCD_${i + 1}`] = code;
+    });
+    const result = await kisRead(
+      "/uapi/domestic-stock/v1/quotations/intstock-multprice",
+      "FHKST11300006",
+      query,
+    );
+    const quotes: Record<string, unknown> = {};
+    for (const row of Array.isArray(result.output) ? result.output : []) {
+      const code = row?.inter_shrn_iscd;
+      if (!symbols.includes(code) || !isPositive(row.inter2_prpr)) continue;
+      quotes[code] = selectFields({
+        stck_prpr: row.inter2_prpr,
+        prdy_vrss: row.inter2_prdy_vrss,
+        prdy_vrss_sign: row.prdy_vrss_sign,
+        prdy_ctrt: row.prdy_ctrt,
+        stck_prdy_clpr: row.inter2_prdy_clpr,
+      }, ["stck_prpr", "prdy_vrss", "prdy_vrss_sign", "prdy_ctrt", "stck_prdy_clpr"]);
+    }
+    return Response.json({ ok: true, quotes });
+  }
   const symbol = typeof body.symbol === "string"
     ? body.symbol.trim().toUpperCase()
     : "";
@@ -243,7 +276,7 @@ export async function readMarketDetail(
     );
     let dailySession: Awaited<ReturnType<typeof readLatestOverseasSession>>;
     if (
-      overseas && (isPositive(output.last) || isPositive(output.base)) &&
+      overseas && body.summary !== true && (isPositive(output.last) || isPositive(output.base)) &&
       !sessionFields.some((key) => isPositive(output[key]))
     ) {
       try {

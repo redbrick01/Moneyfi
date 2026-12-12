@@ -76,7 +76,14 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
 
   _HoldingSortOption _holdingSortOption = _HoldingSortOption.custom;
   bool _isHeroDetailExpanded = false;
-  bool _showHoldingMarketQuote = false;
+  final _showHoldingMarketQuote = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _showHoldingMarketQuote.dispose();
+    super.dispose();
+  }
+
   final _instrumentSearchKey = GlobalKey();
   bool _wasWaitingForFirstFunding = false;
   final Map<String, _HoldingRowQuotes> _holdingMarketSnapshots = {};
@@ -347,7 +354,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     _reloadDetail();
   }
 
-  Widget _buildHoldingRow(HoldingItem holding, bool showMarketQuote) {
+  Widget _buildHoldingRow(HoldingItem holding) {
     final cacheKey =
         '${holding.id}|${holding.clientId}|${holding.symbol}|'
         '${holding.exchangeCode}|${holding.currencyCode}|'
@@ -367,13 +374,18 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
             holding,
             policy: QuoteRead.cachedOnly,
           ),
-          latest: MarketDataService.instance.fetchSnapshot(holding),
+          latest: MarketDataService.instance.fetchSnapshot(
+            holding,
+            policy: holding.hasCurrentPrice || holding.currencyCode.toUpperCase() == 'KRW'
+                ? QuoteRead.summary
+                : QuoteRead.normal,
+          ),
         );
         setState(() {});
       },
       child: _HoldingRow(
+        showMarketQuote: _showHoldingMarketQuote,
         holding: holding,
-        showMarketQuote: showMarketQuote,
         marketQuotes: _holdingMarketSnapshots[cacheKey],
         onChanged: _reloadDetail,
         onToggleHidden: () => _toggleHoldingHidden(holding),
@@ -1137,10 +1149,11 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _HoldingDisplayModeToggle(
-                              showMarketQuote: _showHoldingMarketQuote,
-                              onChanged: (value) => setState(
-                                () => _showHoldingMarketQuote = value,
+                            ValueListenableBuilder<bool>(
+                              valueListenable: _showHoldingMarketQuote,
+                              builder: (_, show, _) => _HoldingDisplayModeToggle(
+                                showMarketQuote: show,
+                                onChanged: (value) => _showHoldingMarketQuote.value = value,
                               ),
                             ),
                             SizedBox(width: context.spacing.xs),
@@ -1219,7 +1232,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 context: context,
                                 visibleHoldings: visibleInvestmentHoldings,
                                 hiddenHoldings: hiddenInvestmentHoldings,
-                                showMarketQuote: _showHoldingMarketQuote,
                               ),
                       ),
                       SizedBox(height: context.spacing.md),
@@ -1364,14 +1376,12 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     required BuildContext context,
     required List<HoldingItem> visibleHoldings,
     required List<HoldingItem> hiddenHoldings,
-    required bool showMarketQuote,
   }) {
     if (hiddenHoldings.isEmpty || visibleHoldings.isEmpty) {
       return _buildHoldingCard(
         context,
         hiddenHoldings.isEmpty ? visibleHoldings : hiddenHoldings,
         reorderable: true,
-        showMarketQuote: showMarketQuote,
       );
     }
     final frontHeight = _assetCardHeight(
@@ -1398,7 +1408,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
               context,
               hiddenHoldings,
               leadingEmptySlot: true,
-              showMarketQuote: showMarketQuote,
             ),
           ),
           Positioned(
@@ -1409,7 +1418,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
               context,
               visibleHoldings,
               reorderable: true,
-              showMarketQuote: showMarketQuote,
             ),
           ),
         ],
@@ -1422,7 +1430,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     List<HoldingItem> items, {
     bool leadingEmptySlot = false,
     bool reorderable = false,
-    bool showMarketQuote = false,
   }) {
     return AppInnerPanel(
       padding: EdgeInsets.zero,
@@ -1444,7 +1451,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                     children: [
                       ReorderableDelayedDragStartListener(
                         index: index,
-                        child: _buildHoldingRow(holding, showMarketQuote),
+                        child: _buildHoldingRow(holding),
                       ),
                       if (index != items.length - 1) const AppDivider(inset: 0),
                     ],
@@ -1456,7 +1463,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                 children: [
                   if (leadingEmptySlot) const _HiddenLeadingSlot(),
                   for (var index = 0; index < items.length; index++) ...[
-                    _buildHoldingRow(items[index], showMarketQuote),
+                    _buildHoldingRow(items[index]),
                     if (index != items.length - 1) const AppDivider(inset: 0),
                   ],
                 ],
@@ -1989,7 +1996,7 @@ class _HoldingRow extends StatelessWidget {
   static const double _kHoldingQuantitySlotWidth = 112;
 
   final HoldingItem holding;
-  final bool showMarketQuote;
+  final ValueNotifier<bool> showMarketQuote;
   final _HoldingRowQuotes? marketQuotes;
   final VoidCallback onChanged;
   final VoidCallback onToggleHidden;
@@ -1998,16 +2005,16 @@ class _HoldingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final subtitle = holding.quantityText.trim();
     final colorScheme = Theme.of(context).colorScheme;
-    Widget content([HoldingMarketSnapshot? quote]) {
+    Widget row(bool show, HoldingMarketSnapshot? quote) {
       return _HoldingRowContent(
         holding: holding,
         subtitle: subtitle,
-        amountText: showMarketQuote
+        amountText: show
             ? quote?.currentPrice ?? holding.primaryMetricValue
             : holding.hasCurrentPrice
             ? holding.value
             : '-',
-        metricLine: showMarketQuote
+        metricLine: show
             ? _HoldingMarketQuoteLine(
                 dayChange: quote?.dayChange ?? '-',
                 dayChangeRate: quote?.dayChangeRate ?? '-',
@@ -2020,6 +2027,12 @@ class _HoldingRow extends StatelessWidget {
             : const SizedBox.shrink(),
       );
     }
+
+    Widget content([HoldingMarketSnapshot? quote]) =>
+        ValueListenableBuilder<bool>(
+          valueListenable: showMarketQuote,
+          builder: (_, show, _) => row(show, quote),
+        );
 
     final reads = marketQuotes;
     final displayContent = reads == null

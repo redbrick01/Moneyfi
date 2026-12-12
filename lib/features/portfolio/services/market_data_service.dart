@@ -48,7 +48,7 @@ class MarketRefreshResult {
   }
 }
 
-enum QuoteRead { normal, cachedOnly, refresh }
+enum QuoteRead { normal, cachedOnly, refresh, summary }
 
 typedef StoredPriceSnapshot = ({
   String? revision,
@@ -288,7 +288,12 @@ class MarketDataService {
     var recovered = 0;
     for (final holding in missing) {
       if (!sameUser() || stillNeeded?.call() == false) break;
-      final snapshot = await fetchSnapshot(holding);
+      final snapshot = await fetchSnapshot(
+        holding,
+        policy: holding.currencyCode.toUpperCase() == 'KRW'
+            ? QuoteRead.summary
+            : QuoteRead.normal,
+      );
       final price = snapshot.currentPriceValue;
       if (price == null || !sameUser()) continue;
       try {
@@ -944,6 +949,15 @@ class MarketDataService {
     required bool includeComponents,
     required QuoteRead policy,
   }) async {
+    // Domestic ETFs trade on the same market as stocks. Only the detail
+    // screen needs fund_nav (including the additional 52-week range read).
+    if (_useServerPrices &&
+        !includeComponents &&
+        holding.currencyCode.toUpperCase() == 'KRW' &&
+        (policy == QuoteRead.summary || policy == QuoteRead.cachedOnly)) {
+      return _fetchStockSnapshot(holding, policy);
+    }
+
     if (!_useServerPrices && !_config.hasKisFundConfig) {
       _log('fetchSnapshot fallback: KIS fund config missing');
       return HoldingMarketSnapshot.fallback(holding);
@@ -1241,6 +1255,64 @@ class MarketDataService {
     });
   }
 
+  // Route transitions and scrolling can reveal adjacent rows in different frames.
+  // Bound the delay from the first row, even if scrolling continues.
+  static const _rowBatchWindow = Duration(milliseconds: 100);
+  // Reserve KIS slots near the Moneyfy database to avoid cross-region RPC retries.
+  static const _domesticRowRegion =
+      _stockQuoteRegion == '' ? 'ap-southeast-2' : _stockQuoteRegion;
+
+  final _rowBatches = <(String, int), Map<String, Completer<Map<String, dynamic>?>>>{};
+
+  Future<Map<String, dynamic>?> _queueDomesticRow(
+    String symbol,
+    String userId,
+    int generation,
+  ) {
+    final key = (userId, generation);
+    final batch = _rowBatches.putIfAbsent(key, () {
+      final rows = <String, Completer<Map<String, dynamic>?>>{};
+      Timer(_rowBatchWindow, () async {
+        if (identical(_rowBatches[key], rows)) _rowBatches.remove(key);
+        final symbols = rows.keys.toList();
+        Map? quotes;
+        try {
+          if (symbols.length > 1 && generation == _cacheGeneration &&
+              AuthService.currentUser?.id == userId) {
+            final response = await AuthService.client.functions.invoke(
+              'update-holding-prices',
+              region: _domesticRowRegion,
+              headers: {'x-client-info': 'moneyfy-kr-batch/${symbols.length}'},
+              body: {'mode': 'stock_details', 'symbols': symbols},
+            );
+            final data = response.data;
+            if (data is! Map || data['ok'] != true || data['quotes'] is! Map) {
+              throw StateError('Invalid domestic batch response');
+            }
+            quotes = data['quotes'] as Map;
+          }
+        } catch (error, stack) {
+          // A failed batch must not turn into up to 30 simultaneous retries.
+          for (final row in rows.values) {
+            row.completeError(error, stack);
+          }
+          return;
+        }
+        for (final entry in rows.entries) {
+          final output = quotes?[entry.key];
+          entry.value.complete(output is Map<String, dynamic> &&
+                  _positivePrice(output['stck_prpr']) != null
+              ? {'ok': true, 'output': output}
+              : null);
+        }
+      });
+      return rows;
+    });
+    final result = batch.putIfAbsent(symbol, () => Completer<Map<String, dynamic>?>());
+    if (batch.length == 30) _rowBatches.remove(key);
+    return result.future;
+  }
+
   Future<Map<String, dynamic>> _serverMarketRead(
     String mode,
     Map<String, String> fields, [
@@ -1256,8 +1328,10 @@ class MarketDataService {
       pathSegments: [userId, mode],
       queryParameters: fields,
     );
+    final summary = mode == 'stock_details' && policy == QuoteRead.summary;
     final cached = _quotes[identity];
-    if (cached != null && policy != null && policy != QuoteRead.refresh) {
+    if (cached != null && policy != null && policy != QuoteRead.refresh &&
+        (cached['_summary'] != true || summary || policy == QuoteRead.cachedOnly)) {
       final age = DateTime.now().difference(cached['_receivedAt'] as DateTime);
       if (age <
           (policy == QuoteRead.cachedOnly
@@ -1275,26 +1349,42 @@ class MarketDataService {
       final trace = _traceQuotes && mode == 'stock_details'
           ? DateTime.now().microsecondsSinceEpoch.toRadixString(36) : null;
       final timer = Stopwatch()..start();
-      final response = await AuthService.client.functions.invoke(
-        'update-holding-prices',
-        region: mode == 'stock_details' && _stockQuoteRegion.isNotEmpty
-            ? _stockQuoteRegion
-            : null,
-        headers: {if (trace != null) 'x-client-info': 'moneyfy-quote/$trace'},
-        body: {
-          'mode': mode,
-          ...fields,
-          if (fields['exchange'] == 'US') 'exchange_hint': ?_usExchanges[fields['symbol']],
-        },
-      );
-      if (trace != null) debugPrint('[quote_io] trace=$trace http_ms=${timer.elapsedMilliseconds}');
-      final data = response.data;
-      if (AuthService.currentUser?.id != userId ||
-          response.status != 200 ||
-          data is! Map<String, dynamic> ||
-          data['ok'] != true) {
-        throw StateError('Server market data is unavailable');
+      final symbol = fields['symbol'];
+      dynamic data;
+      final domesticRow = summary && fields['exchange'] == null &&
+          symbol != null && RegExp(r'^[A-Z0-9]{6}$').hasMatch(symbol);
+      if (domesticRow) {
+        data = await _queueDomesticRow(symbol, userId, generation);
+        if (generation != _cacheGeneration || AuthService.currentUser?.id != userId) {
+          throw StateError('Market account changed');
+        }
       }
+      if (data == null) {
+        final response = await AuthService.client.functions.invoke(
+          'update-holding-prices',
+          region: domesticRow
+              ? _domesticRowRegion
+              : mode == 'stock_details' && _stockQuoteRegion.isNotEmpty
+              ? _stockQuoteRegion
+              : null,
+          headers: {if (trace != null) 'x-client-info': 'moneyfy-quote/$trace'},
+          body: {
+            'mode': mode,
+            if (summary) 'summary': true,
+            ...fields,
+            if (fields['exchange'] == 'US') 'exchange_hint': ?_usExchanges[fields['symbol']],
+          },
+        );
+        if (trace != null) debugPrint('[quote_io] trace=$trace http_ms=${timer.elapsedMilliseconds}');
+        data = response.data;
+        if (AuthService.currentUser?.id != userId ||
+            response.status != 200 ||
+            data is! Map<String, dynamic> ||
+            data['ok'] != true) {
+          throw StateError('Server market data is unavailable');
+        }
+      }
+      if (data is! Map<String, dynamic>) throw StateError('Invalid quote');
       if (policy != null && generation == _cacheGeneration) {
         final output = data['output'];
         final tickers = data['tickers'];
@@ -1306,18 +1396,25 @@ class MarketDataService {
         final price = _parseNumber(rawPrice);
         if (price != null && price.isFinite && price > 0) {
           final receivedAt = DateTime.now();
-          final entry = {...data, '_receivedAt': receivedAt};
+          final entry = {...data, '_receivedAt': receivedAt, if (summary) '_summary': true};
           _quotes.remove(identity);
           if (_quotes.length >= 128) _quotes.remove(_quotes.keys.first);
           _quotes[identity] = entry;
           if (mode == 'stock_details') {
             try {
               timer.reset();
-              await AppDatabase.instance.saveStockQuote(
+              final write = AppDatabase.instance.saveStockQuote(
                 identity.toString(),
                 data,
                 receivedAt,
               );
+              if (summary) {
+                unawaited(write.catchError((Object error) {
+                  _log('Summary cache write failed: ${error.runtimeType}');
+                }));
+                return entry;
+              }
+              await write;
               if (trace != null) debugPrint('[quote_io] trace=$trace write_ms=${timer.elapsedMilliseconds}');
             } catch (error) {
               _log('Stock quote cache write failed: ${error.runtimeType}');
@@ -1327,7 +1424,7 @@ class MarketDataService {
         }
       }
       return data;
-    });
+    }, trId: summary ? 'summary' : null);
   }
 
   Future<Map<String, dynamic>> _readLocalStockQuote(

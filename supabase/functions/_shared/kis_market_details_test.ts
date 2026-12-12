@@ -240,3 +240,40 @@ Deno.test("legacy US resolves the same verified exchange for quotes and history"
   assert.equal((await chart.json()).output2[0].clos,"10");
   assert.deepEqual(calls, ["NYS","NYS"]);
 });
+
+Deno.test("visible domestic rows share one KIS call and match by symbol", async () => {
+  let calls = 0;
+  const read = async (_: string, id: string, query: Record<string, string>) => {
+    calls++;
+    assert.equal(id, "FHKST11300006");
+    assert.equal(query.FID_INPUT_ISCD_2, "000660");
+    return { output: [
+      { inter_shrn_iscd: "000660", inter2_prpr: "200", inter2_prdy_vrss: "5",
+        prdy_vrss_sign: "5", prdy_ctrt: "-2.44", other: "omit" },
+      { inter_shrn_iscd: "005930", inter2_prpr: "0" },
+      { inter_shrn_iscd: "111111", inter2_prpr: "100" },
+    ] };
+  };
+  const response = await readMarketDetail("stock_details",
+    { symbols: ["005930", "000660"] }, read, endpoints);
+  assert.deepEqual(await response.json(), { ok: true, quotes: {
+    "000660": { stck_prpr: "200", prdy_vrss: "5", prdy_vrss_sign: "5", prdy_ctrt: "-2.44" },
+  } });
+  for (const symbols of [[], ["005930", "bad"], ["005930", "005930"],
+    Array.from({ length: 31 }, (_, i) => String(100000 + i))]) {
+    assert.equal((await readMarketDetail("stock_details", { symbols }, read, endpoints)).status, 400);
+  }
+  assert.equal(calls, 1);
+});
+
+Deno.test("US list rows skip optional daily session reads", async () => {
+  let calls = 0;
+  const response = await readMarketDetail("stock_details",
+    { symbol: "ABC", exchange: "US", summary: true },
+    async () => {
+      calls++;
+      return { output: { rsym: "DNASABC", last: "123", base: "120" } };
+    }, endpoints);
+  assert.equal(calls, 1);
+  assert.equal((await response.json()).output.last, "123");
+});

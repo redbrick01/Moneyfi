@@ -97,6 +97,16 @@ void main() {
             if (measureRecovery && mode == 'stock_details') {
               await Future<void>.delayed(const Duration(milliseconds: 300));
             }
+            if (mode == 'stock_details' && body['symbols'] is List) {
+              return http.Response(jsonEncode({
+                'ok': true,
+                'quotes': {
+                  for (final code in body['symbols'] as List)
+                    if (code == '222222' || code == '333333')
+                      code: {'stck_prpr': '2000'},
+                },
+              }), 200, headers: {'content-type': 'application/json'});
+            }
             if (mode == 'daily_closes') closeRequests++;
             final payload = switch ((mode, body['symbol'])) {
               ('fund_nav', '069500') => {

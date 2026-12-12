@@ -10,6 +10,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:moneyfy/db/app_database.dart';
+import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/navigation/moneyfy_navigation.dart';
 import 'package:moneyfy/navigation/moneyfy_routes.dart';
 import 'package:moneyfy/widgets/app_refresh_indicator.dart';
@@ -85,8 +86,11 @@ void main() {
       await previous.saveStockQuote(identity(selected.symbol), saved, savedAt);
       await previous.close();
       final requests = <String>[];
+      final batches = <List<String>>[];
       Completer<void>? manualQuote;
       var storedReads = 0;
+      var navReads = 0;
+      var failBatch = false;
       final supabase = await Supabase.initialize(
         url: url,
         anonKey: 'test-key',
@@ -117,7 +121,40 @@ void main() {
             return http.Response('{"ok":true,"prices":[]}', 200,
                 headers: {'content-type': 'application/json'});
           }
+          if (body['mode'] == 'fund_nav') {
+            navReads++;
+            return http.Response(
+              '{"ok":true,"output":{"stck_prpr":"23456","nav":"23000","w52_hgpr":"30000"}}',
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
           if (body['mode'] == 'stock_details') {
+            if (body['symbols'] case final List symbols) {
+              final codes = symbols.cast<String>();
+              expect(request.headers['x-client-info'], 'moneyfy-kr-batch/${codes.length}');
+              expect(request.url.queryParameters['forceFunctionRegion'], 'ap-southeast-2');
+              expect(body.containsKey('symbol'), isFalse);
+              batches.add(codes);
+              requests.addAll(codes);
+              if (failBatch) {
+                return http.Response('{"ok":false}', 502,
+                    headers: {'content-type': 'application/json'});
+              }
+              if (codes.contains(selected.symbol)) await manualQuote!.future;
+              return http.Response(jsonEncode({
+                'ok': true,
+                'quotes': {
+                  for (final code in codes.where((c) => c != '102110'))
+                    code: {
+                      'stck_prpr': code == selected.symbol ? '34567' : '23456',
+                      'prdy_vrss': '123',
+                      'prdy_vrss_sign': '2',
+                      'prdy_ctrt': '1.23',
+                    },
+                },
+              }), 200, headers: {'content-type': 'application/json'});
+            }
             requests.add(body['symbol'] as String);
             if (manualQuote != null && body['symbol'] == selected.symbol) {
               await manualQuote.future;
@@ -303,6 +340,9 @@ void main() {
       }
       await waitForRequest(selected.symbol);
       await waitForRequest('300000');
+      expect(batches, hasLength(1));
+      expect(batches.single, containsAll([selected.symbol, '300000']));
+      debugPrint('Visible domestic stocks: ${batches.single.length} in one request');
       expect(requests.skip(initialRequests), isNot(contains('300019')));
       await tester.tap(find.text('시세'));
       await tester.pump();
@@ -310,12 +350,107 @@ void main() {
       expect(find.textContaining('조회 '), findsNothing);
       manualQuote.complete();
       await waitForText('₩34,567');
+      expect(find.textContaining('1.23%'), findsWidgets);
+      final beforeToggle = batches.length;
+      await tester.tap(find.text('수익'));
+      await tester.pump();
+      await tester.tap(find.text('시세'));
+      await tester.pump();
+      expect(find.text('₩34,567'), findsWidgets);
+      expect(batches, hasLength(beforeToggle));
+      expect(requests.skip(initialRequests).toSet(), hasLength(requests.length - initialRequests));
       expect(find.text('₩12,345'), findsNothing);
       expect(requests.skip(initialRequests).where((s) => s == selected.symbol), hasLength(1));
       expect(requests.skip(initialRequests), isNot(contains('300019')));
       await tester.ensureVisible(find.text('스크롤 종목 19'));
       await waitForRequest('300019');
+      // Wait for background persistence before closing the test database.
+      for (var i = 0; i < 100; i++) {
+        final saved = await AppDatabase.instance.readStockQuote(identity('300019'));
+        if (saved != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final persisted = await AppDatabase.instance.readStockQuote(identity(selected.symbol));
+      expect(persisted?['output']['stck_prpr'], '34567');
       await tester.pumpWidget(const SizedBox.shrink());
+
+      // Mixed rows share one request. Only the missing ETF is retried.
+      final market = MarketDataService.instance;
+      HoldingItem row(String symbol, String type) => HoldingItem(
+        id: 42,
+        assetType: type,
+        name: type,
+        symbol: symbol,
+        quantity: 1,
+        averagePrice: 10000,
+        currentPrice: 12000,
+        marketUpdatedAt: '2026-12-01',
+        note: '',
+        transactions: const [],
+      );
+      final etf = row('069500', '펀드');
+      final start = requests.length;
+      final mixed = await Future.wait([
+        for (final item in [row('005930', '주식'), etf, row('102110', '펀드'), etf])
+          market.fetchSnapshot(item, policy: QuoteRead.summary),
+      ]);
+      expect(batches.last, ['005930', '069500', '102110']);
+      expect(requests.skip(start), ['005930', '069500', '102110', '102110']);
+      expect(mixed.map((q) => q.currentPriceValue), everyElement(23456));
+      expect(mixed[1].dayChangeRate, contains('1.23%'));
+      expect(navReads, 0);
+      final cached = await market.fetchSnapshot(etf, policy: QuoteRead.cachedOnly);
+      expect(cached.currentPriceValue, 23456);
+      expect((await AppDatabase.instance.readStockQuote(identity('069500')))?['output']['stck_prpr'], '23456');
+      final detail = await market.fetchSnapshot(etf);
+      expect(navReads, 1);
+      expect(detail.nav, contains('23,000'));
+      expect(detail.week52HighValue, 30000);
+
+      // A route transition can expose rows in separate frames.
+      final beforeFrames = batches.length;
+      final beforeFrameRequests = requests.length;
+      final staggered = <Future<double?>>[];
+      for (var i = 0; i < 4; i++) {
+        staggered.add(market.fetchSnapshot(
+          row('${510000 + i}', '펀드'),
+          policy: QuoteRead.summary,
+        ).then((quote) => quote.currentPriceValue));
+        await Future<void>.delayed(const Duration(milliseconds: 12));
+      }
+      expect(await Future.wait(staggered), everyElement(23456));
+      expect(batches.skip(beforeFrames), [
+        ['510000', '510001', '510002', '510003'],
+      ]);
+      expect(requests.length - beforeFrameRequests, 4);
+      expect(navReads, 1);
+
+      final beforeLargeList = batches.length;
+      final largeList = await Future.wait([
+        for (var i = 0; i < 32; i++)
+          market.fetchSnapshot(
+            row('${400000 + i}', i.isEven ? '주식' : '펀드'),
+            policy: QuoteRead.summary,
+          ),
+      ]);
+      expect(batches.skip(beforeLargeList).map((b) => b.length), [30, 2]);
+      expect(largeList.every((q) => !q.isFallback), isTrue);
+      for (var i = 0; i < 100; i++) {
+        final last = await AppDatabase.instance.readStockQuote(identity('400031'));
+        if (last != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(await AppDatabase.instance.readStockQuote(identity('400031')), isNotNull);
+
+      failBatch = true;
+      final beforeFailure = requests.length;
+      final failed = await Future.wait([
+        for (final code in ['123450', '123451'])
+          market.fetchSnapshot(row(code, '펀드'), policy: QuoteRead.summary),
+      ]);
+      expect(failed.every((q) => q.isFallback), isTrue);
+      expect(requests.length - beforeFailure, 2);
+      expect(navReads, 1);
     });
   });
 }

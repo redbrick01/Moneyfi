@@ -1,3 +1,4 @@
+import { createSlotBatcher, type QuoteSession, shareKeyFetch } from "../_shared/quote_concurrency.ts";
 import { deferHeartbeat, refreshFilter, unsupportedStock } from "../_shared/quote_refresh_policy.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 
@@ -257,7 +258,7 @@ async function loadOrIssueKisAccessToken(
   return token;
 }
 
-type QuoteSession = { userId: string; sessionId: string; expires: number };
+const reserveTogether = createSlotBatcher();
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 let quoteVerifier: SupabaseClient | undefined;
 
@@ -265,6 +266,7 @@ async function stockQuoteSession(req: Request): Promise<QuoteSession | null> {
   const token = parseBearerToken(req.headers.get("authorization"));
   if (!token) return null;
   quoteVerifier ??= createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY") ?? "", {
+    global: { fetch: shareKeyFetch(SUPABASE_URL) },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
   const { data, error } = await quoteVerifier.auth.getClaims(token);
@@ -287,7 +289,7 @@ type DbQuoteSpan = {
 const requestTimings = new WeakMap<SupabaseClient<any>, {
   mode: string; calls: number; waitMs: number; providerMs: number;
   tokenMs: number; rpcMs: number; bodyMs: number; session?: QuoteSession;
-  rpcCount: number; reserveMs: number; sqlMs: number;
+  groupSize: number; rpcCount: number; reserveMs: number; sqlMs: number;
   dbSpans: DbQuoteSpan[];
   sessionMs: number; authReadyMs: number; started: number; denied: boolean;
 }>();
@@ -324,13 +326,21 @@ async function kisGet(
         while (true) {
           const rpc = ++timings.rpcCount;
           const rpcStart = performance.now();
-          const { data, error } = await supabase.rpc("reserve_stock_quote_slot", {
-            p_user: session.userId, p_session: session.sessionId, p_exp: session.expires,
-            p_paper: new URL(KIS_BASE_URL).hostname !== "openapi.koreainvestment.com",
-            p_lead_ms: leadMs, p_need_token: !token,
-          }).setHeader("x-moneyfy-rpc", String(rpc));
-          timings.rpcMs += performance.now() - rpcStart;
-          if (error || !data) throw new Error("Quote session check unavailable");
+          const paper = new URL(KIS_BASE_URL).hostname !== "openapi.koreainvestment.com";
+          const needToken = !token;
+          const data = await reserveTogether(session, paper, leadMs, needToken, async (count) => {
+            const { data, error } = await supabase.rpc(
+              count === 1 ? "reserve_stock_quote_slot" : "reserve_stock_quote_slots",
+              {
+                p_user: session.userId, p_session: session.sessionId, p_exp: session.expires,
+                p_paper: paper, p_lead_ms: leadMs, p_need_token: needToken,
+                ...(count > 1 ? { p_count: count } : {}),
+              },
+            ).setHeader("x-moneyfy-rpc", String(rpc));
+            if (error || !data) throw new Error("Quote session check unavailable");
+            return data;
+          }).finally(() => { timings.rpcMs += performance.now() - rpcStart; });
+          timings.groupSize = Math.max(timings.groupSize, data.slots?.length ?? 1);
           if (data.active !== true) {
             timings.denied = true;
             throw new InactiveQuoteSession();
@@ -343,7 +353,7 @@ async function kisGet(
           timings.reserveMs += Number(data.reserve_ms ?? 0);
           timings.sqlMs += Number(data.sql_ms ?? 0);
           if (!timings.authReadyMs) timings.authReadyMs = performance.now() - timings.started;
-          if (!token && data.token && data.token !== rejectedToken &&
+          if (!token && data.token && data.expiry && data.token !== rejectedToken &&
               isUsableToken(data.token, new Date(data.expiry))) {
             token = kisAccessToken = data.token;
             kisAccessTokenExpiresAt = new Date(data.expiry);
@@ -584,7 +594,7 @@ Deno.serve(async (req) => {
     rpc: number; sent_at_ms: number; headers_ms?: number; request_id?: string; status?: number;
     postgrest_ms?: Record<string, number>;
   }[] = [];
-  const timings = { rpcCount: 0, dbSpans: [] as DbQuoteSpan[], reserveMs: 0, sqlMs: 0, session: undefined as QuoteSession | undefined, sessionMs: 0,
+  const timings = { groupSize: 0, rpcCount: 0, dbSpans: [] as DbQuoteSpan[], reserveMs: 0, sqlMs: 0, session: undefined as QuoteSession | undefined, sessionMs: 0,
     authReadyMs: 0, started, denied: false, mode: "", calls: 0, waitMs: 0, providerMs: 0,
     tokenMs: 0, rpcMs: 0, bodyMs: 0, authMs: 0, setupMs: 0 };
   let releaseRefresh: (() => Promise<void>) | undefined;
@@ -599,7 +609,7 @@ Deno.serve(async (req) => {
         global: { fetch: async (url, init) => {
           const options = { ...init, signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)]) };
           if (timings.mode !== "stock_details" ||
-              String(url) !== SUPABASE_URL + "/rest/v1/rpc/reserve_stock_quote_slot") {
+              !String(url).startsWith(SUPABASE_URL + "/rest/v1/rpc/reserve_stock_quote_slot")) {
             return fetch(url, options);
           }
           const rpc = Number(new Headers((init as RequestInit | undefined)?.headers).get("x-moneyfy-rpc"));
@@ -976,7 +986,7 @@ Deno.serve(async (req) => {
         body: Math.round(timings.bodyMs), calls: timings.calls, total: Math.round(performance.now() - started),
       }));
     }
-    if (timings.mode) console.info("quote_request", { mode: timings.mode, kis_calls: timings.calls,
+    if (timings.mode) console.info("quote_request", { mode: timings.mode, kis_calls: timings.calls, slot_group: timings.groupSize, auth_ms: Math.round(timings.authMs), rpc_ms: Math.round(timings.rpcMs),
       queue_ms: Math.round(timings.waitMs), kis_headers_ms: Math.round(timings.providerMs),
       elapsed_ms: Math.round(performance.now() - started) });
     if (releaseRefresh) {
