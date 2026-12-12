@@ -237,11 +237,12 @@ class _AppShellPageState extends State<AppShellPage>
   }
 
   Future<void> _runPollingCycle() async {
-    if (_isPolling) return;
+    if (_isPolling || SyncService.instance.isStopping) return;
 
     _isPolling = true;
     try {
       await MarketDataService.instance.refreshAllMarketData(automatic: true);
+      if (SyncService.instance.isStopping) return;
       await _syncDisplayCurrencySettings();
       if (!mounted) return;
       setState(() {
@@ -253,7 +254,10 @@ class _AppShellPageState extends State<AppShellPage>
   }
 
   Future<void> _refreshRemoteData({required String reason}) async {
-    if (AppDataLifecycleService.state.value.isReplacing) return;
+    if (SyncService.instance.isStopping ||
+        AppDataLifecycleService.state.value.isReplacing) {
+      return;
+    }
     final userId = AuthService.currentUser?.id;
     if (userId == null) return;
     const startupWindow = Duration(seconds: 2);

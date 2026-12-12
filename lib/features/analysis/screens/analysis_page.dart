@@ -110,6 +110,7 @@ class _AnalysisPageState extends State<AnalysisPage> {
               );
             }
             return TotalAssetHistoryCard(
+              interactiveRange: true,
               snapshots: snapshot.requireData,
               loadItems: fetchVisibleSnapshotSummaryItemsByDates,
             );

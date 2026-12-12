@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -50,6 +51,15 @@ const _coin = HoldingItem(
   note: '',
   transactions: [],
 );
+
+Future<void> _zoom(WidgetTester tester, Finder chart, double scale) async {
+  final center = tester.getCenter(chart);
+  final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+  await pad.panZoomStart(center);
+  await pad.panZoomUpdate(center, scale: scale);
+  await pad.panZoomEnd();
+  await tester.pump();
+}
 
 void main() {
   test('periods follow calendar boundaries and clamp the end of a month', () {
@@ -144,14 +154,15 @@ void main() {
       );
     }
 
-    final service = _service(
-      (_) async => _response([
+    final service = _service((request) async {
+      expect(request.url.queryParameters['FID_ORG_ADJ_PRC'], '0');
+      return _response([
         {'stck_bsop_date': date(0).replaceAll('-', ''), 'stck_clpr': '104'},
         {'stck_bsop_date': date(2).replaceAll('-', ''), 'stck_clpr': '110'},
         {'stck_bsop_date': date(4).replaceAll('-', ''), 'stck_clpr': '100'},
         {'stck_bsop_date': date(6).replaceAll('-', ''), 'stck_clpr': '108'},
-      ]),
-    );
+      ]);
+    });
     final holding = HoldingItem(
       assetType: '주식',
       name: '테스트 주식',
@@ -193,7 +204,7 @@ void main() {
     final header = find.ancestor(of: title, matching: find.byType(Row)).first;
     expect(tester.getCenter(update).dy, tester.getCenter(title).dy);
     expect(tester.getTopRight(update).dx, tester.getTopRight(header).dx);
-    final chart = find.bySemanticsLabel('거래일별 종가 차트');
+    final chart = find.bySemanticsLabel('거래일별 수정종가 차트');
     final plot = find
         .descendant(of: chart, matching: find.byType(CustomPaint))
         .first;
@@ -266,7 +277,7 @@ void main() {
     expect(find.text('매도 2주 · ₩200'), findsOneWidget);
     expect(find.text('배당 ₩20'), findsOneWidget);
     expect(find.text('매수 2주 · ₩260'), findsNothing);
-    final dateLabel = find.text('${date(4)} 종가');
+    final dateLabel = find.text('${date(4)} 수정종가');
     for (final label in ['매수 1주 · ₩100', '매도 2주 · ₩200', '배당 ₩20']) {
       final badge = find.widgetWithText(MoneyfyBadge, label);
       final fill =
@@ -306,7 +317,8 @@ void main() {
     expect(find.textContaining('매수'), findsNothing);
     expect(find.textContaining('매도'), findsNothing);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, '1주'));
+    await _zoom(tester, chart, 20);
+    expect(find.text('1주'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(chart, findsNothing);
   });
@@ -356,6 +368,7 @@ void main() {
         requests.add((query['BYMD'], request.headers['tr_cont']));
         expect(request.headers['tr_id'], 'HHDFS76240000');
         expect(query['EXCD'], 'NAS');
+        expect(query['MODP'], '0');
         expect(query['SYMB'], 'AAPL');
         expect(query['GUBN'], '0');
         return switch (requests.length) {
@@ -404,6 +417,7 @@ void main() {
       var transactionOpened = false;
       final dailyRequests = <http.Request>[];
       final service = _service((request) async {
+        expect(request.url.queryParameters['MODP'], '1');
         dailyRequests.add(request);
         if (dailyRequests.length == 1) return failing.future;
         if (dailyRequests.length == 2) {
@@ -461,16 +475,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(r'$150.25'), findsOneWidget);
       expect(find.text('기간 등락률 +19.72%'), findsOneWidget);
-      for (final period in HistoryPeriod.values) {
-        expect(find.widgetWithText(ChoiceChip, period.label), findsOneWidget);
-      }
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '3개월'))
-            .selected,
-        isTrue,
-      );
-      final chart = find.bySemanticsLabel('거래일별 종가 차트');
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('3개월'), findsOneWidget);
+      final chart = find.bySemanticsLabel('거래일별 수정종가 차트');
       final averageLabel = find.text(r'평단  $180');
       expect(averageLabel, findsOneWidget);
       final plot = find
@@ -504,38 +511,36 @@ void main() {
       await tester.pump();
       expect(find.text(r'$125.50'), findsOneWidget);
 
+      // The fourth request must already be pending before any zoom.
+      expect(dailyRequests, hasLength(4));
+      expect(find.textContaining('시세 불러오는 중'), findsNothing);
       final requestsBefore = dailyRequests.length;
-      await tester.tap(find.widgetWithText(ChoiceChip, '1주'));
+      await _zoom(tester, chart, 20);
+      expect(find.text('1주'), findsOneWidget);
       await tester.pumpAndSettle();
       expect(dailyRequests, hasLength(requestsBefore));
-      await tester.tap(find.widgetWithText(ChoiceChip, '10년'));
-      await tester.pump();
+      await _zoom(tester, chart, 0.001);
+      await tester.pump(const Duration(milliseconds: 180));
       expect(find.text('10년 시세 불러오는 중'), findsOneWidget);
       expect(find.text(r'$150.25'), findsOneWidget);
       expect(averageLabel, findsOneWidget);
-      // Dio dispatches the request after the loading frame.
-      for (
-        var frame = 0;
-        frame < 10 && dailyRequests.length == requestsBefore;
-        frame++
-      ) {
-        await tester.pump(const Duration(milliseconds: 1));
-      }
-      expect(dailyRequests, hasLength(requestsBefore + 1));
+      expect(dailyRequests, hasLength(requestsBefore));
       final olderDate = dailyRequests.last.url.queryParameters['BYMD']!;
       older.complete(
         _response([
           {'xymd': olderDate, 'clos': '95.00'},
         ]),
       );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.text('10년 시세 불러오는 중'), findsOneWidget);
+      final firstDate = DateTime.parse(
+        olderDate,
+      ).toIso8601String().split('T').first;
+      expect(find.text(firstDate), findsOneWidget);
       await tester.pumpAndSettle();
-      expect(dailyRequests, hasLength(requestsBefore + 2));
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '10년'))
-            .selected,
-        isTrue,
-      );
+      expect(dailyRequests, hasLength(requestsBefore + 1));
+      expect(find.text('10년'), findsOneWidget);
       expect(find.text(r'$150.25'), findsOneWidget);
       expect(find.textContaining('10년 중 제공 구간'), findsOneWidget);
       await tester.tapAt(

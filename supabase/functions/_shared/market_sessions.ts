@@ -28,10 +28,24 @@ export function stockMarket(currency: string, exchange: string): Market | null {
   return null;
 }
 
-export function stockQuotePlan(market: Market, now: Date): StockQuotePlan | null {
+function marketDate(market: Market, now: Date) {
   const parts = Object.fromEntries(dateFormats[market].formatToParts(now)
     .map(({ type, value }) => [type, value]));
-  const date = parts.year + parts.month + parts.day;
+  return parts.year + parts.month + parts.day;
+}
+
+// A split can rebase every historical page. Keep one adjustment basis across
+// pagination, and retire pre-open and intraday prices at session boundaries.
+export function adjustmentEpoch(market: Market, now: Date) {
+  const date = marketDate(market, now);
+  const session = sessions[market].get(date);
+  if (!session) return date;
+  const seconds = now.valueOf() / 1000;
+  return date + (seconds < session.open ? "pre" : seconds < session.close ? "open" : "close");
+}
+
+export function stockQuotePlan(market: Market, now: Date): StockQuotePlan | null {
+  const date = marketDate(market, now);
   const session = sessions[market].get(date);
   if (!session) return null;
 

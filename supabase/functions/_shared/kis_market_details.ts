@@ -1,3 +1,5 @@
+import { adjustmentEpoch } from "./market_sessions.ts";
+import { cachedCloses, type CloseCache, storeCloses } from "./kis_close_cache.ts";
 type MarketDetailMode =
   | "daily_closes"
   | "fund_nav"
@@ -87,6 +89,7 @@ export async function readDailyCloseRows(
   exchange: string,
   from: string,
   through: string,
+  adjusted = false,
 ) {
   const overseas = exchange !== "";
   const quote = await kisRead(
@@ -101,7 +104,7 @@ export async function readDailyCloseRows(
         SYMB: symbol,
         GUBN: "0",
         BYMD: through,
-        MODP: "0",
+        MODP: adjusted ? "1" : "0",
       }
       : {
         FID_COND_MRKT_DIV_CODE: "J",
@@ -109,7 +112,7 @@ export async function readDailyCloseRows(
         FID_INPUT_DATE_1: from,
         FID_INPUT_DATE_2: through,
         FID_PERIOD_DIV_CODE: "D",
-        FID_ORG_ADJ_PRC: "1",
+        FID_ORG_ADJ_PRC: adjusted ? "0" : "1",
       },
     true,
   );
@@ -127,6 +130,7 @@ export async function readMarketDetail(
   body: Record<string, unknown>,
   kisRead: KisRead,
   endpoints: QuoteEndpoints,
+  cache?: CloseCache,
 ) {
   if (mode === "stock_details" && body.symbols !== undefined) {
     const symbols = body.symbols;
@@ -211,12 +215,25 @@ export async function readMarketDetail(
         status: 400,
       });
     }
+    // Valuations and snapshot replay must continue to use unadjusted closes.
+    const adjusted = body.adjusted === "1";
+    const key = (exchange || "KR") + ":" + symbol;
+    const instrument = adjusted
+      ? "adj:" + adjustmentEpoch(overseas ? "US" : "KR", new Date()) + ":" + key
+      : key;
+    const start = String(body.from);
+    const end = String(body.through);
+    if (cache) {
+      const rows = await cachedCloses(cache, instrument, overseas, start, end);
+      if (rows) return Response.json({ ok: true, output2: rows });
+    }
     if (exchange === "US" && !await resolveUs()) {
       return Response.json({ ok: true, output2: [] });
     }
     const output2 = await readDailyCloseRows(
-      kisRead, symbol, exchange, String(body.from), String(body.through),
+      kisRead, symbol, exchange, start, end, adjusted,
     );
+    if (cache) storeCloses(cache, instrument, overseas, start, end, output2);
     return Response.json({
       ok: true,
       output2,

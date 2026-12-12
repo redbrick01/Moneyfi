@@ -551,7 +551,9 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
       backgroundColor: context.colors.neutralBackground,
       body: FutureBuilder<HoldingItem?>(
         key: ValueKey((widget.holdingId, widget.holdingClientId, widget.instrument)),
-        initialData: matchingSeed ? seed : null,
+        initialData: marketOnly
+            ? widget.instrument!.asMarketQuote()
+            : matchingSeed ? seed : null,
         future: _holdingFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && snapshot.data == null) {
@@ -1000,8 +1002,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                             ),
                           ],
                         ],
-                        if (loadSupplemental &&
-                            MarketDataService.instance.supportsPriceHistory(
+                        if (MarketDataService.instance.supportsPriceHistory(
                               displayHolding,
                             )) ...[
                           SizedBox(height: context.spacing.md),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -56,6 +57,8 @@ void main() {
       await tester.runAsync(() async {
         var measureRecovery = false;
         var closeRequests = 0;
+        final bothStarted = Completer<void>();
+        final ranges = <(String, String)>[];
         final syncedPrices = <num>[];
         final supabase = await Supabase.initialize(
           url: url,
@@ -106,6 +109,25 @@ void main() {
                       code: {'stck_prpr': '2000'},
                 },
               }), 200, headers: {'content-type': 'application/json'});
+            }
+            if (mode == 'daily_closes' && body['symbol'] == '111111') {
+              expect(body['adjusted'], '1');
+              final from = body['from'] as String;
+              final through = body['through'] as String;
+              ranges.add((from, through));
+              if (ranges.length == 2) bothStarted.complete();
+              await bothStarted.future.timeout(const Duration(seconds: 2));
+              return http.Response(
+                jsonEncode({
+                  'ok': true,
+                  'output2': [
+                    for (final date in [through, from])
+                      {'stck_bsop_date': date, 'stck_clpr': '1200'},
+                  ],
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
             }
             if (mode == 'daily_closes') closeRequests++;
             final payload = switch ((mode, body['symbol'])) {
@@ -158,6 +180,22 @@ void main() {
           transactions: const [],
         );
         final market = MarketDataService.instance;
+        final history = await market.fetchDailyCloses(
+          stock('111111', 0),
+          adjusted: true,
+          from: DateTime.utc(2025, 1, 1),
+          through: DateTime.utc(2025, 10, 1),
+        );
+        expect(
+          ranges,
+          unorderedEquals([('20250101', '20250517'), ('20250518', '20251001')]),
+        );
+        expect(history.map((point) => point.date), [
+          DateTime.utc(2025, 1, 1),
+          DateTime.utc(2025, 5, 17),
+          DateTime.utc(2025, 5, 18),
+          DateTime.utc(2025, 10, 1),
+        ]);
         final retained = await market.fetchSnapshot(stock('005930', 1000));
         expect(retained.currentPriceValue, 1000);
         expect(retained.isFallback, isTrue);

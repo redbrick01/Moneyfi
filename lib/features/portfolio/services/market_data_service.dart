@@ -13,6 +13,7 @@ import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/models/holding_price_history.dart';
 import 'package:moneyfy/features/portfolio/models/market_snapshot.dart';
+import 'package:moneyfy/features/portfolio/services/chart_history.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
 
 class MarketRefreshResult {
@@ -449,11 +450,60 @@ class MarketDataService {
     return DateTime.utc(marketDay.year, marketDay.month, marketDay.day);
   }
 
+  Future<List<HoldingDailyClose>> loadChartHistory(
+    HoldingItem holding, {
+    required DateTime from,
+    required DateTime recentFrom,
+    required DateTime through,
+    required bool adjusted,
+    required bool refresh,
+    required bool Function() isCancelled,
+    required void Function(DateTime, List<HoldingDailyClose>) publish,
+  }) {
+    final user = AuthService.currentUser?.id;
+    final generation = _cacheGeneration;
+    bool cancelled() => isCancelled() || generation != _cacheGeneration ||
+        user != AuthService.currentUser?.id;
+    final identity = Uri(
+      scheme: 'moneyfy',
+      host: 'chart',
+      pathSegments: [
+        user ?? '',
+        adjusted ? 'adjusted' : 'coin',
+        holding.currencyCode.toUpperCase(),
+        holding.exchangeCode.trim().toUpperCase(),
+        holding.symbol.trim().toUpperCase(),
+      ],
+    );
+    return ChartHistory(
+      identity: identity.toString(),
+      database: _useServerPrices && user != null ? AppDatabase.instance : null,
+    ).load(
+      from: from,
+      recentFrom: recentFrom,
+      through: through,
+      refresh: refresh,
+      now: DateTime.now().toUtc(),
+      cancelled: cancelled,
+      publish: publish,
+      read: (start, end, onPage) => fetchDailyCloses(
+        holding,
+        from: start,
+        through: end,
+        adjusted: adjusted,
+        isCancelled: cancelled,
+        onPage: onPage,
+      ),
+    );
+  }
+
   Future<List<HoldingDailyClose>> fetchDailyCloses(
     HoldingItem holding, {
     required DateTime from,
     required DateTime through,
+    bool adjusted = false,
     bool Function()? isCancelled,
+    void Function(List<HoldingDailyClose>)? onPage,
   }) async {
     if (!supportsPriceHistory(holding) || through.isBefore(from)) {
       return const [];
@@ -504,7 +554,66 @@ class MarketDataService {
       exchange = _usExchanges[symbol] ?? 'US';
       if (!_useServerPrices && exchange == 'US') return [];
     }
-    final byDate = <DateTime, HoldingDailyClose>{};
+    // The server reserves KIS slots. Overlap two independent date cursors
+    // for long charts, keeping each cursor sequential within its own range.
+    final days = through.difference(from).inDays + 1;
+    if (_useServerPrices && days >= 260) {
+      final split = from.add(Duration(days: days ~/ 2));
+      var failed = false;
+      bool cancelled() => failed || isCancelled?.call() == true;
+      try {
+        final halves = await Future.wait([
+          _stockCloses(
+            symbol,
+            exchange,
+            overseas,
+            from,
+            split.subtract(const Duration(days: 1)),
+            cancelled,
+            adjusted: adjusted,
+          ),
+          // Only the recent half is contiguous with the displayed chart.
+          _stockCloses(
+            symbol,
+            exchange,
+            overseas,
+            split,
+            through,
+            cancelled,
+            adjusted: adjusted,
+            onPage: onPage,
+          ),
+        ], eagerError: true);
+        if (cancelled()) return const [];
+        return [...halves.first, ...halves.last];
+      } catch (_) {
+        failed = true;
+        rethrow;
+      }
+    }
+    return _stockCloses(
+      symbol,
+      exchange,
+      overseas,
+      from,
+      through,
+      isCancelled,
+      adjusted: adjusted,
+      onPage: onPage,
+    );
+  }
+
+  Future<List<HoldingDailyClose>> _stockCloses(
+    String symbol,
+    String exchange,
+    bool overseas,
+    DateTime from,
+    DateTime through,
+    bool Function()? isCancelled, {
+    required bool adjusted,
+    void Function(List<HoldingDailyClose>)? onPage,
+  }) async {
+    final pages = <List<HoldingDailyClose>>[];
     var cursor = through;
     while (!cursor.isBefore(from) && isCancelled?.call() != true) {
       final json = _useServerPrices
@@ -513,6 +622,7 @@ class MarketDataService {
               if (overseas) 'exchange': exchange,
               'from': _kisDateKey(from),
               'through': _kisDateKey(cursor),
+              if (adjusted) 'adjusted': '1',
             })
           : await _kisGet(
               path: overseas
@@ -526,7 +636,7 @@ class MarketDataService {
                       'SYMB': symbol,
                       'GUBN': '0',
                       'BYMD': _kisDateKey(cursor),
-                      'MODP': '0',
+                      'MODP': adjusted ? '1' : '0',
                     }
                   : {
                       'FID_COND_MRKT_DIV_CODE': 'J',
@@ -534,7 +644,7 @@ class MarketDataService {
                       'FID_INPUT_DATE_1': _kisDateKey(from),
                       'FID_INPUT_DATE_2': _kisDateKey(cursor),
                       'FID_PERIOD_DIV_CODE': 'D',
-                      'FID_ORG_ADJ_PRC': '1',
+                      'FID_ORG_ADJ_PRC': adjusted ? '0' : '1',
                     },
               allowNoData: true,
             );
@@ -544,6 +654,7 @@ class MarketDataService {
         throw const FormatException('Invalid KIS daily prices');
       }
 
+      final byDate = <DateTime, HoldingDailyClose>{};
       DateTime? oldest;
       var hasTradingDates = false;
       for (final row in rows.whereType<Map>()) {
@@ -571,17 +682,22 @@ class MarketDataService {
         }
         break;
       }
+      if (byDate.isNotEmpty) {
+        final page = byDate.values.toList()
+          ..sort((first, second) => first.date.compareTo(second.date));
+        pages.add(page);
+        onPage?.call(page);
+      }
       // The date-bounded domestic API returns at most 100 records.
       if (!overseas && rows.length < 100) break;
       // The overseas continuation header can repeat the same page. Move the
       // reference date to the previous day to request an older batch directly.
       cursor = oldest.subtract(const Duration(days: 1));
-      if (!cursor.isBefore(from)) {
+      if (!_useServerPrices && !cursor.isBefore(from)) {
         await Future<void>.delayed(const Duration(milliseconds: 150));
       }
     }
-    return byDate.values.toList()
-      ..sort((first, second) => first.date.compareTo(second.date));
+    return [for (final page in pages.reversed) ...page];
   }
 
   Future<HoldingMarketSnapshot>? _foregroundStockQuote;

@@ -597,6 +597,8 @@ Deno.serve(async (req) => {
   const timings = { groupSize: 0, rpcCount: 0, dbSpans: [] as DbQuoteSpan[], reserveMs: 0, sqlMs: 0, session: undefined as QuoteSession | undefined, sessionMs: 0,
     authReadyMs: 0, started, denied: false, mode: "", calls: 0, waitMs: 0, providerMs: 0,
     tokenMs: 0, rpcMs: 0, bodyMs: 0, authMs: 0, setupMs: 0 };
+  let closeCache = "off";
+  let closeReadMs = 0;
   let releaseRefresh: (() => Promise<void>) | undefined;
   try {
     requireEnv("SUPABASE_URL", SUPABASE_URL);
@@ -691,7 +693,36 @@ Deno.serve(async (req) => {
             componentScreenCode: Deno.env.get("KIS_FUND_COMPONENTS_SCR_DIV_CODE") ??
               "11216",
           },
+          {
+            async read(instrument, from, through) {
+              const start = performance.now();
+              closeCache = "miss";
+              const { data, error } = await supabase.rpc("read_kis_close_pages", {
+                p_instrument: instrument, p_first: from, p_last: through,
+              });
+              closeReadMs = Math.round(performance.now() - start);
+              if (error) {
+                closeCache = "error";
+                throw error;
+              }
+              return data;
+            },
+            store(instrument, from, through, prices) {
+              const save = async () => {
+                const { error } = await supabase.rpc("store_kis_close_page", {
+                  p_instrument: instrument, p_first: from, p_last: through, p_prices: prices,
+                });
+                if (error) throw error;
+              };
+              const write = save().catch(() => console.warn("Close cache write failed"));
+              const runtime = (globalThis as typeof globalThis & {
+                EdgeRuntime?: { waitUntil(promise: Promise<void>): void };
+              }).EdgeRuntime;
+              runtime?.waitUntil(write);
+            },
+          },
         );
+        if (closeCache === "miss" && timings.calls === 0 && detail.ok) closeCache = "hit";
         if (timings.denied) throw new InactiveQuoteSession();
         return detail;
       } catch (error) {
@@ -986,7 +1017,8 @@ Deno.serve(async (req) => {
         body: Math.round(timings.bodyMs), calls: timings.calls, total: Math.round(performance.now() - started),
       }));
     }
-    if (timings.mode) console.info("quote_request", { mode: timings.mode, kis_calls: timings.calls, slot_group: timings.groupSize, auth_ms: Math.round(timings.authMs), rpc_ms: Math.round(timings.rpcMs),
+    if (timings.mode) console.info("quote_request", { mode: timings.mode,
+      ...(timings.mode === "daily_closes" ? { close_cache: closeCache, close_read_ms: closeReadMs } : {}), kis_calls: timings.calls, slot_group: timings.groupSize, auth_ms: Math.round(timings.authMs), rpc_ms: Math.round(timings.rpcMs),
       queue_ms: Math.round(timings.waitMs), kis_headers_ms: Math.round(timings.providerMs),
       elapsed_ms: Math.round(performance.now() - started) });
     if (releaseRefresh) {

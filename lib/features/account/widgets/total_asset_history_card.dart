@@ -8,10 +8,12 @@ class TotalAssetHistoryCard extends StatelessWidget {
     super.key,
     required this.snapshots,
     this.initialPeriod = HistoryPeriod.quarter,
+    this.interactiveRange = false,
     required this.loadItems,
   });
 
   final HistoryPeriod initialPeriod;
+  final bool interactiveRange;
 
   /// Snapshots ordered from oldest to newest.
   final List<DailyPortfolioSnapshot> snapshots;
@@ -24,6 +26,7 @@ class TotalAssetHistoryCard extends StatelessWidget {
     final now = DateTime.now();
     return ValueHistoryCard(
       title: '총자산 변화',
+      interactiveRange: interactiveRange,
       initialPeriod: initialPeriod,
       valueLabel: '총자산',
       chartLabel: '날짜별 총자산 차트',
@@ -39,6 +42,32 @@ class TotalAssetHistoryCard extends StatelessWidget {
   DateTime _snapshotDate(String key) => DateTime.parse('${key}T00:00:00Z');
 
   Future<List<HistoryPoint>> _loadPoints(
+    DateTime from,
+    DateTime through,
+    bool Function() isCancelled,
+    void Function(DateTime, List<HistoryPoint>) publish,
+  ) async {
+    if (!interactiveRange) return _readRange(from, through, isCancelled);
+
+    // Show the initial window first. Keep older SQLite IN queries bounded
+    // even for accounts with a snapshot every day for ten years.
+    if (snapshots.isEmpty) return const [];
+    final earliest = _snapshotDate(snapshots.first.snapshotDate);
+    final limit = earliest.isAfter(from) ? earliest : from;
+    var start = initialPeriod.startAt(through);
+    var points = await _readRange(start, through, isCancelled);
+    while (!isCancelled() && start.isAfter(limit)) {
+      publish(start, points);
+      final end = start.subtract(const Duration(days: 1));
+      final next = start.subtract(const Duration(days: 500));
+      start = next.isBefore(limit) ? limit : next;
+      final older = await _readRange(start, end, isCancelled);
+      if (older.isNotEmpty) points = [...older, ...points];
+    }
+    return points;
+  }
+
+  Future<List<HistoryPoint>> _readRange(
     DateTime from,
     DateTime through,
     bool Function() isCancelled,

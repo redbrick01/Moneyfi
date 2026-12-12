@@ -26,8 +26,14 @@ class SyncService {
   String? _inFlightSnapshotPullUserId;
   String? _inFlightRefreshUserId;
 
+  bool _stopping = false;
+
+  bool get isStopping => _stopping;
+
+  void stopNewRequests() => _stopping = true;
+
   bool get canSync =>
-      AuthService.isInitialized && AuthService.currentUser != null;
+      !_stopping && AuthService.isInitialized && AuthService.currentUser != null;
 
   bool get isSyncing => _isSyncing || _isPullingCoreData || _isPullingSnapshots;
 

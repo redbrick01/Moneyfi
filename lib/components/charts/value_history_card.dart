@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:moneyfy/components/charts/history_gestures.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
 import 'package:moneyfy/design_system/brand/brand_palette.dart';
@@ -54,6 +55,7 @@ typedef HistoryLoader =
       DateTime from,
       DateTime through,
       bool Function() isCancelled,
+      void Function(DateTime, List<HistoryPoint>) onSnapshot,
     );
 
 class ValueHistoryCard extends StatefulWidget {
@@ -65,6 +67,7 @@ class ValueHistoryCard extends StatefulWidget {
     required this.through,
     required this.sourceKey,
     required this.loadPoints,
+    this.interactiveRange = false,
     this.initialPeriod = HistoryPeriod.quarter,
     this.currencyCode = 'KRW',
     this.transactions = const [],
@@ -79,6 +82,7 @@ class ValueHistoryCard extends StatefulWidget {
   final DateTime through;
   final Object sourceKey;
   final HistoryLoader loadPoints;
+  final bool interactiveRange;
   final HistoryPeriod initialPeriod;
   final String currencyCode;
   final List<TransactionItem> transactions;
@@ -97,6 +101,31 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
   List<HistoryPoint> _cached = const [];
   DateTime? _cachedFrom;
   Set<Object> _enabledSeries = const {};
+
+  double? _days;
+  double _offset = 0;
+
+  int _span(HistoryPeriod period) =>
+      widget.through.difference(period.startAt(widget.through)).inDays + 1;
+  double get _duration => _days ?? _span(_period).toDouble();
+  DateTime get _end => widget.through.subtract(Duration(days: _offset.round()));
+  DateTime get _start => _end.subtract(Duration(days: _duration.round() - 1));
+  String get _rangeLabel {
+    for (final period in HistoryPeriod.values) {
+      if (_duration.round() == _span(period)) return period.label;
+    }
+    return '${_duration.round()}일';
+  }
+
+  void _changeRange(double days, double offset, {bool reset = false}) {
+    final max = _span(HistoryPeriod.tenYears);
+    final span = days.clamp(7.0, max.toDouble());
+    final nextOffset = offset.clamp(0.0, (max - span.round()).toDouble());
+    setState(() {
+      _days = reset ? null : span;
+      _offset = nextOffset;
+    });
+  }
 
   @override
   void initState() {
@@ -119,16 +148,41 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
   Future<List<HistoryPoint>> _load() async {
     final requestId = ++_requestId;
     final through = widget.through;
-    final from = _period.startAt(through);
+    final from = widget.interactiveRange
+        ? HistoryPeriod.tenYears.startAt(through)
+        : _start;
+    bool cancelled() => !mounted || requestId != _requestId;
+    if (widget.interactiveRange) {
+      final all = await widget.loadPoints(from, through, cancelled, (
+        start,
+        rows,
+      ) {
+        if (cancelled()) return;
+        final visible =
+            _cachedFrom == null ||
+            _start.isBefore(_cachedFrom!) ||
+            start.isAfter(_cachedFrom!) ||
+            rows.lastOrNull?.date != _cached.lastOrNull?.date;
+        _cachedFrom = start;
+        _cached = rows;
+        if (visible) setState(() {});
+      });
+      if (cancelled()) return const [];
+      _cached = all;
+      _cachedFrom = from;
+      return all;
+    }
     final cachedFrom = _cachedFrom;
     if (cachedFrom == null || from.isBefore(cachedFrom)) {
+      final previous = _cached;
       final older = await widget.loadPoints(
         from,
         cachedFrom?.subtract(const Duration(days: 1)) ?? through,
-        () => !mounted || requestId != _requestId,
+        cancelled,
+        (_, _) {},
       );
-      if (!mounted || requestId != _requestId) return const [];
-      _cached = cachedFrom == null ? older : [...older, ..._cached];
+      if (cancelled()) return const [];
+      _cached = cachedFrom == null ? older : [...older, ...previous];
       _cachedFrom = from;
     }
     return _cachedPoints(from);
@@ -140,106 +194,133 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
   @override
   Widget build(BuildContext context) {
     final spacing = context.spacing;
+    final history = FutureBuilder<List<HistoryPoint>>(
+      future: _points,
+      builder: (context, snapshot) {
+        final from = _start;
+        final end = _end;
+        final missing = _cachedFrom == null || from.isBefore(_cachedFrom!);
+        final waiting =
+            snapshot.connectionState == ConnectionState.waiting && missing;
+        final failed =
+            snapshot.hasError &&
+            (missing ||
+                (widget.interactiveRange &&
+                    _cachedFrom ==
+                        HistoryPeriod.tenYears.startAt(widget.through)));
+        final loaded = !waiting && !failed;
+        DateTime? previousSession;
+        final List<HistoryPoint> points;
+        if (widget.interactiveRange) {
+          final first = _cached.indexWhere((p) => !p.date.isBefore(from));
+          final last = _cached.lastIndexWhere((p) => !p.date.isAfter(end));
+          points = first < 0 || first > last
+              ? const []
+              : _cached.sublist(first, last + 1);
+          if (first > 0) previousSession = _cached[first - 1].date;
+        } else {
+          points = loaded ? snapshot.data ?? const [] : _cachedPoints(from);
+        }
+        final periodAverage =
+            widget.periodAverageLabel != null && loaded && points.isNotEmpty
+            ? points.fold(0.0, (sum, point) => sum + point.value) /
+                  points.length
+            : null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (points.isNotEmpty)
+              _ValueHistoryChart(
+                interactiveRange: widget.interactiveRange,
+                atLatest: end == widget.through,
+                previousSession: previousSession,
+                key: ValueKey((from, end)),
+                points: points,
+                currencyCode: widget.currencyCode,
+                transactions: widget.transactions,
+                averagePrice: periodAverage ?? widget.averagePrice,
+                averageLabel: widget.periodAverageLabel ?? '평단',
+                valueLabel: widget.valueLabel,
+                chartLabel: widget.chartLabel,
+                enabledSeries: _enabledSeries,
+                onSeriesChanged: (series, enabled) {
+                  setState(() {
+                    _enabledSeries = {..._enabledSeries};
+                    if (enabled) {
+                      _enabledSeries.add(series);
+                    } else {
+                      _enabledSeries.remove(series);
+                    }
+                  });
+                },
+              ),
+            if (waiting || failed)
+              Padding(
+                padding: EdgeInsets.only(top: points.isEmpty ? 0 : spacing.sm),
+                child: _historyStatus(
+                  context,
+                  waiting: waiting,
+                  hasPoints: points.isNotEmpty,
+                ),
+              )
+            else if (points.isEmpty)
+              Text(
+                '선택한 기간에 표시할 데이터가 없어요.',
+                textAlign: TextAlign.center,
+                style: context.typography.meta,
+              )
+            else if (points.first.date.difference(from) >
+                const Duration(days: 7))
+              Padding(
+                padding: EdgeInsets.only(top: spacing.sm),
+                child: Text(
+                  '$_rangeLabel 중 제공 구간 · ${_dateLabel(points.first.date)} ~ ${_dateLabel(points.last.date)}',
+                  style: context.typography.caption,
+                ),
+              ),
+          ],
+        );
+      },
+    );
     return AppDetailSection(
       title: widget.title,
       trailing: widget.headerTrailing,
       showHeaderTrailingDivider: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: spacing.xs,
-            runSpacing: spacing.xs / 2,
-            children: [
-              for (final period in HistoryPeriod.values)
-                _PeriodChip(
-                  period: period,
-                  selected: period == _period,
-                  onSelected: () {
-                    if (period == _period) return;
-                    setState(() {
-                      _period = period;
-                      _points = _load();
-                    });
-                  },
+      child: widget.interactiveRange
+          ? HistoryGestures(
+              label: _rangeLabel,
+              onZoom: (scale) => _changeRange(_duration / scale, _offset),
+              onPan: (fraction) =>
+                  _changeRange(_duration, _offset + fraction * _duration),
+              onReset: () =>
+                  _changeRange(_span(_period).toDouble(), 0, reset: true),
+              child: history,
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: spacing.xs,
+                  runSpacing: spacing.xs / 2,
+                  children: [
+                    for (final period in HistoryPeriod.values)
+                      _PeriodChip(
+                        period: period,
+                        selected: period == _period,
+                        onSelected: () {
+                          if (period == _period) return;
+                          setState(() {
+                            _period = period;
+                            _points = _load();
+                          });
+                        },
+                      ),
+                  ],
                 ),
-            ],
-          ),
-          SizedBox(height: spacing.md),
-          FutureBuilder<List<HistoryPoint>>(
-            future: _points,
-            builder: (context, snapshot) {
-              final waiting =
-                  snapshot.connectionState == ConnectionState.waiting;
-              final loaded = !waiting && !snapshot.hasError;
-              final from = _period.startAt(widget.through);
-              final points = loaded
-                  ? snapshot.data ?? const <HistoryPoint>[]
-                  : _cachedPoints(from);
-              final periodAverage =
-                  widget.periodAverageLabel != null &&
-                      loaded &&
-                      points.isNotEmpty
-                  ? points.fold(0.0, (sum, point) => sum + point.value) /
-                        points.length
-                  : null;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (points.isNotEmpty)
-                    _ValueHistoryChart(
-                      key: ValueKey(_period),
-                      points: points,
-                      currencyCode: widget.currencyCode,
-                      transactions: widget.transactions,
-                      averagePrice: periodAverage ?? widget.averagePrice,
-                      averageLabel: widget.periodAverageLabel ?? '평단',
-                      valueLabel: widget.valueLabel,
-                      chartLabel: widget.chartLabel,
-                      enabledSeries: _enabledSeries,
-                      onSeriesChanged: (series, enabled) {
-                        setState(() {
-                          _enabledSeries = {..._enabledSeries};
-                          if (enabled) {
-                            _enabledSeries.add(series);
-                          } else {
-                            _enabledSeries.remove(series);
-                          }
-                        });
-                      },
-                    ),
-                  if (waiting || snapshot.hasError)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        top: points.isEmpty ? 0 : spacing.sm,
-                      ),
-                      child: _historyStatus(
-                        context,
-                        waiting: waiting,
-                        hasPoints: points.isNotEmpty,
-                      ),
-                    )
-                  else if (points.isEmpty)
-                    Text(
-                      '선택한 기간에 표시할 데이터가 없어요.',
-                      textAlign: TextAlign.center,
-                      style: context.typography.meta,
-                    )
-                  else if (points.first.date.difference(from) >
-                      const Duration(days: 7))
-                    Padding(
-                      padding: EdgeInsets.only(top: spacing.sm),
-                      child: Text(
-                        '${_period.label} 중 제공 구간 · ${_dateLabel(points.first.date)} ~ ${_dateLabel(points.last.date)}',
-                        style: context.typography.caption,
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
+                SizedBox(height: spacing.md),
+                history,
+              ],
+            ),
     );
   }
 
@@ -255,9 +336,7 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            hasPoints
-                ? '${_period.label} 전체 데이터를 불러오지 못했어요.'
-                : '데이터를 불러오지 못했어요.',
+            hasPoints ? '$_rangeLabel 전체 데이터를 불러오지 못했어요.' : '데이터를 불러오지 못했어요.',
             style: context.typography.meta,
           ),
           TextButton(
@@ -283,10 +362,7 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
             strokeWidth: VisualSpec.icon.progressStroke,
           ),
         ),
-        Text(
-          '${_period.label} $subject 불러오는 중',
-          style: context.typography.meta,
-        ),
+        Text('$_rangeLabel $subject 불러오는 중', style: context.typography.meta),
       ],
     );
     return hasPoints
@@ -340,6 +416,9 @@ class _ValueHistoryChart extends StatefulWidget {
   const _ValueHistoryChart({
     super.key,
     required this.points,
+    required this.interactiveRange,
+    required this.atLatest,
+    required this.previousSession,
     required this.currencyCode,
     required this.transactions,
     required this.averagePrice,
@@ -350,6 +429,9 @@ class _ValueHistoryChart extends StatefulWidget {
     required this.onSeriesChanged,
   });
 
+  final bool interactiveRange;
+  final bool atLatest;
+  final DateTime? previousSession;
   final String valueLabel;
   final String chartLabel;
   final List<HistoryPoint> points;
@@ -385,7 +467,13 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
   void didUpdateWidget(covariant _ValueHistoryChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.points != widget.points) {
+      final selected = _selected;
       _selected = null;
+      if (widget.interactiveRange && selected != null) {
+        final date = oldWidget.points[selected].date;
+        final index = widget.points.indexWhere((point) => point.date == date);
+        if (index >= 0) _selected = index;
+      }
       _updateSeries();
     }
     if (oldWidget.points != widget.points ||
@@ -512,6 +600,102 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
     );
     final plotInset = _tradeMarkers.isEmpty ? 0.0 : _tradeMarkerRadius;
     final height = math.max(spacing.xxxl * 2, plotInset * 2 + spacing.md);
+    final plot = SizedBox(
+      height: height,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final xInset = _tradeMarkers.isEmpty
+              ? 0.0
+              : math.min(_tradeMarkerRadius, width / 2);
+          void selectAt(double dx) {
+            final plotWidth = width - 2 * xInset;
+            if (plotWidth <= 0) return;
+            _select(((dx - xInset) / plotWidth * (points.length - 1)).round());
+          }
+
+          return Semantics(
+            container: true,
+            explicitChildNodes: true,
+            label: widget.chartLabel,
+            value: _pointLabel(point),
+            increasedValue: index < points.length - 1
+                ? _pointLabel(points[index + 1])
+                : null,
+            decreasedValue: index > 0 ? _pointLabel(points[index - 1]) : null,
+            onIncrease: index < points.length - 1
+                ? () => _select(index + 1)
+                : null,
+            onDecrease: index > 0 ? () => _select(index - 1) : null,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) => selectAt(details.localPosition.dx),
+              onHorizontalDragStart: widget.interactiveRange
+                  ? null
+                  : (details) => selectAt(details.localPosition.dx),
+              onHorizontalDragUpdate: widget.interactiveRange
+                  ? null
+                  : (details) => selectAt(details.localPosition.dx),
+              onLongPressStart: widget.interactiveRange
+                  ? (details) => selectAt(details.localPosition.dx)
+                  : null,
+              onLongPressMoveUpdate: widget.interactiveRange
+                  ? (details) => selectAt(details.localPosition.dx)
+                  : null,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _HistoryPainter(
+                        points: points,
+                        visibleSeries: _visibleSeries,
+                        minimum: _minimum,
+                        maximum: _maximum,
+                        stroke: stroke,
+                        averagePrice: average,
+                        averageStroke: colors.neutralTextMuted,
+                        inset: plotInset,
+                        xInset: xInset,
+                        tradeMarkers: _tradeMarkers,
+                        buyColor: colors.negativeOn,
+                        sellColor: colors.positiveOn,
+                        dividendColor: _ChartTradeType.dividend.markerColor(
+                          colors,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (selected != null)
+                    CustomPaint(
+                      painter: _HistoryCursor(
+                        index: selected,
+                        count: points.length,
+                        fraction:
+                            (_maximum - point.value) / (_maximum - _minimum),
+                        color: stroke,
+                        seriesPoints: [
+                          for (final entry in _visibleSeries.entries)
+                            if (point.breakdown[entry.key] case final item?)
+                              (
+                                color: entry.value,
+                                fraction:
+                                    (_maximum - item.value) /
+                                    (_maximum - _minimum),
+                              ),
+                        ],
+                        inset: plotInset,
+                        xInset: xInset,
+                        hasTradeMarker: _tradeMarkers.containsKey(selected),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -524,7 +708,7 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${_dateLabel(point.date)} ${selected == null ? '최근 ' : ''}${widget.valueLabel}',
+                    '${_dateLabel(point.date)} ${selected == null && widget.atLatest ? '최근 ' : ''}${widget.valueLabel}',
                     style: axisStyle,
                   ),
                   SizedBox(height: spacing.xs / 2),
@@ -589,112 +773,30 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
           ),
           SizedBox(height: spacing.xs / 2),
         ],
-        SizedBox(
-          height: height,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final xInset = _tradeMarkers.isEmpty
-                  ? 0.0
-                  : math.min(_tradeMarkerRadius, width / 2);
-              void selectAt(double dx) {
-                final plotWidth = width - 2 * xInset;
-                if (plotWidth <= 0) return;
-                _select(
-                  ((dx - xInset) / plotWidth * (points.length - 1)).round(),
-                );
-              }
-
-              return Semantics(
-                container: true,
-                explicitChildNodes: true,
-                label: widget.chartLabel,
-                value: _pointLabel(point),
-                increasedValue: index < points.length - 1
-                    ? _pointLabel(points[index + 1])
-                    : null,
-                decreasedValue: index > 0
-                    ? _pointLabel(points[index - 1])
-                    : null,
-                onIncrease: index < points.length - 1
-                    ? () => _select(index + 1)
-                    : null,
-                onDecrease: index > 0 ? () => _select(index - 1) : null,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: (details) => selectAt(details.localPosition.dx),
-                  onHorizontalDragStart: (details) =>
-                      selectAt(details.localPosition.dx),
-                  onHorizontalDragUpdate: (details) =>
-                      selectAt(details.localPosition.dx),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _HistoryPainter(
-                            points: points,
-                            visibleSeries: _visibleSeries,
-                            minimum: _minimum,
-                            maximum: _maximum,
-                            stroke: stroke,
-                            averagePrice: average,
-                            averageStroke: colors.neutralTextMuted,
-                            inset: plotInset,
-                            xInset: xInset,
-                            tradeMarkers: _tradeMarkers,
-                            buyColor: colors.negativeOn,
-                            sellColor: colors.positiveOn,
-                            dividendColor: _ChartTradeType.dividend.markerColor(
-                              colors,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (selected != null)
-                        CustomPaint(
-                          painter: _HistoryCursor(
-                            index: selected,
-                            count: points.length,
-                            fraction:
-                                (_maximum - point.value) /
-                                (_maximum - _minimum),
-                            color: stroke,
-                            seriesPoints: [
-                              for (final entry in _visibleSeries.entries)
-                                if (point.breakdown[entry.key] case final item?)
-                                  (
-                                    color: entry.value,
-                                    fraction:
-                                        (_maximum - item.value) /
-                                        (_maximum - _minimum),
-                                  ),
-                            ],
-                            inset: plotInset,
-                            xInset: xInset,
-                            hasTradeMarker: _tradeMarkers.containsKey(selected),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              );
-            },
+        if (widget.interactiveRange)
+          _TimeGrid(
+            points: points,
+            previousSession: widget.previousSession,
+            inset: plotInset,
+            style: axisStyle,
+            child: plot,
+          )
+        else ...[
+          plot,
+          SizedBox(height: spacing.xs),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: spacing.sm,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Text(_dateLabel(points.first.date), style: axisStyle),
+                if (points.length > 1)
+                  Text(_dateLabel(points.last.date), style: axisStyle),
+              ],
+            ),
           ),
-        ),
-        SizedBox(height: spacing.xs),
-        SizedBox(
-          width: double.infinity,
-          child: Wrap(
-            spacing: spacing.sm,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              Text(_dateLabel(points.first.date), style: axisStyle),
-              if (points.length > 1)
-                Text(_dateLabel(points.last.date), style: axisStyle),
-            ],
-          ),
-        ),
+        ],
         if (_series.isNotEmpty) ...[
           SizedBox(height: spacing.sm),
           Wrap(
@@ -733,6 +835,141 @@ String _dateLabel(DateTime date) => date.toIso8601String().split('T').first;
 
 double _chartX(int index, int count, double width, double inset) =>
     count == 1 ? width / 2 : inset + index / (count - 1) * (width - 2 * inset);
+
+/// Positions dates on the same trading-session scale as the price line.
+/// Calendar days cannot be used as x offsets because markets skip holidays.
+class _TimeGrid extends StatelessWidget {
+  const _TimeGrid({
+    required this.points,
+    required this.previousSession,
+    required this.inset,
+    required this.style,
+    required this.child,
+  });
+
+  final List<HistoryPoint> points;
+  final DateTime? previousSession;
+  final double inset;
+  final TextStyle style;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final start = points.first.date;
+    final end = points.last.date;
+    final showDay = end.difference(start).inDays <= 60 || points.length <= 3;
+    final gap = context.spacing.sm;
+    final dayColor = context.colors.neutralTextMuted.withValues(alpha: 0.18);
+    final monthColor = context.colors.neutralTextMuted.withValues(alpha: 0.36);
+    final scaler = MediaQuery.textScalerOf(context);
+    final sample = TextPainter(
+      text: TextSpan(text: showDay ? '8888-88-88' : '8888.88', style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+    )..layout();
+    final labelWidth = sample.width.ceilToDouble() + 2;
+    final labelHeight = sample.height.ceilToDouble();
+    sample.dispose();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final box = math.min(width, labelWidth);
+        final count = points.length;
+        final ticks = <({double left, String label})>[];
+        final lines = <int, Color>{};
+        final xInset = math.min(inset, width / 2);
+        double xAt(int i) => _chartX(i, count, width, xInset);
+        String labelAt(int i) {
+          final iso = _dateLabel(points[i].date);
+          return showDay ? iso : iso.substring(0, 7).replaceFirst('-', '.');
+        }
+
+        // Choose the density from the span, but anchor each interval to the
+        // calendar. Panning must never move a tick to a different session.
+        final days = end.difference(start).inDays + 1;
+        final capacity = (width / (box + gap)).clamp(1.0, 12.0);
+        final units = days / capacity / (showDay ? 1 : 30.44);
+        final steps = showDay
+            ? const [1, 2, 3, 7, 14, 28]
+            : const [1, 2, 3, 6, 12, 24, 36, 60, 120];
+        final step = steps.firstWhere(
+          (s) => s >= units,
+          orElse: () => steps.last,
+        );
+        int bucket(DateTime date) {
+          if (!showDay) return (date.year * 12 + date.month - 1) ~/ step;
+          // 1970-01-01 was a Thursday. Start weekly intervals on Monday.
+          return (date.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay +
+                  3) ~/
+              step;
+        }
+
+        void addTick(int i) {
+          final x = xAt(i);
+          final left = (x - box / 2).clamp(0.0, width - box);
+          if (ticks.isNotEmpty && left < ticks.last.left + box + gap) return;
+          ticks.add((left: left, label: labelAt(i)));
+          lines.putIfAbsent(i, () => showDay ? dayColor : monthColor);
+        }
+
+        // The first available trading day after a weekend or holiday owns
+        // the boundary. Do not treat the viewport edge as a new period.
+        var prior = previousSession ?? start.subtract(const Duration(days: 1));
+        var previous = bucket(prior);
+        for (var i = 0; i < count; i++) {
+          final date = points[i].date;
+          // Keep month boundaries visible even when daily labels are sparse.
+          if (showDay && (date.month != prior.month || date.year != prior.year)) {
+            lines[i] = monthColor;
+          }
+          prior = date;
+          final current = bucket(date);
+          if (current != previous || count <= 3) addTick(i);
+          previous = current;
+        }
+        if (ticks.isEmpty) addTick(count - 1);
+
+        return Stack(
+          children: [
+            for (final line in lines.entries)
+              Positioned(
+                key: ValueKey('time-grid-${labelAt(line.key)}'),
+                left: (xAt(line.key) - 0.5).clamp(0.0, math.max(0.0, width - 1)),
+                top: 0,
+                bottom: labelHeight + context.spacing.xs / 2,
+                width: 1,
+                child: ColoredBox(color: line.value),
+              ),
+            Column(
+              children: [
+                child,
+                SizedBox(height: context.spacing.xs + labelHeight),
+              ],
+            ),
+            for (final tick in ticks)
+              Positioned(
+                left: tick.left,
+                bottom: 0,
+                width: box,
+                child: Text(
+                  tick.label,
+                  style: style,
+                  maxLines: 1,
+                  textAlign: tick.left == 0
+                      ? TextAlign.left
+                      : tick.left == width - box
+                      ? TextAlign.right
+                      : TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
 
 double _chartY(double fraction, double height, double inset) =>
     inset + fraction * (height - 2 * inset);
