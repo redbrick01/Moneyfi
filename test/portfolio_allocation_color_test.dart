@@ -304,7 +304,8 @@ void main() {
     expect(stateSource, contains('_showHoldingMarketQuote'));
     expect(stateSource, contains('MarketDataService.instance.fetchSnapshot'));
     expect(stateSource, contains('_HoldingDisplayModeToggle'));
-    expect(holdingRow, contains('marketSnapshotFuture'));
+    expect(holdingRow, contains('future: reads.stored'));
+    expect(holdingRow, contains('future: reads.latest'));
     expect(
       holdingRow,
       contains('quote?.currentPrice ?? holding.primaryMetricValue'),

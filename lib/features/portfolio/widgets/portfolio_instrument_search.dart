@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
+import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/components/forms/market_search_field.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
@@ -61,10 +63,13 @@ class _PortfolioInstrumentSearchState extends State<PortfolioInstrumentSearch> {
     FocusScope.of(context).unfocus();
     final matches = _matches(result);
     if (matches.isEmpty) {
+      final reads = AuthService.currentUser == null ? null :
+          MarketDataService.instance.startDetailReads(result.asMarketQuote());
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => HoldingDetailPage.market(
             result: result,
+            initialReads: reads,
             preferredAssetId: widget.assetType == null
                 ? null
                 : widget.assets.singleOrNull?.id,
@@ -96,6 +101,7 @@ class _PortfolioInstrumentSearchState extends State<PortfolioInstrumentSearch> {
     if (!mounted || holding == null) return;
     await context.openHoldingDetail(
       HoldingDetailRouteArgs(
+        initialHolding: holding,
         holdingId: holding.id!,
         holdingClientId: holding.clientId,
       ),

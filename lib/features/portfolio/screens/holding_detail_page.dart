@@ -43,6 +43,8 @@ class HoldingDetailPage extends StatefulWidget {
     super.key,
     required int this.holdingId,
     this.holdingClientId,
+    this.initialHolding,
+    this.initialReads,
     this.focusHistory = false,
   }) : instrument = null,
        preferredAssetId = null;
@@ -50,14 +52,18 @@ class HoldingDetailPage extends StatefulWidget {
   const HoldingDetailPage.market({
     super.key,
     required MarketSearchResult result,
+    this.initialReads,
     this.preferredAssetId,
-  }) : instrument = result,
+  }) : initialHolding = null,
+       instrument = result,
        holdingId = null,
        holdingClientId = null,
        focusHistory = false;
 
   final int? preferredAssetId;
   final MarketSearchResult? instrument;
+  final HoldingItem? initialHolding;
+  final HoldingQuoteReads? initialReads;
   final int? holdingId;
   final String? holdingClientId;
   final bool focusHistory;
@@ -91,6 +97,13 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
   @override
   void initState() {
     super.initState();
+    final seed = widget.initialHolding;
+    if (!widget.focusHistory && seed != null && seed.id == widget.holdingId &&
+        (widget.holdingClientId == null || widget.holdingClientId == seed.clientId)) {
+      _ensureMarketRequests(seed, initial: widget.initialReads);
+    } else if (widget.initialReads != null && widget.instrument != null) {
+      _ensureMarketRequests(widget.instrument!.asMarketQuote(), initial: widget.initialReads);
+    }
     _holdingFuture = _loadHoldingWithRetry();
   }
 
@@ -148,8 +161,26 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
         clientId == null) {
       return holding;
     }
+    if ((holding.assetType ?? holding.assetTitle) == '주식') {
+      _recoverStockPrice(holding, _holdingFuture);
+      return holding;
+    }
     await MarketDataService.instance.recoverMissingHoldingPrices([holding]);
     return await AppDatabase.instance.fetchHoldingByClientId(clientId) ?? holding;
+  }
+
+  Future<void> _recoverStockPrice(
+    HoldingItem holding,
+    Future<HoldingItem?> loading,
+  ) async {
+    try {
+      final count = await MarketDataService.instance.recoverMissingHoldingPrices([holding]);
+      if (count > 0 && mounted && identical(loading, _holdingFuture)) {
+        _reloadHolding();
+      }
+    } catch (error) {
+      debugPrint('Missing stock price recovery failed: ${error.runtimeType}');
+    }
   }
 
   void _reloadHolding({bool resetMissingRetry = true}) {
@@ -198,9 +229,11 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
   }
 
   HoldingMarketSnapshot? _cachedQuote;
-  bool _refreshNextQuote = false;
+  bool _showSupplemental = false;
+
 
   void _resetMarketRequests() {
+    _showSupplemental = false;
     _cachedQuote = null;
     _marketSnapshotCacheKey = null;
     _marketSnapshotFuture = null;
@@ -209,7 +242,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
     _fundDetailsPending = false;
   }
 
-  void _ensureMarketRequests(HoldingItem holding) {
+  void _ensureMarketRequests(HoldingItem holding, {HoldingQuoteReads? initial}) {
     final assetType = holding.assetType ?? holding.assetTitle;
     final cacheKey =
         '${holding.id}|${holding.clientId}|${holding.symbol}|'
@@ -218,24 +251,21 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
 
     _resetMarketRequests();
     _marketSnapshotCacheKey = cacheKey;
-    _requestMarketSnapshot(holding, force: _refreshNextQuote);
-    _refreshNextQuote = false;
+    _requestMarketSnapshot(holding, initial: initial);
   }
 
-  void _requestMarketSnapshot(HoldingItem holding, {bool force = false}) {
+  void _requestMarketSnapshot(HoldingItem holding, {bool force = false, HoldingQuoteReads? initial}) {
     if (_marketSnapshotPending) return;
     _marketSnapshotPending = true;
-    final service = MarketDataService.instance;
-    final request = service.fetchSnapshot(
-      holding,
-      policy: force ? QuoteRead.refresh : QuoteRead.normal,
-    );
-    service.fetchSnapshot(holding, policy: QuoteRead.cachedOnly).then((cached) {
+    final reads = initial ?? MarketDataService.instance.startDetailReads(holding, force: force);
+    final (watch: watch, stored: stored, latest: request) = reads;
+    stored.then((cached) {
       if (mounted &&
           identical(_marketSnapshotFuture, request) &&
           !cached.isFallback &&
-          _marketSnapshotPending) {
+          (_marketSnapshotPending || _cachedQuote == null)) {
         setState(() => _cachedQuote = cached);
+        _logQuoteFrame(watch, 'cached', request);
       }
     });
     _marketSnapshotFuture = request;
@@ -243,11 +273,29 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
       if (!mounted || !identical(_marketSnapshotFuture, request)) return;
       setState(() {
         _marketSnapshotPending = false;
-        if (!quote.isFallback) _cachedQuote = quote;
-        if ((holding.assetType ?? holding.assetTitle) == '펀드') {
-          _requestFundDetails(holding);
+        if (quote.isFallback) _showSupplemental = true;
+        if (!quote.isFallback) {
+          _cachedQuote = quote;
+          _logQuoteFrame(watch, 'updated', request);
         }
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !identical(_marketSnapshotFuture, request)) return;
+        setState(() {
+          _showSupplemental = true;
+          if ((holding.assetType ?? holding.assetTitle) == '펀드') {
+            _requestFundDetails(holding);
+          }
+        });
+      });
+    });
+  }
+
+  void _logQuoteFrame(Stopwatch watch, String stage, Future<HoldingMarketSnapshot> request) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(_marketSnapshotFuture, request)) {
+        debugPrint('[quote_frame] stage=$stage elapsed_ms=${watch.elapsedMilliseconds}');
+      }
     });
   }
 
@@ -262,27 +310,24 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
   }
 
   Future<void> _refreshMarket(HoldingItem holding) async {
-    if (holding.id != null && !holding.isCashLike) {
-      try {
-        await MarketDataService.instance.refreshHoldingPrice(holding);
-      } catch (_) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('보유 종목 시세를 갱신하지 못했습니다.')));
-      }
-      if (mounted) {
-        _priceHistoryRefreshVersion++;
-        _refreshNextQuote = true;
-        _reloadHolding();
-      }
-      return;
-    }
+    setState(() => _requestMarketSnapshot(holding, force: true));
+    final request = _marketSnapshotFuture!;
+    final stored = holding.id != null && !holding.isCashLike
+        ? MarketDataService.instance.refreshHoldingPrice(holding).catchError((Object error) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('보유 종목의 평가 가격을 갱신하지 못했습니다.')),
+              );
+            }
+          })
+        : Future<void>.value();
+    await Future.wait<Object?>([request, stored.then<Object?>((_) => null)]);
+    if (!mounted || !identical(_marketSnapshotFuture, request)) return;
     setState(() {
       _priceHistoryRefreshVersion++;
-      _requestMarketSnapshot(holding, force: true);
+      if (holding.id != null) _holdingFuture = _loadHoldingWithRetry();
     });
-    await Future.wait([_marketSnapshotFuture!, ?_fundDetailsFuture]);
+    await WidgetsBinding.instance.endOfFrame;
   }
 
   Future<_HoldingComparisonMetrics> _comparisonMetricsFor(HoldingItem holding) {
@@ -498,13 +543,18 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final marketOnly = widget.instrument != null && _purchasedHolding == null;
+    final seed = widget.initialHolding;
+    final matchingSeed = seed != null && seed.id == widget.holdingId &&
+        (widget.holdingClientId == null || seed.clientId == widget.holdingClientId);
 
     return Scaffold(
       backgroundColor: context.colors.neutralBackground,
       body: FutureBuilder<HoldingItem?>(
+        key: ValueKey((widget.holdingId, widget.holdingClientId, widget.instrument)),
+        initialData: matchingSeed ? seed : null,
         future: _holdingFuture,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
+          if (snapshot.connectionState == ConnectionState.waiting && snapshot.data == null) {
             return const Center(child: CircularProgressIndicator());
           }
 
@@ -606,7 +656,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
               final marketLoading =
                   marketSnapshot.connectionState == ConnectionState.waiting;
 
-              final loadSupplemental = !marketLoading || _cachedQuote != null;
+              final loadSupplemental = _showSupplemental;
               return SafeArea(
                 child: AppRefreshIndicator(
                   onRefresh: () => _refreshMarket(holding),
@@ -1046,11 +1096,14 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                                     '시장 정보') ...[
                                                   _MarketRequestStatus(
                                                     label: '시세',
+                                                    cachedAt: _cachedQuote?.receivedAt,
                                                     loading: marketLoading,
                                                     failed:
                                                         result?.isFallback ??
                                                         true,
-                                                    unavailableMessage: market.hasPrice
+                                                    unavailableMessage: result?.queueBusy == true
+                                                        ? '시세 요청이 몰렸어요. 잠시 후 다시 시도해 주세요.'
+                                                        : market.hasPrice
                                                         ? '마지막으로 확인된 시세를 표시하고 있어요.'
                                                         : '현재 시세를 확인할 수 없어요.',
                                                     onRetry: () => setState(
@@ -1265,6 +1318,7 @@ class _MarketRequestStatus extends StatelessWidget {
     required this.failed,
     required this.onRetry,
     this.unavailableMessage,
+    this.cachedAt,
   });
 
   final String label;
@@ -1272,6 +1326,7 @@ class _MarketRequestStatus extends StatelessWidget {
   final bool failed;
   final VoidCallback onRetry;
   final String? unavailableMessage;
+  final DateTime? cachedAt;
 
   @override
   Widget build(BuildContext context) {
@@ -1287,6 +1342,8 @@ class _MarketRequestStatus extends StatelessWidget {
                 ? '$label 불러오는 중…'
                 : unavailableMessage ?? '$label 조회에 실패했습니다.',
           ),
+          if (cachedAt case final time?)
+            Text('저장 시세 · ${time.toLocal().toString().substring(0, 16)}'),
           if (!loading)
             TextButton(onPressed: onRetry, child: const Text('다시 시도')),
         ],

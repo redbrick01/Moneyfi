@@ -35,6 +35,8 @@ class AppShellPage extends StatefulWidget {
 
 class _AppShellPageState extends State<AppShellPage>
     with WidgetsBindingObserver {
+  // Give the first navigation gesture priority over a full background pull.
+  final _openedAt = Stopwatch()..start();
   static const _pollingInterval = Duration(minutes: 1);
   static const _destinations = <_NavItem>[
     _NavItem(
@@ -252,6 +254,26 @@ class _AppShellPageState extends State<AppShellPage>
 
   Future<void> _refreshRemoteData({required String reason}) async {
     if (AppDataLifecycleService.state.value.isReplacing) return;
+    final userId = AuthService.currentUser?.id;
+    if (userId == null) return;
+    const startupWindow = Duration(seconds: 2);
+    if (_openedAt.elapsed < startupWindow) {
+      final db = AppDatabase.instance;
+      if (await db.localDataOwner() == userId &&
+          await db.hasLocalCoreData() &&
+          !await db.hasPendingSyncChanges() &&
+          (await db.fetchPendingAssetClosures()).isEmpty) {
+        final quietTime = await SyncService.instance.remainingAutoPullDelay(userId);
+        final startupDelay = startupWindow - _openedAt.elapsed;
+        final remaining = quietTime > startupDelay ? quietTime : startupDelay;
+        if (remaining > Duration.zero) await Future<void>.delayed(remaining);
+        await MarketDataService.instance.waitForForegroundStockQuote();
+      }
+      if (AuthService.currentUser?.id != userId ||
+          AppDataLifecycleService.state.value.isReplacing) {
+        return;
+      }
+    }
     final refreshed = await SyncService.instance.refreshFromServer(
       reason: reason,
     );

@@ -66,7 +66,7 @@ class AppDatabase extends _$AppDatabase {
   static final AppDatabase instance = AppDatabase._internal();
 
   @override
-  int get schemaVersion => 42;
+  int get schemaVersion => 43;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -76,6 +76,7 @@ class AppDatabase extends _$AppDatabase {
       await _ensureLedgerTables();
       await _ensureHoldingMoveReturnIndexes();
       await _ensureNewsCacheTables();
+      await _ensureStockQuoteCache();
       await _ensurePortfolioDiagnosisCacheTable();
       await _ensurePortfolioDailyReturnsTable();
       await _ensureBenchmarkPricesTable();
@@ -107,6 +108,7 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 40) await _ensureHoldingMoveReturnIndexes();
       await _ensureNewsCacheTables();
+      await _ensureStockQuoteCache();
       await _ensurePortfolioDiagnosisCacheTable();
       await _ensurePortfolioDailyReturnsTable();
       await _ensureBenchmarkPricesTable();
@@ -2605,7 +2607,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<Map<int, List<TransactionItem>>>
-  _fetchLedgerInvestmentTransactionsByHoldingId() async {
+  _fetchLedgerInvestmentTransactionsByHoldingId({int? holdingId}) async {
     final rows = await customSelect(
       '''
         SELECT
@@ -2665,6 +2667,7 @@ class AppDatabase extends _$AppDatabase {
           AND te.deleted_at IS NULL
           AND te.source != 'snapshot_restore'
           AND tl.holding_id IS NOT NULL
+          ${holdingId == null ? '' : 'AND tl.holding_id = ?'}
           AND tl.action IN (
             'buy',
             'sell',
@@ -2687,6 +2690,7 @@ class AppDatabase extends _$AppDatabase {
             AND te.source = 'history_display')
         ORDER BY te.sort_order ASC, te.id ASC, tl.sort_order ASC, tl.id ASC
       ''',
+      variables: [if (holdingId != null) Variable.withInt(holdingId)],
       readsFrom: {transactionEvents, transactionLines, assets, holdings},
     ).get();
 
@@ -3189,6 +3193,22 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<HoldingItem?> fetchHoldingById(int holdingId) async {
+    if (holdingId > 0) {
+      final query = select(holdings).join([
+        innerJoin(assets, assets.id.equalsExp(holdings.assetId)),
+      ])..where(holdings.id.equals(holdingId) & holdings.deletedAt.isNull() &
+          assets.deletedAt.isNull() & assets.closedAt.isNull());
+      final row = await query.getSingleOrNull();
+      if (row == null) return null;
+      final holding = row.readTable(holdings);
+      final transactions = await _fetchLedgerInvestmentTransactionsByHoldingId(holdingId: holdingId);
+      return _investmentHoldingItem(
+        holding,
+        row.readTable(assets),
+        usdKrwRate: holding.currencyCode == 'USD' ? await fetchLatestExchangeRate() ?? 1 : 1,
+        transactions: transactions[holdingId] ?? const [],
+      );
+    }
     final items = await fetchAssets();
     for (final asset in items) {
       for (final holding in asset.holdings) {
@@ -7862,6 +7882,44 @@ class AppDatabase extends _$AppDatabase {
     }
   }
 
+  Future<void> _ensureStockQuoteCache() => customStatement('''
+    CREATE TABLE IF NOT EXISTS stock_quote_cache (
+      identity TEXT PRIMARY KEY, received_at INTEGER NOT NULL, payload TEXT NOT NULL
+    )
+  ''');
+
+  Future<Map<String, dynamic>?> readStockQuote(String identity) async {
+    final row = await customSelect(
+      'SELECT received_at, payload FROM stock_quote_cache WHERE identity = ?',
+      variables: [Variable.withString(identity)],
+    ).getSingleOrNull();
+    if (row == null) return null;
+    return {
+      ...jsonDecode(row.read<String>('payload')) as Map<String, dynamic>,
+      '_receivedAt': DateTime.fromMillisecondsSinceEpoch(row.read<int>('received_at')),
+    };
+  }
+
+  Future<void> saveStockQuote(
+    String identity,
+    Map<String, dynamic> payload,
+    DateTime receivedAt,
+  ) => transaction(() async {
+    await customStatement('''
+      INSERT INTO stock_quote_cache (identity, received_at, payload) VALUES (?, ?, ?)
+      ON CONFLICT(identity) DO UPDATE SET
+        received_at = excluded.received_at, payload = excluded.payload
+      WHERE excluded.received_at >= stock_quote_cache.received_at
+    ''', [identity, receivedAt.millisecondsSinceEpoch, jsonEncode(payload)]);
+    await customStatement('''
+      DELETE FROM stock_quote_cache WHERE identity IN (
+        SELECT identity FROM stock_quote_cache ORDER BY received_at DESC, identity LIMIT -1 OFFSET 128
+      )
+    ''');
+  });
+
+  Future<void> clearStockQuotes() => customStatement('DELETE FROM stock_quote_cache');
+
   Future<void> _ensureNewsCacheTables() async {
     await customStatement('''
       CREATE TABLE IF NOT EXISTS market_news_caches (
@@ -8269,6 +8327,7 @@ class AppDatabase extends _$AppDatabase {
           ['', '{"invalidated":true}'],
         );
       }
+      await clearStockQuotes();
       await delete(companyNewsCaches).go();
       await delete(marketNewsCaches).go();
       await delete(dailyInvestmentReviews).go();
@@ -9119,6 +9178,7 @@ class AppDatabase extends _$AppDatabase {
           await _archiveReviewsBeforeReplacement(await localDataOwner());
           await delete(dailyInvestmentReviews).go();
         }
+        await clearStockQuotes();
         await delete(companyNewsCaches).go();
         await delete(marketNewsCaches).go();
         if (await _tableExists('portfolio_diagnosis_caches')) {

@@ -54,6 +54,7 @@ void main() {
       });
 
       await tester.runAsync(() async {
+        var measureRecovery = false;
         var closeRequests = 0;
         final syncedPrices = <num>[];
         final supabase = await Supabase.initialize(
@@ -93,6 +94,9 @@ void main() {
             }
             expect(request.url.path, '/functions/v1/update-holding-prices');
             final mode = body['mode'];
+            if (measureRecovery && mode == 'stock_details') {
+              await Future<void>.delayed(const Duration(milliseconds: 300));
+            }
             if (mode == 'daily_closes') closeRequests++;
             final payload = switch ((mode, body['symbol'])) {
               ('fund_nav', '069500') => {
@@ -102,6 +106,9 @@ void main() {
               ('stock_details', '005930') => {
                 'ok': true,
                 'output': {'stck_prpr': '0', 'stck_prdy_clpr': '950'},
+              },
+              ('stock_details', '222222' || '333333') => {
+                'ok': true, 'output': {'stck_prpr': '2000'},
               },
               ('stock_details', '000660') => {'ok': true, 'output': {}},
               ('daily_closes', '005930') => {
@@ -186,21 +193,46 @@ void main() {
           currentPrice: 0,
           note: '',
         );
+        for (final symbol in ['222222', '333333']) {
+          await db.createHolding(
+            assetId: stockAssetId, currencyCode: 'KRW', exchangeCode: '',
+            name: symbol, symbol: symbol, quantity: 1, averagePrice: 1000,
+            currentPrice: 0, note: '',
+          );
+        }
         final stockRow = find.byKey(ValueKey('holding-slide-$samsungId'));
         final valuation = find.descendant(
           of: stockRow,
           matching: find.text('₩11,000'),
         );
+        measureRecovery = true;
+        final watch = Stopwatch()..start();
+        int? firstScreen, firstPrice;
+        var sawProvisional = false;
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light,
             home: AssetDetailPage(assetId: stockAssetId),
           ),
         );
-        for (var i = 0; i < 100 && valuation.evaluate().isEmpty; i++) {
+        final otherPrices = find.text('₩2,000');
+        while (watch.elapsedMilliseconds < 6000) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump();
+          if (stockRow.evaluate().isNotEmpty) firstScreen ??= watch.elapsedMilliseconds;
+          sawProvisional |= find.textContaining('잠정 평가액').evaluate().isNotEmpty;
+          final recovered = otherPrices.evaluate().length + valuation.evaluate().length;
+          if (recovered > 0) firstPrice ??= watch.elapsedMilliseconds;
+          if (recovered >= 3) break;
         }
+        final complete = watch.elapsedMilliseconds;
+        debugPrint('asset recovery ms: first=$firstScreen price=$firstPrice complete=$complete');
+        expect(sawProvisional, isTrue);
+        expect(firstScreen!, lessThan(firstPrice!));
+        expect(firstPrice, lessThan(complete));
+        expect(find.textContaining('잠정 평가액'), findsNothing);
+        expect(otherPrices, findsNWidgets(2));
+        measureRecovery = false;
         expect(valuation, findsOneWidget);
         final savedQuote = (await db.fetchHoldingById(samsungId))!;
         expect(savedQuote.currentPrice, 1100);

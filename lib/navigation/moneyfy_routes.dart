@@ -1,3 +1,6 @@
+import 'package:moneyfy/features/portfolio/models/asset_item.dart';
+import 'package:moneyfy/features/portfolio/models/market_snapshot.dart';
+
 abstract final class MoneyfyRouteNames {
   static const home = 'home';
   static const portfolio = 'portfolio';
@@ -212,11 +215,15 @@ class HoldingDetailRouteArgs {
   const HoldingDetailRouteArgs({
     required this.holdingId,
     this.holdingClientId,
+    this.initialHolding,
+    this.quoteReads,
     this.focusHistory = false,
   });
 
   final int holdingId;
   final String? holdingClientId;
+  final HoldingItem? initialHolding;
+  final HoldingQuoteReads? quoteReads;
   final bool focusHistory;
 }
 

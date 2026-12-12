@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'sync_acknowledgement.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
@@ -202,6 +203,20 @@ class SyncService {
     }
   }
 
+  // Reopening a clean portfolio shortly after a complete pull should not start
+  // another burst of Data API reads while the next stock quote is loading.
+  Future<Duration> remainingAutoPullDelay(String userId) async {
+    try {
+      final stamp = await SharedPreferencesAsync().getInt('last_full_pull_$userId');
+      if (stamp == null) return Duration.zero;
+      final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(stamp));
+      const interval = Duration(seconds: 30);
+      return age.isNegative || age >= interval ? Duration.zero : interval - age;
+    } catch (_) {
+      return Duration.zero;
+    }
+  }
+
   Future<bool> refreshFromServer({String reason = 'foreground'}) async {
     final userId = AuthService.currentUser?.id;
     if (userId == null || !canSync) {
@@ -342,12 +357,23 @@ class SyncService {
   }
 
   Future<bool> _refreshFromServerInternal({required String reason}) async {
+    final userId = AuthService.currentUser?.id;
     final corePulled = await pullRemoteCoreData(reason: '${reason}_core');
     if (!corePulled) {
       return false;
     }
 
-    await pullRemoteSnapshots(reason: '${reason}_snapshots');
+    final snapshots = await pullRemoteSnapshots(reason: '${reason}_snapshots');
+    if (snapshots >= 0 && userId != null && AuthService.currentUser?.id == userId) {
+      try {
+        await SharedPreferencesAsync().setInt(
+          'last_full_pull_$userId',
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      } catch (_) {
+        // Preference storage is optional. The pull itself succeeded.
+      }
+    }
     return true;
   }
 

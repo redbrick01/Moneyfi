@@ -131,14 +131,14 @@ export async function readMarketDetail(
   const symbol = typeof body.symbol === "string"
     ? body.symbol.trim().toUpperCase()
     : "";
-  const exchange = typeof body.exchange === "string"
+  let exchange = typeof body.exchange === "string"
     ? body.exchange.trim().toUpperCase()
     : "";
   const overseas = (mode === "daily_closes" || mode === "stock_details") &&
     exchange !== "";
   if (
     overseas
-      ? !["NAS", "NYS", "AMS"].includes(exchange) ||
+      ? !["NAS", "NYS", "AMS", "US"].includes(exchange) ||
         !/^[A-Z0-9][A-Z0-9./-]{0,14}$/.test(symbol)
       : !/^[A-Z0-9]{6}$/.test(symbol)
   ) {
@@ -147,6 +147,24 @@ export async function readMarketDetail(
     });
   }
 
+  // Legacy holdings contain the country instead of a KIS exchange.
+  let verifiedQuote: Record<string, unknown> | undefined;
+  async function resolveUs() {
+    const exchanges = ["NAS", "NYS", "AMS"];
+    const hint = typeof body.exchange_hint === "string" ? body.exchange_hint : "";
+    if (exchanges.includes(hint)) exchanges.unshift(...exchanges.splice(exchanges.indexOf(hint), 1));
+    for (const candidate of exchanges) {
+      const quote = await kisRead(endpoints.overseas.path, endpoints.overseas.trId,
+        { AUTH: "", EXCD: candidate, SYMB: symbol }, true);
+      const output = selectFields(quote.output, ["rsym", "last", "base"]);
+      if (output.rsym === `D${candidate}${symbol}` && (isPositive(output.last) || isPositive(output.base))) {
+        exchange = candidate;
+        verifiedQuote = quote;
+        return true;
+      }
+    }
+    return false;
+  }
   if (mode === "daily_closes") {
     const from = marketDate(body.from);
     const through = marketDate(body.through);
@@ -160,6 +178,9 @@ export async function readMarketDetail(
         status: 400,
       });
     }
+    if (exchange === "US" && !await resolveUs()) {
+      return Response.json({ ok: true, output2: [] });
+    }
     const output2 = await readDailyCloseRows(
       kisRead, symbol, exchange, String(body.from), String(body.through),
     );
@@ -171,9 +192,12 @@ export async function readMarketDetail(
 
   const domesticQuery = { FID_COND_MRKT_DIV_CODE: "J", FID_INPUT_ISCD: symbol };
   if (mode === "stock_details") {
+    if (exchange === "US" && !await resolveUs()) {
+      return Response.json({ ok: true, output: {} });
+    }
     const endpoint = overseas ? endpoints.overseas : endpoints.domestic;
     const overseasQuery = { AUTH: "", EXCD: exchange, SYMB: symbol };
-    const quote = await kisRead(
+    const quote = verifiedQuote ?? await kisRead(
       endpoint.path,
       endpoint.trId,
       overseas ? overseasQuery : domesticQuery,
@@ -228,7 +252,7 @@ export async function readMarketDetail(
         console.warn("KIS overseas daily session unavailable");
       }
     }
-    return Response.json({ ok: true, output, dailySession });
+    return Response.json({ ok: true, output, dailySession, ...(overseas && verifiedQuote ? { resolved_exchange: exchange } : {}) });
   }
 
   if (mode === "fund_nav") {

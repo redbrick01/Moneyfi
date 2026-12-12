@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:moneyfy/features/portfolio/screens/asset_detail_page.dart';
@@ -162,6 +163,15 @@ extension MoneyfyNavigation on BuildContext {
   }
 
   Future<void> openHoldingDetail(HoldingDetailRouteArgs args) {
+    final holding = args.initialHolding;
+    if (holding != null && holding.id == args.holdingId && !args.focusHistory &&
+        (args.holdingClientId == null || args.holdingClientId == holding.clientId)) {
+      args = HoldingDetailRouteArgs(
+        holdingId: args.holdingId, holdingClientId: args.holdingClientId,
+        initialHolding: holding,
+        quoteReads: MarketDataService.instance.startDetailReads(holding),
+      );
+    }
     if (!_hasRouter) {
       return Navigator.of(this).push(
         MaterialPageRoute<void>(
@@ -172,6 +182,8 @@ extension MoneyfyNavigation on BuildContext {
           builder: (_) => HoldingDetailPage(
             holdingId: args.holdingId,
             holdingClientId: args.holdingClientId,
+            initialHolding: args.initialHolding,
+            initialReads: args.quoteReads,
             focusHistory: args.focusHistory,
           ),
         ),
@@ -183,6 +195,7 @@ extension MoneyfyNavigation on BuildContext {
         args.holdingClientId,
         focusHistory: args.focusHistory,
       ),
+      extra: args,
     );
   }
 

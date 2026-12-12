@@ -222,3 +222,21 @@ Deno.test("a failed daily session read preserves the overseas quote", async () =
     output: { last: "195.50", base: "190", open: 0 },
   });
 });
+
+Deno.test("legacy US resolves the same verified exchange for quotes and history", async () => {
+  const calls: string[] = [];
+  const read = (path: string, _id: string, query: Record<string,string>) => {
+    calls.push(query.EXCD);
+    if (path === endpoints.overseas.path) {
+      return Promise.resolve({output: {rsym: query.EXCD === "NYS" ? "DNYSABC" : "DNASOTHER", last: "10", open: "9"}});
+    }
+    assert.equal(query.EXCD, "NYS");
+    return Promise.resolve({output2: [{xymd:"20260109",clos:"10"}]});
+  };
+  const quote = await readMarketDetail("stock_details", {symbol:"ABC", exchange:"US"}, read, endpoints);
+  assert.equal((await quote.json()).resolved_exchange, "NYS");
+  assert.deepEqual(calls.splice(0), ["NAS","NYS"]);
+  const chart = await readMarketDetail("daily_closes", {symbol:"ABC", exchange:"US", exchange_hint:"NYS", from:"20260101", through:"20260109"}, read, endpoints);
+  assert.equal((await chart.json()).output2[0].clos,"10");
+  assert.deepEqual(calls, ["NYS","NYS"]);
+});
