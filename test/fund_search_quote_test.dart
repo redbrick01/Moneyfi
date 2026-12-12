@@ -59,7 +59,7 @@ void main() {
         var closeRequests = 0;
         final bothStarted = Completer<void>();
         final ranges = <(String, String)>[];
-        final syncedPrices = <num>[];
+        final syncedPrices = Completer<List<num>>();
         final supabase = await Supabase.initialize(
           url: url,
           anonKey: 'test-key',
@@ -71,8 +71,11 @@ void main() {
           httpClient: MockClient((request) async {
             final body = jsonDecode(request.body) as Map<String, dynamic>;
             if (request.url.path == '/functions/v1/sync-local-db') {
-              for (final row in (body['holdings'] as List).whereType<Map>()) {
-                syncedPrices.add(row['current_price'] as num);
+              final holdings = (body['holdings'] as List).whereType<Map>();
+              if (holdings.isNotEmpty && !syncedPrices.isCompleted) {
+                syncedPrices.complete([
+                  for (final row in holdings) row['current_price'] as num,
+                ]);
               }
               return http.Response(
                 jsonEncode({
@@ -285,7 +288,11 @@ void main() {
         final savedQuote = (await db.fetchHoldingById(samsungId))!;
         expect(savedQuote.currentPrice, 1100);
         expect(savedQuote.marketUpdatedAt, isNull);
-        expect(syncedPrices, contains(1100));
+        // The UI and local database update before background sync sends HTTP.
+        expect(
+          await syncedPrices.future.timeout(const Duration(seconds: 5)),
+          contains(1100),
+        );
         expect(
           find.descendant(of: stockRow, matching: find.text('₩0')),
           findsNothing,
