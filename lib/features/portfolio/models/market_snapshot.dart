@@ -49,6 +49,12 @@ class FundMarketDetails {
   ].every((value) => value.trim().isNotEmpty && value.trim() != '-');
 }
 
+typedef HoldingQuoteReads = ({
+  Stopwatch watch,
+  Future<HoldingMarketSnapshot> stored,
+  Future<HoldingMarketSnapshot> latest,
+});
+
 class HoldingMarketSnapshot {
   const HoldingMarketSnapshot({
     required this.marketName,
@@ -92,12 +98,14 @@ class HoldingMarketSnapshot {
     required this.bestBidQty,
     this.fundDetails,
     this.isFallback = false,
+    this.queueBusy = false,
     this.exchangeNotFound = false,
   });
 
   factory HoldingMarketSnapshot.fallback(
     HoldingItem holding, {
     bool exchangeNotFound = false,
+    bool queueBusy = false,
     double? lastClose,
   }) {
     final price =
@@ -107,6 +115,7 @@ class HoldingMarketSnapshot {
             : null);
     return HoldingMarketSnapshot(
       isFallback: true,
+      queueBusy: queueBusy,
       exchangeNotFound: exchangeNotFound,
       marketName: holding.assetTitle ?? '-',
       sectorName: '-',
@@ -194,6 +203,7 @@ class HoldingMarketSnapshot {
   final String bestBidQty;
   final FundMarketDetails? fundDetails;
   final bool isFallback;
+  final bool queueBusy;
   final bool exchangeNotFound;
 
   String get etfComponentCount => fundDetails?.componentCount ?? '-';

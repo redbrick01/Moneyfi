@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/components/chips/delta_chip.dart';
@@ -33,6 +34,11 @@ import 'package:moneyfy/widgets/moneyfy_ui.dart';
 import 'forms/asset_form_page.dart';
 import 'forms/cash_account_form_page.dart';
 import 'forms/holding_form_page.dart';
+
+typedef _HoldingRowQuotes = ({
+  Future<HoldingMarketSnapshot> stored,
+  Future<HoldingMarketSnapshot> latest,
+});
 
 enum _HoldingSortOption {
   custom('기본순'),
@@ -70,11 +76,19 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
 
   _HoldingSortOption _holdingSortOption = _HoldingSortOption.custom;
   bool _isHeroDetailExpanded = false;
-  bool _showHoldingMarketQuote = false;
+  final _showHoldingMarketQuote = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _showHoldingMarketQuote.dispose();
+    super.dispose();
+  }
+
   final _instrumentSearchKey = GlobalKey();
   bool _wasWaitingForFirstFunding = false;
-  final Map<String, Future<HoldingMarketSnapshot>> _holdingMarketSnapshots = {};
+  final Map<String, _HoldingRowQuotes> _holdingMarketSnapshots = {};
   late Future<_AssetDetailData?> _detailFuture;
+  int _detailGeneration = 0;
   bool _changingLifecycle = false;
   int _missingAssetRetryCount = 0;
   static const int _kMaxMissingAssetRetries = 3;
@@ -82,7 +96,9 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
   @override
   void initState() {
     super.initState();
-    _detailFuture = _loadAssetDetailData();
+    // Start visible quote reads after layout, including on the first frame.
+    VisibilityDetectorController.instance.updateInterval = Duration.zero;
+    _detailFuture = _loadAndRecover(++_detailGeneration);
   }
 
   void _reloadDetail({bool resetMissingRetry = true}) {
@@ -92,7 +108,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
         _missingAssetRetryCount = 0;
       }
       _holdingMarketSnapshots.clear();
-      _detailFuture = _loadAssetDetailData();
+      _detailFuture = _loadAndRecover(++_detailGeneration);
     });
   }
 
@@ -338,14 +354,42 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     _reloadDetail();
   }
 
-  Future<HoldingMarketSnapshot> _marketSnapshotForHolding(HoldingItem holding) {
+  Widget _buildHoldingRow(HoldingItem holding) {
     final cacheKey =
         '${holding.id}|${holding.clientId}|${holding.symbol}|'
         '${holding.exchangeCode}|${holding.currencyCode}|'
         '${holding.currentPrice}|${holding.quantity}';
-    return _holdingMarketSnapshots.putIfAbsent(
-      cacheKey,
-      () => MarketDataService.instance.fetchSnapshot(holding),
+    final generation = _detailGeneration;
+    return VisibilityDetector(
+      key: ValueKey((this, generation, cacheKey)),
+      onVisibilityChanged: (info) {
+        if (info.visibleBounds.isEmpty ||
+            !mounted ||
+            generation != _detailGeneration ||
+            _holdingMarketSnapshots.containsKey(cacheKey)) {
+          return;
+        }
+        _holdingMarketSnapshots[cacheKey] = (
+          stored: MarketDataService.instance.fetchSnapshot(
+            holding,
+            policy: QuoteRead.cachedOnly,
+          ),
+          latest: MarketDataService.instance.fetchSnapshot(
+            holding,
+            policy: holding.hasCurrentPrice || holding.currencyCode.toUpperCase() == 'KRW'
+                ? QuoteRead.summary
+                : QuoteRead.normal,
+          ),
+        );
+        setState(() {});
+      },
+      child: _HoldingRow(
+        showMarketQuote: _showHoldingMarketQuote,
+        holding: holding,
+        marketQuotes: _holdingMarketSnapshots[cacheKey],
+        onChanged: _reloadDetail,
+        onToggleHidden: () => _toggleHoldingHidden(holding),
+      ),
     );
   }
 
@@ -379,8 +423,43 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     return null;
   }
 
+  Future<_AssetDetailData?> _loadAndRecover(int generation) async {
+    final data = await _loadAssetDetailData();
+    if (data != null && !data.item.isClosed && data.item.pendingClosed == null) {
+      _recoverPrices(data.item, generation);
+    }
+    return data;
+  }
+
+  Future<void> _recoverPrices(AssetItem item, int generation) async {
+    bool active() => mounted && _detailGeneration == generation;
+    if (!active()) return;
+    try {
+      await MarketDataService.instance.recoverMissingHoldingPrices(
+        item.holdings,
+        stillNeeded: active,
+        onPriceAvailable: () {
+          if (!active()) return;
+          setState(() {
+            _detailFuture = _loadAssetDetailData();
+          });
+        },
+      );
+    } catch (error) {
+      debugPrint('Asset price recovery failed: ${error.runtimeType}');
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AssetDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.assetId != oldWidget.assetId || widget.assetClientId != oldWidget.assetClientId) {
+      _reloadDetail();
+    }
+  }
+
   Future<_AssetDetailData?> _loadAssetDetailData() async {
-    var item = await _fetchAssetByIdWithRetry(
+    final item = await _fetchAssetByIdWithRetry(
       assetId: widget.assetId,
       assetClientId: widget.assetClientId,
     );
@@ -399,19 +478,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
         dailyProfitRate: 0,
         hasDailyComparison: false,
       );
-    }
-    final needsPrice = item.holdings.any(
-      (holding) =>
-          !holding.isCashLike &&
-          !holding.isClosedInvestmentPosition &&
-          !holding.hasCurrentPrice,
-    );
-    if (needsPrice) {
-      await MarketDataService.instance.recoverMissingHoldingPrices(
-        item.holdings,
-      );
-      item = await _lookupAsset(item.id ?? widget.assetId, item.clientId);
-      if (item == null) return null;
     }
     final now = DateTime.now();
 
@@ -682,6 +748,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
         elevation: 0,
       ),
       body: FutureBuilder<_AssetDetailData?>(
+        key: ValueKey((widget.assetId, widget.assetClientId)),
         future: _detailFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting &&
@@ -753,6 +820,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
           final hiddenCashLikeHoldings = cashLikeHoldings
               .where((holding) => holding.isHidden)
               .toList(growable: false);
+          final missingPrices = visibleInvestmentHoldings.where((holding) => !holding.hasCurrentPrice).length;
           final visibleHoldings = item.visibleHoldings;
           final totalValuationAmount = visibleHoldings.fold<double>(
             0,
@@ -915,6 +983,11 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                             ],
                           ),
                           SizedBox(height: context.spacing.lg),
+                          if (missingPrices > 0)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: Text('잠정 평가액 · 시세 미확인 $missingPrices종목'),
+                            ),
                           Align(
                             alignment: Alignment.centerRight,
                             child: Text(
@@ -1076,10 +1149,11 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _HoldingDisplayModeToggle(
-                              showMarketQuote: _showHoldingMarketQuote,
-                              onChanged: (value) => setState(
-                                () => _showHoldingMarketQuote = value,
+                            ValueListenableBuilder<bool>(
+                              valueListenable: _showHoldingMarketQuote,
+                              builder: (_, show, _) => _HoldingDisplayModeToggle(
+                                showMarketQuote: show,
+                                onChanged: (value) => _showHoldingMarketQuote.value = value,
                               ),
                             ),
                             SizedBox(width: context.spacing.xs),
@@ -1158,7 +1232,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 context: context,
                                 visibleHoldings: visibleInvestmentHoldings,
                                 hiddenHoldings: hiddenInvestmentHoldings,
-                                showMarketQuote: _showHoldingMarketQuote,
                               ),
                       ),
                       SizedBox(height: context.spacing.md),
@@ -1303,14 +1376,12 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     required BuildContext context,
     required List<HoldingItem> visibleHoldings,
     required List<HoldingItem> hiddenHoldings,
-    required bool showMarketQuote,
   }) {
     if (hiddenHoldings.isEmpty || visibleHoldings.isEmpty) {
       return _buildHoldingCard(
         context,
         hiddenHoldings.isEmpty ? visibleHoldings : hiddenHoldings,
         reorderable: true,
-        showMarketQuote: showMarketQuote,
       );
     }
     final frontHeight = _assetCardHeight(
@@ -1337,7 +1408,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
               context,
               hiddenHoldings,
               leadingEmptySlot: true,
-              showMarketQuote: showMarketQuote,
             ),
           ),
           Positioned(
@@ -1348,7 +1418,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
               context,
               visibleHoldings,
               reorderable: true,
-              showMarketQuote: showMarketQuote,
             ),
           ),
         ],
@@ -1361,7 +1430,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     List<HoldingItem> items, {
     bool leadingEmptySlot = false,
     bool reorderable = false,
-    bool showMarketQuote = false,
   }) {
     return AppInnerPanel(
       padding: EdgeInsets.zero,
@@ -1383,15 +1451,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                     children: [
                       ReorderableDelayedDragStartListener(
                         index: index,
-                        child: _HoldingRow(
-                          holding: holding,
-                          showMarketQuote: showMarketQuote,
-                          marketSnapshotFuture: showMarketQuote
-                              ? _marketSnapshotForHolding(holding)
-                              : null,
-                          onChanged: _reloadDetail,
-                          onToggleHidden: () => _toggleHoldingHidden(holding),
-                        ),
+                        child: _buildHoldingRow(holding),
                       ),
                       if (index != items.length - 1) const AppDivider(inset: 0),
                     ],
@@ -1403,15 +1463,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                 children: [
                   if (leadingEmptySlot) const _HiddenLeadingSlot(),
                   for (var index = 0; index < items.length; index++) ...[
-                    _HoldingRow(
-                      holding: items[index],
-                      showMarketQuote: showMarketQuote,
-                      marketSnapshotFuture: showMarketQuote
-                          ? _marketSnapshotForHolding(items[index])
-                          : null,
-                      onChanged: _reloadDetail,
-                      onToggleHidden: () => _toggleHoldingHidden(items[index]),
-                    ),
+                    _buildHoldingRow(items[index]),
                     if (index != items.length - 1) const AppDivider(inset: 0),
                   ],
                 ],
@@ -1936,7 +1988,7 @@ class _HoldingRow extends StatelessWidget {
   const _HoldingRow({
     required this.holding,
     required this.showMarketQuote,
-    this.marketSnapshotFuture,
+    this.marketQuotes,
     required this.onChanged,
     required this.onToggleHidden,
   });
@@ -1944,8 +1996,8 @@ class _HoldingRow extends StatelessWidget {
   static const double _kHoldingQuantitySlotWidth = 112;
 
   final HoldingItem holding;
-  final bool showMarketQuote;
-  final Future<HoldingMarketSnapshot>? marketSnapshotFuture;
+  final ValueNotifier<bool> showMarketQuote;
+  final _HoldingRowQuotes? marketQuotes;
   final VoidCallback onChanged;
   final VoidCallback onToggleHidden;
 
@@ -1953,16 +2005,16 @@ class _HoldingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final subtitle = holding.quantityText.trim();
     final colorScheme = Theme.of(context).colorScheme;
-    Widget content([HoldingMarketSnapshot? quote]) {
+    Widget row(bool show, HoldingMarketSnapshot? quote) {
       return _HoldingRowContent(
         holding: holding,
         subtitle: subtitle,
-        amountText: showMarketQuote
+        amountText: show
             ? quote?.currentPrice ?? holding.primaryMetricValue
             : holding.hasCurrentPrice
             ? holding.value
             : '-',
-        metricLine: showMarketQuote
+        metricLine: show
             ? _HoldingMarketQuoteLine(
                 dayChange: quote?.dayChange ?? '-',
                 dayChangeRate: quote?.dayChangeRate ?? '-',
@@ -1976,11 +2028,30 @@ class _HoldingRow extends StatelessWidget {
       );
     }
 
-    final displayContent = marketSnapshotFuture == null
+    Widget content([HoldingMarketSnapshot? quote]) =>
+        ValueListenableBuilder<bool>(
+          valueListenable: showMarketQuote,
+          builder: (_, show, _) => row(show, quote),
+        );
+
+    final reads = marketQuotes;
+    final displayContent = reads == null
         ? content()
         : FutureBuilder<HoldingMarketSnapshot>(
-            future: marketSnapshotFuture,
-            builder: (context, snapshot) => content(snapshot.data),
+            key: ObjectKey(reads.latest),
+            future: reads.latest,
+            builder: (context, snapshot) {
+              final latest = snapshot.data;
+              if (latest?.isFallback == false) {
+                return content(latest);
+              }
+              return FutureBuilder<HoldingMarketSnapshot>(
+                future: reads.stored,
+                builder: (context, cached) => content(
+                  cached.data?.isFallback == false ? cached.data : latest,
+                ),
+              );
+            },
           );
 
     final rowChild = Material(
@@ -1990,6 +2061,7 @@ class _HoldingRow extends StatelessWidget {
           if (holding.id == null) return;
           await context.openHoldingDetail(
             HoldingDetailRouteArgs(
+              initialHolding: holding,
               holdingId: holding.id!,
               holdingClientId: holding.clientId,
             ),

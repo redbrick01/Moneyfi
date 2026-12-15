@@ -162,7 +162,11 @@ GoRouter buildMoneyfyRouter({
           if (holdingId == null) {
             return const _InvalidRoutePage(message: '보유 종목 경로가 올바르지 않아요.');
           }
+          final extra = state.extra;
           return HoldingDetailPage(
+            key: ValueKey(state.uri),
+            initialHolding: extra is HoldingDetailRouteArgs ? extra.initialHolding : null,
+            initialReads: extra is HoldingDetailRouteArgs ? extra.quoteReads : null,
             holdingId: holdingId,
             holdingClientId: state.uri.queryParameters['holdingClientId'],
             focusHistory: state.uri.queryParameters['history'] == '1',

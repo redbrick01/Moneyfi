@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:moneyfy/components/charts/value_history_card.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
+import 'package:moneyfy/features/portfolio/models/holding_price_history.dart';
 import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 
 class HoldingPriceHistoryCard extends StatelessWidget {
@@ -27,8 +28,11 @@ class HoldingPriceHistoryCard extends StatelessWidget {
       holding.marketUpdatedAt ?? '',
     )?.toLocal();
     final receivedAt = quoteReceivedAt?.toLocal();
+    final adjusted = (holding.assetType ?? holding.assetTitle) != '코인';
+    final label = adjusted ? '수정종가' : '종가';
     return ValueHistoryCard(
       title: '시세',
+      interactiveRange: true,
       headerTrailing: Expanded(
         flex: 3,
         child: Text(
@@ -41,8 +45,8 @@ class HoldingPriceHistoryCard extends StatelessWidget {
           textAlign: TextAlign.right,
         ),
       ),
-      valueLabel: '종가',
-      chartLabel: '거래일별 종가 차트',
+      valueLabel: label,
+      chartLabel: '거래일별 $label 차트',
       through: marketData.latestDailyCloseDate(holding),
       sourceKey: (
         marketData,
@@ -52,17 +56,22 @@ class HoldingPriceHistoryCard extends StatelessWidget {
         holding.currencyCode,
         holding.assetType ?? holding.assetTitle,
       ),
-      loadPoints: (from, through, isCancelled) async {
-        final closes = await marketData.fetchDailyCloses(
-          holding,
-          from: from,
-          through: through,
-          isCancelled: isCancelled,
-        );
-        return [
+      loadPoints: (from, through, isCancelled, onSnapshot) async {
+        List<HistoryPoint> points(List<HoldingDailyClose> closes) => [
           for (final close in closes)
             HistoryPoint(date: close.date, value: close.price),
         ];
+        final closes = await marketData.loadChartHistory(
+          holding,
+          from: from,
+          recentFrom: HistoryPeriod.quarter.startAt(through),
+          through: through,
+          refresh: refreshVersion > 0,
+          adjusted: adjusted,
+          isCancelled: isCancelled,
+          publish: (start, rows) => onSnapshot(start, points(rows)),
+        );
+        return points(closes);
       },
       currencyCode: holding.currencyCode,
       transactions: holding.transactions,

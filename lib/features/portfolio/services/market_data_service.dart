@@ -5,6 +5,7 @@ import 'package:async/async.dart' show AsyncCache;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:dio/dio.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 
 import 'package:moneyfy/components/formatters/number_format.dart';
 import 'package:moneyfy/db/app_database.dart';
@@ -12,6 +13,7 @@ import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/models/holding_price_history.dart';
 import 'package:moneyfy/features/portfolio/models/market_snapshot.dart';
+import 'package:moneyfy/features/portfolio/services/chart_history.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
 
 class MarketRefreshResult {
@@ -47,7 +49,7 @@ class MarketRefreshResult {
   }
 }
 
-enum QuoteRead { normal, cachedOnly, refresh }
+enum QuoteRead { normal, cachedOnly, refresh, summary }
 
 typedef StoredPriceSnapshot = ({
   String? revision,
@@ -175,8 +177,15 @@ class MarketDataService {
   static const _kisAccessTokenExpiryStorageKey = 'kis_access_token_expires_at';
   static const _quoteTimeout = Duration(seconds: 15);
 
+  static const _traceQuotes = bool.fromEnvironment('MONEYFY_QUOTE_TRACE');
+  // Let Supabase route the quote near the client unless the build pins a region.
+  static const _stockQuoteRegion = String.fromEnvironment(
+    'MONEYFY_STOCK_QUOTE_REGION',
+  );
+
   final Dio _client;
   final _quotes = <Uri, Map<String, dynamic>>{};
+  final _usExchanges = <String, String>{};
   int _cacheGeneration = 0;
   final _pendingReads =
       <(Uri, String?, bool), AsyncCache<Map<String, dynamic>>>{};
@@ -260,8 +269,10 @@ class MarketDataService {
   }
 
   Future<int> recoverMissingHoldingPrices(
-    Iterable<HoldingItem> positions,
-  ) async {
+    Iterable<HoldingItem> positions, {
+    bool Function()? stillNeeded,
+    void Function()? onPriceAvailable,
+  }) async {
     final owner = AuthService.currentUser?.id;
     if (owner == null) return 0;
     final missing = positions.where(
@@ -277,8 +288,13 @@ class MarketDataService {
     bool sameUser() => AuthService.currentUser?.id == owner;
     var recovered = 0;
     for (final holding in missing) {
-      if (!sameUser()) break;
-      final snapshot = await fetchSnapshot(holding);
+      if (!sameUser() || stillNeeded?.call() == false) break;
+      final snapshot = await fetchSnapshot(
+        holding,
+        policy: holding.currencyCode.toUpperCase() == 'KRW'
+            ? QuoteRead.summary
+            : QuoteRead.normal,
+      );
       final price = snapshot.currentPriceValue;
       if (price == null || !sameUser()) continue;
       try {
@@ -290,6 +306,7 @@ class MarketDataService {
         )) {
           recovered++;
         }
+        if (sameUser()) onPriceAvailable?.call();
       } catch (error) {
         _log('Holding price recovery failed: ${error.runtimeType}');
       }
@@ -363,6 +380,7 @@ class MarketDataService {
     _marketRefreshes.clear();
     _pendingReads.clear();
     _quotes.clear();
+    _usExchanges.clear();
     _cacheGeneration++;
     _accessToken = null;
     _accessTokenExpiresAt = null;
@@ -370,6 +388,7 @@ class MarketDataService {
     _accessTokenRestoreFuture = null;
     _kisTokenRetryAvailableAt = null;
     await _clearPersistedKisAccessToken();
+    await AppDatabase.instance.clearStockQuotes();
   }
 
   Future<double?> refreshUsdKrwRate() async {
@@ -413,7 +432,7 @@ class MarketDataService {
       holding.currencyCode.toUpperCase(),
     )) {
       ('주식' || '펀드' || '코인', 'KRW') => true,
-      ('주식', 'USD') => holding.exchangeCode.trim().isNotEmpty,
+      ('주식', 'USD') => true,
       _ => false,
     };
   }
@@ -431,11 +450,60 @@ class MarketDataService {
     return DateTime.utc(marketDay.year, marketDay.month, marketDay.day);
   }
 
+  Future<List<HoldingDailyClose>> loadChartHistory(
+    HoldingItem holding, {
+    required DateTime from,
+    required DateTime recentFrom,
+    required DateTime through,
+    required bool adjusted,
+    required bool refresh,
+    required bool Function() isCancelled,
+    required void Function(DateTime, List<HoldingDailyClose>) publish,
+  }) {
+    final user = AuthService.currentUser?.id;
+    final generation = _cacheGeneration;
+    bool cancelled() => isCancelled() || generation != _cacheGeneration ||
+        user != AuthService.currentUser?.id;
+    final identity = Uri(
+      scheme: 'moneyfy',
+      host: 'chart',
+      pathSegments: [
+        user ?? '',
+        adjusted ? 'adjusted' : 'coin',
+        holding.currencyCode.toUpperCase(),
+        holding.exchangeCode.trim().toUpperCase(),
+        holding.symbol.trim().toUpperCase(),
+      ],
+    );
+    return ChartHistory(
+      identity: identity.toString(),
+      database: _useServerPrices && user != null ? AppDatabase.instance : null,
+    ).load(
+      from: from,
+      recentFrom: recentFrom,
+      through: through,
+      refresh: refresh,
+      now: DateTime.now().toUtc(),
+      cancelled: cancelled,
+      publish: publish,
+      read: (start, end, onPage) => fetchDailyCloses(
+        holding,
+        from: start,
+        through: end,
+        adjusted: adjusted,
+        isCancelled: cancelled,
+        onPage: onPage,
+      ),
+    );
+  }
+
   Future<List<HoldingDailyClose>> fetchDailyCloses(
     HoldingItem holding, {
     required DateTime from,
     required DateTime through,
+    bool adjusted = false,
     bool Function()? isCancelled,
+    void Function(List<HoldingDailyClose>)? onPage,
   }) async {
     if (!supportsPriceHistory(holding) || through.isBefore(from)) {
       return const [];
@@ -478,8 +546,74 @@ class MarketDataService {
     }
     final overseas = holding.currencyCode.toUpperCase() == 'USD';
     final symbol = holding.symbol.trim().toUpperCase();
-    final exchange = holding.exchangeCode.trim().toUpperCase();
-    final byDate = <DateTime, HoldingDailyClose>{};
+    var exchange = holding.exchangeCode.trim().toUpperCase();
+    if (overseas && (exchange.isEmpty || exchange == 'US')) {
+      if (!_useServerPrices && !_usExchanges.containsKey(symbol)) {
+        await _fetchOverseasStockSnapshot(holding, QuoteRead.normal);
+      }
+      exchange = _usExchanges[symbol] ?? 'US';
+      if (!_useServerPrices && exchange == 'US') return [];
+    }
+    // The server reserves KIS slots. Overlap two independent date cursors
+    // for long charts, keeping each cursor sequential within its own range.
+    final days = through.difference(from).inDays + 1;
+    if (_useServerPrices && days >= 260) {
+      final split = from.add(Duration(days: days ~/ 2));
+      var failed = false;
+      bool cancelled() => failed || isCancelled?.call() == true;
+      try {
+        final halves = await Future.wait([
+          _stockCloses(
+            symbol,
+            exchange,
+            overseas,
+            from,
+            split.subtract(const Duration(days: 1)),
+            cancelled,
+            adjusted: adjusted,
+          ),
+          // Only the recent half is contiguous with the displayed chart.
+          _stockCloses(
+            symbol,
+            exchange,
+            overseas,
+            split,
+            through,
+            cancelled,
+            adjusted: adjusted,
+            onPage: onPage,
+          ),
+        ], eagerError: true);
+        if (cancelled()) return const [];
+        return [...halves.first, ...halves.last];
+      } catch (_) {
+        failed = true;
+        rethrow;
+      }
+    }
+    return _stockCloses(
+      symbol,
+      exchange,
+      overseas,
+      from,
+      through,
+      isCancelled,
+      adjusted: adjusted,
+      onPage: onPage,
+    );
+  }
+
+  Future<List<HoldingDailyClose>> _stockCloses(
+    String symbol,
+    String exchange,
+    bool overseas,
+    DateTime from,
+    DateTime through,
+    bool Function()? isCancelled, {
+    required bool adjusted,
+    void Function(List<HoldingDailyClose>)? onPage,
+  }) async {
+    final pages = <List<HoldingDailyClose>>[];
     var cursor = through;
     while (!cursor.isBefore(from) && isCancelled?.call() != true) {
       final json = _useServerPrices
@@ -488,6 +622,7 @@ class MarketDataService {
               if (overseas) 'exchange': exchange,
               'from': _kisDateKey(from),
               'through': _kisDateKey(cursor),
+              if (adjusted) 'adjusted': '1',
             })
           : await _kisGet(
               path: overseas
@@ -501,7 +636,7 @@ class MarketDataService {
                       'SYMB': symbol,
                       'GUBN': '0',
                       'BYMD': _kisDateKey(cursor),
-                      'MODP': '0',
+                      'MODP': adjusted ? '1' : '0',
                     }
                   : {
                       'FID_COND_MRKT_DIV_CODE': 'J',
@@ -509,7 +644,7 @@ class MarketDataService {
                       'FID_INPUT_DATE_1': _kisDateKey(from),
                       'FID_INPUT_DATE_2': _kisDateKey(cursor),
                       'FID_PERIOD_DIV_CODE': 'D',
-                      'FID_ORG_ADJ_PRC': '1',
+                      'FID_ORG_ADJ_PRC': adjusted ? '0' : '1',
                     },
               allowNoData: true,
             );
@@ -519,6 +654,7 @@ class MarketDataService {
         throw const FormatException('Invalid KIS daily prices');
       }
 
+      final byDate = <DateTime, HoldingDailyClose>{};
       DateTime? oldest;
       var hasTradingDates = false;
       for (final row in rows.whereType<Map>()) {
@@ -546,17 +682,48 @@ class MarketDataService {
         }
         break;
       }
+      if (byDate.isNotEmpty) {
+        final page = byDate.values.toList()
+          ..sort((first, second) => first.date.compareTo(second.date));
+        pages.add(page);
+        onPage?.call(page);
+      }
       // The date-bounded domestic API returns at most 100 records.
       if (!overseas && rows.length < 100) break;
       // The overseas continuation header can repeat the same page. Move the
       // reference date to the previous day to request an older batch directly.
       cursor = oldest.subtract(const Duration(days: 1));
-      if (!cursor.isBefore(from)) {
+      if (!_useServerPrices && !cursor.isBefore(from)) {
         await Future<void>.delayed(const Duration(milliseconds: 150));
       }
     }
-    return byDate.values.toList()
-      ..sort((first, second) => first.date.compareTo(second.date));
+    return [for (final page in pages.reversed) ...page];
+  }
+
+  Future<HoldingMarketSnapshot>? _foregroundStockQuote;
+
+  Future<void> waitForForegroundStockQuote() async {
+    final pending = _foregroundStockQuote;
+    if (pending == null) return;
+    try {
+      await pending.timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // A failed or slow quote must not prevent portfolio synchronization.
+    }
+  }
+
+  HoldingQuoteReads startDetailReads(HoldingItem holding, {bool force = false}) {
+    final watch = Stopwatch()..start();
+    final stored = fetchSnapshot(holding, policy: QuoteRead.cachedOnly);
+    final latest = fetchSnapshot(holding, policy: force ? QuoteRead.refresh : QuoteRead.normal);
+    if ((holding.assetType ?? holding.assetTitle) == '주식') {
+      _foregroundStockQuote = latest;
+      void clear() {
+        if (identical(_foregroundStockQuote, latest)) _foregroundStockQuote = null;
+      }
+      latest.then<void>((_) => clear(), onError: (Object _, StackTrace _) => clear());
+    }
+    return (watch: watch, stored: stored, latest: latest);
   }
 
   Future<HoldingMarketSnapshot> fetchSnapshot(
@@ -593,6 +760,12 @@ class MarketDataService {
         '코인' => await _fetchCoinSnapshot(holding, policy),
         _ => snapshot,
       };
+    } on FunctionException catch (error) {
+      if (assetType == '주식' && (error.status == 401 || error.status == 403)) {
+        return HoldingMarketSnapshot.fallback(holding);
+      }
+      if (error.status == 429) return HoldingMarketSnapshot.fallback(holding, queueBusy: true);
+      _log('Market detail request failed: ${error.status}');
     } catch (error, stackTrace) {
       _log('fetchSnapshot failed symbol=${holding.symbol} error=$error');
       _logStack(stackTrace);
@@ -688,11 +861,8 @@ class MarketDataService {
                   (_signedPrefix(output['prdy_vrss_sign'], priceChange) == '-'
                       ? -priceChange.abs()
                       : priceChange.abs()));
-    final currentPrice = _displayPrice(
-      holding,
-      latestPrice,
-      _positivePrice(previousClose),
-    );
+    final currentPrice = latestPrice ?? _positivePrice(holding.currentPrice) ??
+        _positivePrice(previousClose);
     final snapshot = HoldingMarketSnapshot(
       isFallback: latestPrice == null,
       receivedAt: json['_receivedAt'] as DateTime?,
@@ -765,13 +935,17 @@ class MarketDataService {
 
     final configuredExchange = holding.exchangeCode.trim().toUpperCase();
     final symbol = holding.symbol.trim().toUpperCase();
-    final needsExchange = configuredExchange.isEmpty;
+    final needsExchange = configuredExchange.isEmpty || configuredExchange == 'US';
+    final candidates = !needsExchange
+        ? [configuredExchange]
+        : _useServerPrices && policy != QuoteRead.cachedOnly
+        ? ['US']
+        : [if (_useServerPrices) 'US', 'NAS', 'NYS', 'AMS'];
     var exchange = configuredExchange;
     DateTime? receivedAt;
     Map<String, dynamic>? dailySession;
     Map<String, dynamic> output = const {};
-    for (final candidate
-        in needsExchange ? const ['NAS', 'NYS', 'AMS'] : [configuredExchange]) {
+    for (final candidate in candidates) {
       final json = _useServerPrices
           ? await _serverMarketRead('stock_details', {
               'symbol': symbol,
@@ -784,14 +958,22 @@ class MarketDataService {
             );
       final data =
           (json['output'] as Map?)?.cast<String, dynamic>() ?? const {};
-      if (needsExchange && data['rsym'] != 'D$candidate$symbol') continue;
+      final resolved = candidate == 'US' ? json['resolved_exchange'] : candidate;
+      if (needsExchange && (!const ['NAS', 'NYS', 'AMS'].contains(resolved) ||
+          data['rsym'] != 'D$resolved$symbol')) {
+        continue;
+      }
       if (_positivePrice(data['last']) == null &&
           _positivePrice(data['base']) == null) {
         continue;
       }
       receivedAt = json['_receivedAt'] as DateTime?;
       dailySession = (json['dailySession'] as Map?)?.cast<String, dynamic>();
-      exchange = candidate;
+      exchange = resolved as String;
+      if (needsExchange) {
+        if (_usExchanges.length >= 128) _usExchanges.remove(_usExchanges.keys.first);
+        _usExchanges[symbol] = exchange;
+      }
       output = data;
       break;
     }
@@ -803,7 +985,7 @@ class MarketDataService {
     }
     final latestPrice = _positivePrice(output['last']);
     final previousClose = _positivePrice(output['base']);
-    final currentPrice = _displayPrice(holding, latestPrice, previousClose);
+    final currentPrice = latestPrice ?? _positivePrice(holding.currentPrice) ?? previousClose;
     final dayChange = latestPrice != null && previousClose != null
         ? latestPrice - previousClose
         : null;
@@ -883,6 +1065,15 @@ class MarketDataService {
     required bool includeComponents,
     required QuoteRead policy,
   }) async {
+    // Domestic ETFs trade on the same market as stocks. Only the detail
+    // screen needs fund_nav (including the additional 52-week range read).
+    if (_useServerPrices &&
+        !includeComponents &&
+        holding.currencyCode.toUpperCase() == 'KRW' &&
+        (policy == QuoteRead.summary || policy == QuoteRead.cachedOnly)) {
+      return _fetchStockSnapshot(holding, policy);
+    }
+
     if (!_useServerPrices && !_config.hasKisFundConfig) {
       _log('fetchSnapshot fallback: KIS fund config missing');
       return HoldingMarketSnapshot.fallback(holding);
@@ -1180,6 +1371,64 @@ class MarketDataService {
     });
   }
 
+  // Route transitions and scrolling can reveal adjacent rows in different frames.
+  // Bound the delay from the first row, even if scrolling continues.
+  static const _rowBatchWindow = Duration(milliseconds: 100);
+  // Reserve KIS slots near the Moneyfy database to avoid cross-region RPC retries.
+  static const _domesticRowRegion =
+      _stockQuoteRegion == '' ? 'ap-southeast-2' : _stockQuoteRegion;
+
+  final _rowBatches = <(String, int), Map<String, Completer<Map<String, dynamic>?>>>{};
+
+  Future<Map<String, dynamic>?> _queueDomesticRow(
+    String symbol,
+    String userId,
+    int generation,
+  ) {
+    final key = (userId, generation);
+    final batch = _rowBatches.putIfAbsent(key, () {
+      final rows = <String, Completer<Map<String, dynamic>?>>{};
+      Timer(_rowBatchWindow, () async {
+        if (identical(_rowBatches[key], rows)) _rowBatches.remove(key);
+        final symbols = rows.keys.toList();
+        Map? quotes;
+        try {
+          if (symbols.length > 1 && generation == _cacheGeneration &&
+              AuthService.currentUser?.id == userId) {
+            final response = await AuthService.client.functions.invoke(
+              'update-holding-prices',
+              region: _domesticRowRegion,
+              headers: {'x-client-info': 'moneyfy-kr-batch/${symbols.length}'},
+              body: {'mode': 'stock_details', 'symbols': symbols},
+            );
+            final data = response.data;
+            if (data is! Map || data['ok'] != true || data['quotes'] is! Map) {
+              throw StateError('Invalid domestic batch response');
+            }
+            quotes = data['quotes'] as Map;
+          }
+        } catch (error, stack) {
+          // A failed batch must not turn into up to 30 simultaneous retries.
+          for (final row in rows.values) {
+            row.completeError(error, stack);
+          }
+          return;
+        }
+        for (final entry in rows.entries) {
+          final output = quotes?[entry.key];
+          entry.value.complete(output is Map<String, dynamic> &&
+                  _positivePrice(output['stck_prpr']) != null
+              ? {'ok': true, 'output': output}
+              : null);
+        }
+      });
+      return rows;
+    });
+    final result = batch.putIfAbsent(symbol, () => Completer<Map<String, dynamic>?>());
+    if (batch.length == 30) _rowBatches.remove(key);
+    return result.future;
+  }
+
   Future<Map<String, dynamic>> _serverMarketRead(
     String mode,
     Map<String, String> fields, [
@@ -1195,8 +1444,10 @@ class MarketDataService {
       pathSegments: [userId, mode],
       queryParameters: fields,
     );
+    final summary = mode == 'stock_details' && policy == QuoteRead.summary;
     final cached = _quotes[identity];
-    if (cached != null && policy != null && policy != QuoteRead.refresh) {
+    if (cached != null && policy != null && policy != QuoteRead.refresh &&
+        (cached['_summary'] != true || summary || policy == QuoteRead.cachedOnly)) {
       final age = DateTime.now().difference(cached['_receivedAt'] as DateTime);
       if (age <
           (policy == QuoteRead.cachedOnly
@@ -1205,20 +1456,51 @@ class MarketDataService {
         return Future.value(cached);
       }
     }
-    if (policy == QuoteRead.cachedOnly) return Future.value({});
+    if (policy == QuoteRead.cachedOnly) {
+      if (mode != 'stock_details') return Future.value({});
+      return _readLocalStockQuote(identity, userId, _cacheGeneration);
+    }
     final generation = _cacheGeneration;
     return _shareMarketRead(identity, () async {
-      final response = await AuthService.client.functions.invoke(
-        'update-holding-prices',
-        body: {'mode': mode, ...fields},
-      );
-      final data = response.data;
-      if (AuthService.currentUser?.id != userId ||
-          response.status != 200 ||
-          data is! Map<String, dynamic> ||
-          data['ok'] != true) {
-        throw StateError('Server market data is unavailable');
+      final trace = _traceQuotes && mode == 'stock_details'
+          ? DateTime.now().microsecondsSinceEpoch.toRadixString(36) : null;
+      final timer = Stopwatch()..start();
+      final symbol = fields['symbol'];
+      dynamic data;
+      final domesticRow = summary && fields['exchange'] == null &&
+          symbol != null && RegExp(r'^[A-Z0-9]{6}$').hasMatch(symbol);
+      if (domesticRow) {
+        data = await _queueDomesticRow(symbol, userId, generation);
+        if (generation != _cacheGeneration || AuthService.currentUser?.id != userId) {
+          throw StateError('Market account changed');
+        }
       }
+      if (data == null) {
+        final response = await AuthService.client.functions.invoke(
+          'update-holding-prices',
+          region: domesticRow
+              ? _domesticRowRegion
+              : mode == 'stock_details' && _stockQuoteRegion.isNotEmpty
+              ? _stockQuoteRegion
+              : null,
+          headers: {if (trace != null) 'x-client-info': 'moneyfy-quote/$trace'},
+          body: {
+            'mode': mode,
+            if (summary) 'summary': true,
+            ...fields,
+            if (fields['exchange'] == 'US') 'exchange_hint': ?_usExchanges[fields['symbol']],
+          },
+        );
+        if (trace != null) debugPrint('[quote_io] trace=$trace http_ms=${timer.elapsedMilliseconds}');
+        data = response.data;
+        if (AuthService.currentUser?.id != userId ||
+            response.status != 200 ||
+            data is! Map<String, dynamic> ||
+            data['ok'] != true) {
+          throw StateError('Server market data is unavailable');
+        }
+      }
+      if (data is! Map<String, dynamic>) throw StateError('Invalid quote');
       if (policy != null && generation == _cacheGeneration) {
         final output = data['output'];
         final tickers = data['tickers'];
@@ -1229,14 +1511,54 @@ class MarketDataService {
             : null;
         final price = _parseNumber(rawPrice);
         if (price != null && price.isFinite && price > 0) {
-          final entry = {...data, '_receivedAt': DateTime.now()};
+          final receivedAt = DateTime.now();
+          final entry = {...data, '_receivedAt': receivedAt, if (summary) '_summary': true};
           _quotes.remove(identity);
           if (_quotes.length >= 128) _quotes.remove(_quotes.keys.first);
-          return _quotes[identity] = entry;
+          _quotes[identity] = entry;
+          if (mode == 'stock_details') {
+            try {
+              timer.reset();
+              final write = AppDatabase.instance.saveStockQuote(
+                identity.toString(),
+                data,
+                receivedAt,
+              );
+              if (summary) {
+                unawaited(write.catchError((Object error) {
+                  _log('Summary cache write failed: ${error.runtimeType}');
+                }));
+                return entry;
+              }
+              await write;
+              if (trace != null) debugPrint('[quote_io] trace=$trace write_ms=${timer.elapsedMilliseconds}');
+            } catch (error) {
+              _log('Stock quote cache write failed: ${error.runtimeType}');
+            }
+          }
+          return entry;
         }
       }
       return data;
-    });
+    }, trId: summary ? 'summary' : null);
+  }
+
+  Future<Map<String, dynamic>> _readLocalStockQuote(
+    Uri identity,
+    String userId,
+    int generation,
+  ) async {
+    try {
+      final timer = Stopwatch()..start();
+      final cached = await AppDatabase.instance.readStockQuote(identity.toString());
+      if (_traceQuotes) debugPrint('[quote_io] hit=${cached != null} read_ms=${timer.elapsedMilliseconds}');
+      if (AuthService.currentUser?.id == userId && generation == _cacheGeneration) {
+        return cached ?? {};
+      }
+    } catch (error) {
+      _log('Stock quote cache read failed: ${error.runtimeType}');
+    }
+    return {};
   }
 
   Future<Map<String, dynamic>> _kisGet({

@@ -95,6 +95,7 @@ class _PortfolioPageState extends State<PortfolioPage> {
     } else {
       await context.openHoldingDetail(
         HoldingDetailRouteArgs(
+          initialHolding: holding,
           holdingId: id,
           holdingClientId: holding.clientId,
         ),

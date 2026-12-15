@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -54,8 +55,11 @@ void main() {
       });
 
       await tester.runAsync(() async {
+        var measureRecovery = false;
         var closeRequests = 0;
-        final syncedPrices = <num>[];
+        final bothStarted = Completer<void>();
+        final ranges = <(String, String)>[];
+        final syncedPrices = Completer<List<num>>();
         final supabase = await Supabase.initialize(
           url: url,
           anonKey: 'test-key',
@@ -67,8 +71,11 @@ void main() {
           httpClient: MockClient((request) async {
             final body = jsonDecode(request.body) as Map<String, dynamic>;
             if (request.url.path == '/functions/v1/sync-local-db') {
-              for (final row in (body['holdings'] as List).whereType<Map>()) {
-                syncedPrices.add(row['current_price'] as num);
+              final holdings = (body['holdings'] as List).whereType<Map>();
+              if (holdings.isNotEmpty && !syncedPrices.isCompleted) {
+                syncedPrices.complete([
+                  for (final row in holdings) row['current_price'] as num,
+                ]);
               }
               return http.Response(
                 jsonEncode({
@@ -93,6 +100,38 @@ void main() {
             }
             expect(request.url.path, '/functions/v1/update-holding-prices');
             final mode = body['mode'];
+            if (measureRecovery && mode == 'stock_details') {
+              await Future<void>.delayed(const Duration(milliseconds: 300));
+            }
+            if (mode == 'stock_details' && body['symbols'] is List) {
+              return http.Response(jsonEncode({
+                'ok': true,
+                'quotes': {
+                  for (final code in body['symbols'] as List)
+                    if (code == '222222' || code == '333333')
+                      code: {'stck_prpr': '2000'},
+                },
+              }), 200, headers: {'content-type': 'application/json'});
+            }
+            if (mode == 'daily_closes' && body['symbol'] == '111111') {
+              expect(body['adjusted'], '1');
+              final from = body['from'] as String;
+              final through = body['through'] as String;
+              ranges.add((from, through));
+              if (ranges.length == 2) bothStarted.complete();
+              await bothStarted.future.timeout(const Duration(seconds: 2));
+              return http.Response(
+                jsonEncode({
+                  'ok': true,
+                  'output2': [
+                    for (final date in [through, from])
+                      {'stck_bsop_date': date, 'stck_clpr': '1200'},
+                  ],
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }
             if (mode == 'daily_closes') closeRequests++;
             final payload = switch ((mode, body['symbol'])) {
               ('fund_nav', '069500') => {
@@ -102,6 +141,9 @@ void main() {
               ('stock_details', '005930') => {
                 'ok': true,
                 'output': {'stck_prpr': '0', 'stck_prdy_clpr': '950'},
+              },
+              ('stock_details', '222222' || '333333') => {
+                'ok': true, 'output': {'stck_prpr': '2000'},
               },
               ('stock_details', '000660') => {'ok': true, 'output': {}},
               ('daily_closes', '005930') => {
@@ -141,6 +183,22 @@ void main() {
           transactions: const [],
         );
         final market = MarketDataService.instance;
+        final history = await market.fetchDailyCloses(
+          stock('111111', 0),
+          adjusted: true,
+          from: DateTime.utc(2025, 1, 1),
+          through: DateTime.utc(2025, 10, 1),
+        );
+        expect(
+          ranges,
+          unorderedEquals([('20250101', '20250517'), ('20250518', '20251001')]),
+        );
+        expect(history.map((point) => point.date), [
+          DateTime.utc(2025, 1, 1),
+          DateTime.utc(2025, 5, 17),
+          DateTime.utc(2025, 5, 18),
+          DateTime.utc(2025, 10, 1),
+        ]);
         final retained = await market.fetchSnapshot(stock('005930', 1000));
         expect(retained.currentPriceValue, 1000);
         expect(retained.isFallback, isTrue);
@@ -186,26 +244,55 @@ void main() {
           currentPrice: 0,
           note: '',
         );
+        for (final symbol in ['222222', '333333']) {
+          await db.createHolding(
+            assetId: stockAssetId, currencyCode: 'KRW', exchangeCode: '',
+            name: symbol, symbol: symbol, quantity: 1, averagePrice: 1000,
+            currentPrice: 0, note: '',
+          );
+        }
         final stockRow = find.byKey(ValueKey('holding-slide-$samsungId'));
         final valuation = find.descendant(
           of: stockRow,
           matching: find.text('₩11,000'),
         );
+        measureRecovery = true;
+        final watch = Stopwatch()..start();
+        int? firstScreen, firstPrice;
+        var sawProvisional = false;
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light,
             home: AssetDetailPage(assetId: stockAssetId),
           ),
         );
-        for (var i = 0; i < 100 && valuation.evaluate().isEmpty; i++) {
+        final otherPrices = find.text('₩2,000');
+        while (watch.elapsedMilliseconds < 6000) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump();
+          if (stockRow.evaluate().isNotEmpty) firstScreen ??= watch.elapsedMilliseconds;
+          sawProvisional |= find.textContaining('잠정 평가액').evaluate().isNotEmpty;
+          final recovered = otherPrices.evaluate().length + valuation.evaluate().length;
+          if (recovered > 0) firstPrice ??= watch.elapsedMilliseconds;
+          if (recovered >= 3) break;
         }
+        final complete = watch.elapsedMilliseconds;
+        debugPrint('asset recovery ms: first=$firstScreen price=$firstPrice complete=$complete');
+        expect(sawProvisional, isTrue);
+        expect(firstScreen!, lessThan(firstPrice!));
+        expect(firstPrice, lessThan(complete));
+        expect(find.textContaining('잠정 평가액'), findsNothing);
+        expect(otherPrices, findsNWidgets(2));
+        measureRecovery = false;
         expect(valuation, findsOneWidget);
         final savedQuote = (await db.fetchHoldingById(samsungId))!;
         expect(savedQuote.currentPrice, 1100);
         expect(savedQuote.marketUpdatedAt, isNull);
-        expect(syncedPrices, contains(1100));
+        // The UI and local database update before background sync sends HTTP.
+        expect(
+          await syncedPrices.future.timeout(const Duration(seconds: 5)),
+          contains(1100),
+        );
         expect(
           find.descendant(of: stockRow, matching: find.text('₩0')),
           findsNothing,

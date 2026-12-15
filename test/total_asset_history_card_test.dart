@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/components/charts/value_history_card.dart';
@@ -8,6 +9,78 @@ import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/features/account/widgets/total_asset_history_card.dart';
 
 void main() {
+  testWidgets(
+    'analysis history pans its grid, zooms and retains asset filters',
+    (tester) async {
+      final end = DateTime.utc(2026, 6, 30);
+      final snapshots = [
+        for (var i = 0; i < 700; i++)
+          _snapshot(
+            i + 1,
+            end
+                .subtract(Duration(days: 699 - i))
+                .toIso8601String()
+                .substring(0, 10),
+          ),
+      ];
+      final byDate = {for (final s in snapshots) s.snapshotDate: s.id};
+      final queries = <List<String>>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: TotalAssetHistoryCard(
+              interactiveRange: true,
+              snapshots: snapshots,
+              loadItems: (dates) async {
+                queries.add(dates);
+                return [
+                  for (final date in dates)
+                    _item(
+                      byDate[date]!,
+                      byDate[date]!,
+                      byDate[date]!.toDouble(),
+                    ),
+                ];
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(queries.first, hasLength(93));
+      expect(queries.expand((e) => e).toSet(), byDate.keys.toSet());
+      expect(queries.every((dates) => dates.length <= 500), isTrue);
+      final reads = queries.length;
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('기간 평균 자산  654원'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilterChip, '현금'));
+      await tester.pumpAndSettle();
+      final chart = find.bySemanticsLabel('날짜별 총자산 차트');
+      final may = find.byKey(const ValueKey('time-grid-2026.05'));
+      final before = tester.getCenter(may).dx;
+      await tester.drag(
+        chart,
+        Offset(tester.getSize(chart).width * 10 / 93, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(may).dx, greaterThan(before));
+      expect(find.text('기간 평균 자산  644원'), findsOneWidget);
+      expect(find.text('현금 · ₩690'), findsOneWidget);
+      final center = tester.getCenter(chart);
+      final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pad.panZoomStart(center);
+      await pad.panZoomUpdate(center, scale: 20);
+      await pad.panZoomEnd();
+      await tester.pumpAndSettle();
+      expect(find.text('1주'), findsOneWidget);
+      expect(find.text('기간 평균 자산  687원'), findsOneWidget);
+      expect(find.text('현금 · ₩690'), findsOneWidget);
+      expect(queries, hasLength(reads));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('total history loads period data and scrubs snapshot values', (
     tester,
   ) async {

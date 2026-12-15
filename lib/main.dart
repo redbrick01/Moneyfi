@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_shutdown.dart';
 import 'design_system/app_theme.dart';
 import 'navigation/moneyfy_router.dart';
 import 'db/app_database.dart';
@@ -16,7 +17,20 @@ import 'features/sync/services/sync_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LocalMcpBridge? bridge;
+  AppShutdown? shutdown;
+  if (Platform.isMacOS) {
+    shutdown = AppShutdown(
+      stopRequests: () async {
+        SyncService.instance.stopNewRequests();
+        await bridge?.close();
+      },
+      closeDatabase: () => AppDatabase.instance.close(),
+    );
+    AppLifecycleListener(onExitRequested: shutdown.requestExit);
+  }
   final token = Platform.isMacOS ? await _localMcpToken() : null;
+  if (shutdown?.isClosing == true) return;
   if (token != null) {
     String? readyUser() =>
         AppDataLifecycleService.startupChecked &&
@@ -24,7 +38,7 @@ Future<void> main() async {
         ? AuthService.currentUser?.id
         : null;
     try {
-      await LocalMcpBridge(
+      bridge = LocalMcpBridge(
         db: AppDatabase.instance,
         userId: readyUser,
         confirmChange: (preview) => confirmMcpTransaction(
@@ -50,13 +64,15 @@ Future<void> main() async {
           }
           return synced;
         },
-      ).start(token: token);
+      );
+      await bridge.start(token: token);
     } on SocketException {
       debugPrint('[mcp] 로컬 브리지 포트에 연결할 수 없습니다.');
     } on ArgumentError {
       debugPrint('[mcp] 로컬 브리지 토큰 설정이 올바르지 않습니다.');
     }
   }
+  if (shutdown?.isClosing == true) return;
   runApp(const MoneyfyApp());
 }
 
