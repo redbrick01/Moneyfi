@@ -8,7 +8,6 @@ import 'package:moneyfy/components/feedback/app_snackbar.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/components/states/inline_error.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
-import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/auth/services/app_data_lifecycle_service.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/features/analysis/services/company_news_summary_service.dart';
@@ -154,30 +153,27 @@ class _LoginPageState extends State<LoginPage> {
       _snapshotState = SyncStepState.pending;
     });
 
-    final coreSuccess = await SyncService.instance.pullRemoteCoreData(
+    final failure = await SyncService.instance.pullRemoteCoreDataWithDiagnostics(
       reason: 'login_refresh_core',
       allowSafeAccountSwitch: true,
     );
     if (!mounted) return false;
-    if (!coreSuccess) {
+    if (failure != null) {
       setState(() {
         _coreState = SyncStepState.failed;
         _applySyncFailureCopy(_LoginSyncFailureStage.core);
-      });
-      final owner = await AppDatabase.instance.localDataOwner();
-      final pending = await AppDatabase.instance.hasPendingSyncChanges();
-      final hasLocalData = await AppDatabase.instance.hasLocalCoreData();
-      if (!mounted) return false;
-      if (owner != AuthService.currentUser?.id && (hasLocalData || pending)) {
-        setState(() {
+        _syncErrorDetail = failure.detail;
+        _syncRetryMessage = '다시 시도해도 실패하면 위 오류 코드를 알려 주세요.';
+        if (failure == CorePullFailure.owner ||
+            failure == CorePullFailure.previous) {
           _needsAccountReview = true;
           _syncErrorMessage = '로그인됐어요. 이 기기의 데이터를 확인해 주세요.';
-          _syncErrorDetail = pending && owner != null
+          _syncErrorDetail = failure == CorePullFailure.previous
               ? '이전 계정에 아직 저장하지 않은 변경사항이 있어요. My에서 이전 계정으로 다시 로그인해 먼저 동기화해 주세요.'
               : 'My에서 ‘코어 데이터 가져오기’를 누르면 기존 데이터 처리 방법을 확인할 수 있어요.';
           _syncRetryMessage = null;
-        });
-      }
+        }
+      });
       return false;
     }
 

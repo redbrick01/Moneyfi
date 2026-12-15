@@ -37,6 +37,8 @@ const _ledgerHistoryOrder =
   tl.id DESC
 ''';
 
+enum CoreApplyStage { check, owner, pending, changed, write, snapshots, holdings, cash, commit }
+
 @DriftDatabase(
   tables: [
     Assets,
@@ -8991,6 +8993,7 @@ class AppDatabase extends _$AppDatabase {
     String? expectedOwnerId,
     bool requireOwnerlessMatch = false,
     bool Function()? canApply,
+    void Function(CoreApplyStage)? onStage,
   }) async {
     final rawAssets =
         [
@@ -9028,6 +9031,7 @@ class AppDatabase extends _$AppDatabase {
             .map((row) => row.map((key, value) => MapEntry('$key', value)))
             .toList(growable: false);
 
+    onStage?.call(CoreApplyStage.check);
     final localAssetRows = await select(assets).get();
     final localAssetHiddenByClientId = {
       for (final row in localAssetRows)
@@ -9079,9 +9083,11 @@ class AppDatabase extends _$AppDatabase {
         throw StateError('계정이 변경되어 서버 데이터를 적용하지 않았습니다.');
       }
       if (enforceOwnerMatch && await localDataOwner() != expectedOwnerId) {
+        onStage?.call(CoreApplyStage.changed);
         throw StateError('로컬 데이터의 계정이 변경되어 서버 데이터를 적용하지 않았습니다.');
       }
       if (requireCleanLocal && await hasPendingSyncChanges()) {
+        onStage?.call(CoreApplyStage.pending);
         throw StateError('미동기화 로컬 변경이 있어 서버 데이터로 교체할 수 없습니다.');
       }
       final preserveOwnerlessReviews =
@@ -9112,8 +9118,10 @@ class AppDatabase extends _$AppDatabase {
           expectedOwnerId == null &&
           !preserveOwnerlessReviews &&
           await hasLocalCoreData()) {
+        onStage?.call(CoreApplyStage.owner);
         throw StateError('소유자를 확인할 수 없는 로컬 데이터입니다.');
       }
+      onStage?.call(CoreApplyStage.write);
       if (ownerId != null && expectedOwnerId != ownerId) {
         if (!preserveOwnerlessReviews) {
           await _archiveReviewsBeforeReplacement(await localDataOwner());
@@ -9465,6 +9473,7 @@ class AppDatabase extends _$AppDatabase {
         );
       }
       await _normalizeLedgerTransactionNames();
+      onStage?.call(CoreApplyStage.snapshots);
       // Core replacement assigns fresh numeric IDs. Cached snapshot dates are
       // no longer reimported on every pull, so relink their stable client IDs.
       for (final (table, field, source, missing) in [
@@ -9481,31 +9490,29 @@ class AppDatabase extends _$AppDatabase {
           'AND ${field}_id IS NOT $lookup',
         );
       }
-      if (canApply != null && !canApply()) {
-        throw StateError('계정이 변경되어 서버 데이터를 적용하지 않았습니다.');
+      // Keep the old ledger and balances intact if any derived value fails.
+      if (rawTransactionEvents.isNotEmpty && rawTransactionLines.isNotEmpty) {
+        onStage?.call(CoreApplyStage.holdings);
+        for (final holding in await select(holdings).get()) {
+          await _recalculateHoldingFromLedgerLines(holding.id, markDirty: false);
+        }
+        onStage?.call(CoreApplyStage.cash);
+        for (final account in await select(cashAccounts).get()) {
+          await _recalculateCashAccountFromLedgerLines(
+            account.id,
+            markDirty: false,
+          );
+        }
       }
+      onStage?.call(CoreApplyStage.commit);
       if (ownerId != null) {
         await assignLocalDataOwner(ownerId);
         await _restoreAccountReviewArchive(ownerId);
       }
+      if (canApply != null && !canApply()) {
+        throw StateError('계정이 변경되어 서버 데이터를 적용하지 않았습니다.');
+      }
     });
-
-    // Remote payloads already carry calculation-ready state tables and
-    // normalized ledger lines. Replaying legacy transaction tables here can
-    // overwrite the just-imported server balances with old local semantics.
-    if (rawTransactionEvents.isNotEmpty && rawTransactionLines.isNotEmpty) {
-      final holdingRows = await select(holdings).get();
-      for (final holding in holdingRows) {
-        await _recalculateHoldingFromLedgerLines(holding.id, markDirty: false);
-      }
-      final cashAccountRows = await select(cashAccounts).get();
-      for (final account in cashAccountRows) {
-        await _recalculateCashAccountFromLedgerLines(
-          account.id,
-          markDirty: false,
-        );
-      }
-    }
   }
 
   String _stringValue(Object? value, String fallback) {

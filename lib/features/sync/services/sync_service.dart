@@ -3,11 +3,34 @@ import 'dart:convert';
 
 import 'sync_acknowledgement.dart';
 
+import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:flutter/foundation.dart';
 
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+enum CorePullFailure {
+  session('AUTH', '로그인 상태가 변경됐어요. 다시 로그인해 주세요.'),
+  local('LOCAL', '이 기기의 저장 데이터를 확인하지 못했어요.'),
+  owner('OWNER', '이 기기의 데이터 소유 계정을 확인해 주세요.'),
+  previous('PREVIOUS', '이전 계정의 변경사항을 먼저 동기화해 주세요.'),
+  pending('PENDING', '이 기기의 변경사항을 먼저 동기화해 주세요.'),
+  download('FETCH', '서버에서 데이터를 받지 못했어요. 연결을 확인해 주세요.'),
+  payload('FORMAT', '서버 데이터 형식을 읽지 못했어요. 앱 버전을 확인해 주세요.'),
+  changed('CHANGED', '동기화 중 계정이나 자산 상태가 변경됐어요.'),
+  write('WRITE', '이 기기에 자산과 거래 내역을 저장하지 못했어요.'),
+  snapshots('LINK', '기존 스냅샷과 자산을 연결하지 못했어요.'),
+  holdings('HOLDINGS', '보유 종목의 수량과 평단가를 계산하지 못했어요.'),
+  cash('CASH', '현금 계좌의 잔액을 계산하지 못했어요.'),
+  commit('COMMIT', '이 기기에 변경사항을 저장하지 못했어요.');
+
+  const CorePullFailure(this.code, this.message);
+  final String code;
+  final String message;
+  String get detail => '$message (CORE-$code)';
+}
 
 class SyncService {
   SyncService._();
@@ -18,7 +41,7 @@ class SyncService {
   int _assetLifecycleRevision = 0;
   bool _isPullingCoreData = false;
   bool _isPullingSnapshots = false;
-  Future<bool>? _inFlightCorePull;
+  Future<CorePullFailure?>? _inFlightCorePull;
   Future<int>? _inFlightSnapshotPull;
   Future<bool>? _inFlightRefresh;
   String? _inFlightCorePullUserId;
@@ -172,16 +195,26 @@ class SyncService {
     String reason = 'foreground',
     bool allowAccountSwitch = false,
     bool allowSafeAccountSwitch = false,
+  }) async =>
+      await pullRemoteCoreDataWithDiagnostics(
+        reason: reason,
+        allowAccountSwitch: allowAccountSwitch,
+        allowSafeAccountSwitch: allowSafeAccountSwitch,
+      ) ==
+      null;
+
+  /// A null result means the replacement committed successfully.
+  Future<CorePullFailure?> pullRemoteCoreDataWithDiagnostics({
+    String reason = 'foreground',
+    bool allowAccountSwitch = false,
+    bool allowSafeAccountSwitch = false,
   }) async {
     final userId = AuthService.currentUser?.id;
     if (userId == null || !canSync) {
-      return false;
+      return CorePullFailure.session;
     }
     if (_inFlightCorePull != null && _inFlightCorePullUserId == userId) {
       return _inFlightCorePull!;
-    }
-    if (_isPullingCoreData && _inFlightCorePullUserId == userId) {
-      return false;
     }
 
     final future = _pullRemoteCoreDataInternal(
@@ -249,13 +282,14 @@ class SyncService {
     }
   }
 
-  Future<bool> _pullRemoteCoreDataInternal({
+  Future<CorePullFailure?> _pullRemoteCoreDataInternal({
     required String reason,
     required String userId,
     required bool allowAccountSwitch,
     required bool allowSafeAccountSwitch,
   }) async {
     _isPullingCoreData = true;
+    var failure = CorePullFailure.local;
     try {
       final owner = await AppDatabase.instance.localDataOwner();
       if (!allowAccountSwitch &&
@@ -265,23 +299,28 @@ class SyncService {
         debugPrint(
           '[core-pull] blocked: local data belongs to another or unknown account',
         );
-        return false;
+        return CorePullFailure.owner;
       }
       if (await AppDatabase.instance.hasPendingSyncChanges() ||
           (owner == userId &&
               (await AppDatabase.instance.fetchPendingAssetClosures())
                   .isNotEmpty)) {
-        if (owner != userId ||
-            !await syncNow(
-              reason: '${reason}_before_pull',
-              requireAcknowledgement: true,
-            )) {
+        if (owner != userId) {
+          return owner == null
+              ? CorePullFailure.owner
+              : CorePullFailure.previous;
+        }
+        if (!await syncNow(
+          reason: '${reason}_before_pull',
+          requireAcknowledgement: true,
+        )) {
           debugPrint('[core-pull] blocked: local changes need synchronization');
-          return false;
+          return CorePullFailure.pending;
         }
       }
       final assetLifecycleRevision = _assetLifecycleRevision;
       debugPrint('[core-pull] start reason=$reason');
+      failure = CorePullFailure.download;
       final response = await AuthService.client.functions.invoke(
         'get-sync-local-db',
         body: const <String, Object?>{},
@@ -290,13 +329,15 @@ class SyncService {
         '[core-pull] response reason=$reason status=${response.status}',
       );
 
-      if (response.status != 200 || response.data is! Map) {
-        return false;
+      if (response.status != 200) return CorePullFailure.download;
+      failure = CorePullFailure.payload;
+      if (response.data is! Map) {
+        return CorePullFailure.payload;
       }
 
       final payload = Map<String, dynamic>.from(response.data as Map);
       if (payload['ok'] != true) {
-        return false;
+        return CorePullFailure.download;
       }
       if (!_isSupportedCorePayload(payload)) {
         debugPrint(
@@ -304,7 +345,7 @@ class SyncService {
           'payload_version=${payload['payload_version']} '
           'schema_mode=${payload['schema_mode']}',
         );
-        return false;
+        return CorePullFailure.payload;
       }
 
       debugPrint(
@@ -317,7 +358,7 @@ class SyncService {
       );
       if (AuthService.currentUser?.id != userId) {
         debugPrint('[core-pull] ignored stale response reason=$reason');
-        return false;
+        return CorePullFailure.session;
       }
       await AppDatabase.instance.replaceLocalSyncData(
         payload,
@@ -326,16 +367,47 @@ class SyncService {
         enforceOwnerMatch: true,
         expectedOwnerId: owner,
         requireOwnerlessMatch: allowSafeAccountSwitch && !allowAccountSwitch,
-        canApply: () =>
-            AuthService.currentUser?.id == userId &&
-            assetLifecycleRevision == _assetLifecycleRevision,
+        onStage: (stage) {
+          failure = switch (stage) {
+            CoreApplyStage.owner => CorePullFailure.owner,
+            CoreApplyStage.pending => CorePullFailure.pending,
+            CoreApplyStage.changed => CorePullFailure.changed,
+            CoreApplyStage.check => CorePullFailure.local,
+            CoreApplyStage.write => CorePullFailure.write,
+            CoreApplyStage.snapshots => CorePullFailure.snapshots,
+            CoreApplyStage.holdings => CorePullFailure.holdings,
+            CoreApplyStage.cash => CorePullFailure.cash,
+            CoreApplyStage.commit => CorePullFailure.commit,
+          };
+        },
+        canApply: () {
+          final valid =
+              AuthService.currentUser?.id == userId &&
+              assetLifecycleRevision == _assetLifecycleRevision;
+          if (!valid) failure = CorePullFailure.changed;
+          return valid;
+        },
       );
       debugPrint('[core-pull] success reason=$reason');
-      return true;
+      return null;
     } catch (error, stackTrace) {
-      debugPrint('[core-pull] failed reason=$reason type=${error.runtimeType}');
+      final cause = error is DriftRemoteException ? error.remoteCause : error;
+      final diagnostic = switch (cause) {
+        SqliteException e => 'sqlite=${e.extendedResultCode}',
+        FunctionException e => 'http=${e.status}',
+        _ => 'type=${cause.runtimeType}',
+      };
+      if (error is FunctionException && error.status == 401) {
+        failure = CorePullFailure.session;
+      }
+      if (error is FormatException && failure == CorePullFailure.download) {
+        failure = CorePullFailure.payload;
+      }
+      debugPrint(
+        '[core-pull] failed reason=$reason code=${failure.code} $diagnostic',
+      );
       debugPrintStack(stackTrace: stackTrace);
-      return false;
+      return failure;
     } finally {
       _isPullingCoreData = false;
     }

@@ -103,6 +103,56 @@ void main() {
   );
 
   test(
+    'a failed holding calculation rolls back same-account replacement',
+    () async {
+      await db.assignLocalDataOwner('owner');
+      final original = await asset('기존 자산');
+      await db.customStatement('UPDATE assets SET dirty = 0');
+      await db.customStatement('''
+      CREATE TEMP TRIGGER fail_holding BEFORE UPDATE OF quantity ON holdings
+      BEGIN SELECT RAISE(ABORT, 'test holding failure'); END
+    ''');
+      CoreApplyStage? stage;
+      await expectLater(
+        db.replaceLocalSyncData(
+          {
+            'assets': [
+              {'client_id': 'asset', 'title': '새 자산'},
+            ],
+            'holdings': [
+              {'client_id': 'holding', 'asset_client_id': 'asset'},
+            ],
+            'transaction_events': [
+              {'client_id': 'event', 'occurred_at': '2026-11-15'},
+            ],
+            'transaction_lines': [
+              {
+                'client_id': 'line',
+                'event_client_id': 'event',
+                'holding_client_id': 'holding',
+                'quantity_delta': 1,
+              },
+            ],
+          },
+          ownerId: 'owner',
+          expectedOwnerId: 'owner',
+          enforceOwnerMatch: true,
+          requireCleanLocal: true,
+          onStage: (value) => stage = value,
+        ),
+        throwsA(
+          predicate((e) => e.toString().contains('test holding failure')),
+        ),
+      );
+      expect(stage, CoreApplyStage.holdings);
+      expect((await db.select(db.assets).get()).single.id, original);
+      expect(await db.select(db.holdings).get(), isEmpty);
+      expect(await db.select(db.transactionEvents).get(), isEmpty);
+      expect(await db.hasPendingSyncChanges(), isFalse);
+    },
+  );
+
+  test(
     'acknowledgement leaves edits made after payload creation dirty',
     () async {
       final id = await asset('처음');

@@ -348,10 +348,11 @@ class _LoggedInViewState extends State<_LoggedInView> {
       _syncMessage = '서버 코어 데이터를 가져오는 중이에요.';
     });
 
-    final success = await SyncService.instance.pullRemoteCoreData(
+    final failure = await SyncService.instance.pullRemoteCoreDataWithDiagnostics(
       reason: 'my_page_pull_remote_core',
       allowAccountSwitch: allowAccountSwitch,
     );
+    final success = failure == null;
     final snapshotCount = success && allowAccountSwitch
         ? await SyncService.instance.pullRemoteSnapshots(
             reason: 'my_page_account_switch',
@@ -364,7 +365,7 @@ class _LoggedInViewState extends State<_LoggedInView> {
       _pullFailed = !success;
       _syncMessage = success
           ? '서버 코어 데이터를 로컬 DB에 적용했어요.'
-          : '코어 데이터 가져오기에 실패했어요.';
+          : failure.detail;
       if (success) {
         _lastSyncedAt = DateTime.now();
       }
@@ -389,7 +390,7 @@ class _LoggedInViewState extends State<_LoggedInView> {
     } else {
       AppSnackBar.showError(
         context,
-        '코어 데이터 가져오기 실패',
+        failure.detail,
         actionLabel: CopySpec.retry,
         onAction: _confirmAndHandleCorePull,
         hasFloatingNavInset: true,

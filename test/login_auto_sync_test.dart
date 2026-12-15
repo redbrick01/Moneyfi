@@ -67,6 +67,20 @@ void main() {
             'assets': [
               {'client_id': 'current-asset', 'title': '현재 계정 자산'},
             ],
+            'cash_accounts': [
+              {'client_id': 'cash', 'asset_client_id': 'current-asset'},
+            ],
+            'transaction_events': [
+              {'client_id': 'deposit', 'occurred_at': '2026-11-15'},
+            ],
+            'transaction_lines': [
+              {
+                'client_id': 'line',
+                'event_client_id': 'deposit',
+                'cash_account_client_id': 'cash',
+                'cash_delta': 25,
+              },
+            ],
           },
           '/functions/v1/get-market-news-summary' => {
             'ok': true,
@@ -107,6 +121,10 @@ void main() {
           {'client_id': 'previous-asset', 'title': '이전 계정 자산'},
         ],
       }, ownerId: previousUser);
+      await db.customStatement('''
+        CREATE TEMP TRIGGER fail_cash BEFORE UPDATE OF balance ON cash_accounts
+        BEGIN SELECT RAISE(ABORT, 'test cash failure'); END
+      ''');
       await db.customStatement(
         "INSERT INTO daily_investment_reviews (review_date, status, mode, created_at, updated_at) VALUES ('2026-11-15', 'draft', 'manual', 'now', 'now')",
       );
@@ -132,6 +150,20 @@ void main() {
     final loginPage = find.byType(LoginPage);
     await tester.runAsync(() async {
       await tester.tap(find.widgetWithText(AppPrimaryButton, '로그인'));
+      final failure = find.textContaining('CORE-CASH');
+      for (var i = 0; i < 100 && failure.evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(failure, findsOneWidget);
+      expect(coreRequests, 1);
+      expect(await db.localDataOwner(), previousUser);
+      expect((await db.select(db.assets).get()).single.title, '이전 계정 자산');
+      expect(await db.select(db.dailyInvestmentReviews).get(), hasLength(1));
+      expect(await db.select(db.cashAccounts).get(), isEmpty);
+      expect(await db.select(db.transactionLines).get(), isEmpty);
+      await db.customStatement('DROP TRIGGER fail_cash');
+      await tester.tap(find.text('재시도'));
       for (
         var attempt = 0;
         attempt < 100 && loginPage.evaluate().isNotEmpty;
@@ -142,7 +174,8 @@ void main() {
       }
 
       expect(loginPage, findsNothing);
-      expect(coreRequests, 1);
+      expect(coreRequests, 2);
+      expect((await db.select(db.cashAccounts).get()).single.balance, 25);
       expect(await db.localDataOwner(), currentUser);
       expect((await db.select(db.assets).get()).single.title, '현재 계정 자산');
       expect(await db.select(db.dailyInvestmentReviews).get(), isEmpty);
@@ -162,7 +195,7 @@ void main() {
         ),
         isFalse,
       );
-      expect(coreRequests, 1);
+      expect(coreRequests, 2);
       expect(await db.localDataOwner(), previousUser);
       expect(await db.hasPendingSyncChanges(), isTrue);
     });
