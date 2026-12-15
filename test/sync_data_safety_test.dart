@@ -24,6 +24,42 @@ void main() {
     note: '',
   );
 
+  test('orphan cash leg uses its account asset only until acknowledged', () async {
+    final id = await asset('계좌 자산');
+    final account = await db.createCashAccount(
+      assetId: id,
+      currencyCode: 'KRW',
+      name: '계좌',
+      note: '',
+    );
+    await db.customStatement(
+      "INSERT INTO transaction_events (client_id, occurred_at, kind) "
+      "VALUES ('event', '2026-12-15', 'cash_flow')",
+    );
+    await db.customStatement(
+      "INSERT INTO transaction_lines (event_id, asset_id, cash_account_id, "
+      "client_id, last_modified_at, dirty, action, cash_delta) "
+      "VALUES (1, 999, ?, 'line', '2026-12-15', 1, 'deposit', 25)",
+      [account.abs()],
+    );
+    await db.customStatement('UPDATE assets SET dirty = 0');
+    await db.customStatement('UPDATE cash_accounts SET dirty = 0');
+    final sent = await db.buildDirtySyncPayload();
+    final line = (sent['transaction_lines'] as List).single as Map;
+    expect(line['asset_client_id'], (await db.select(db.assets).getSingle()).clientId);
+    expect(line['client_id'], 'line');
+    expect(line['cash_delta'], 25);
+    expect(await db.hasPendingSyncChanges(), isTrue);
+    await db.customStatement("UPDATE cash_accounts SET currency_code = 'USD'");
+    expect((await db.buildDirtySyncPayload())['transaction_lines'], isEmpty);
+    const ack = {'transaction_lines': ['line']};
+    await db.markDirtySyncPayloadAsSynced(sent, ack);
+    expect(await db.hasPendingSyncChanges(), isTrue);
+    await db.customStatement("UPDATE cash_accounts SET currency_code = 'KRW'");
+    await db.markDirtySyncPayloadAsSynced(sent, ack);
+    expect(await db.hasPendingSyncChanges(), isFalse);
+  });
+
   test('server quote refresh updates only matching owned holdings', () async {
     await db.assignLocalDataOwner('first-user');
     final id = await db.createHolding(

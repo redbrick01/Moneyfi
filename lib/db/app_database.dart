@@ -8574,8 +8574,12 @@ class AppDatabase extends _$AppDatabase {
       ORDER BY snapshot_date ASC
       ''').get();
 
+    final allAssets = await select(assets).get();
+    final allCashAccounts = await select(cashAccounts).get();
+    final assetsById = {for (final row in allAssets) row.id: row};
+    final accountsById = {for (final row in allCashAccounts) row.id: row};
     final assetClientIdById = {
-      for (final row in await select(assets).get())
+      for (final row in allAssets)
         if (row.clientId != null && row.clientId!.isNotEmpty)
           row.id: row.clientId!,
     };
@@ -8585,7 +8589,7 @@ class AppDatabase extends _$AppDatabase {
           row.id: row.clientId!,
     };
     final cashAccountClientIdById = {
-      for (final row in await select(cashAccounts).get())
+      for (final row in allCashAccounts)
         if (row.clientId != null && row.clientId!.isNotEmpty)
           row.id: row.clientId!,
     };
@@ -8700,9 +8704,23 @@ class AppDatabase extends _$AppDatabase {
         .where((row) => row.clientId != null && row.clientId!.isNotEmpty)
         .map((row) {
           final eventClientId = transactionEventClientIdById[row.eventId];
-          final assetClientId = row.assetId == null
-              ? null
-              : assetClientIdById[row.assetId!];
+          // A stale local asset ID can outlive a refresh. Resolve only an
+          // orphaned cash leg through its account, without changing the line
+          // or clearing dirty before the server acknowledges this revision.
+          var assetId = row.assetId;
+          if (assetId != null &&
+              !assetsById.containsKey(assetId) &&
+              row.holdingId == null &&
+              row.deletedAt == null) {
+            final account = accountsById[row.cashAccountId];
+            if (account != null &&
+                account.deletedAt == null &&
+                account.currencyCode == row.currencyCode &&
+                assetsById[account.assetId]?.deletedAt == null) {
+              assetId = account.assetId;
+            }
+          }
+          final assetClientId = assetClientIdById[assetId];
           final holdingClientId = row.holdingId == null
               ? null
               : holdingClientIdById[row.holdingId!];
