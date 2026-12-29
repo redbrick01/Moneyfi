@@ -24,7 +24,7 @@ class InvestmentReviewSnapshotBuilder {
           from: period.from,
           to: period.to,
         );
-    final usdKrwRate = await _database.fetchLatestExchangeRate() ?? 1.0;
+    final usdKrwRate = await _database.fetchValuationRate(asOf: generatedAt);
     final performance = _mergePerformanceAsKrw(
       performanceByCurrency,
       usdKrwRate,
@@ -153,7 +153,7 @@ class InvestmentReviewSnapshotBuilder {
 
   LedgerPortfolioPerformanceRecord _mergePerformanceAsKrw(
     Map<String, LedgerPortfolioPerformanceRecord> recordsByCurrency,
-    double usdKrwRate,
+    double? usdKrwRate,
   ) {
     var realizedPnl = 0.0;
     var incomeAmount = 0.0;
@@ -174,37 +174,41 @@ class InvestmentReviewSnapshotBuilder {
     for (final entry in recordsByCurrency.entries) {
       final currencyCode = entry.key;
       final record = entry.value;
-      realizedPnl += _toKrw(record.realizedPnl, currencyCode, usdKrwRate);
-      incomeAmount += _toKrw(record.incomeAmount, currencyCode, usdKrwRate);
-      feeAmount += _toKrw(record.feeAmount, currencyCode, usdKrwRate);
-      taxAmount += _toKrw(record.taxAmount, currencyCode, usdKrwRate);
-      externalCashFlowAmount += _toKrw(
+      realizedPnl += amountInKrw(record.realizedPnl, currencyCode, usdKrwRate);
+      incomeAmount += amountInKrw(
+        record.incomeAmount,
+        currencyCode,
+        usdKrwRate,
+      );
+      feeAmount += amountInKrw(record.feeAmount, currencyCode, usdKrwRate);
+      taxAmount += amountInKrw(record.taxAmount, currencyCode, usdKrwRate);
+      externalCashFlowAmount += amountInKrw(
         record.externalCashFlowAmount,
         currencyCode,
         usdKrwRate,
       );
-      externalDepositAmount += _toKrw(
+      externalDepositAmount += amountInKrw(
         record.externalDepositAmount,
         currencyCode,
         usdKrwRate,
       );
-      externalWithdrawalAmount += _toKrw(
+      externalWithdrawalAmount += amountInKrw(
         record.externalWithdrawalAmount,
         currencyCode,
         usdKrwRate,
       );
-      tradeSettlementCashFlowAmount += _toKrw(
+      tradeSettlementCashFlowAmount += amountInKrw(
         record.tradeSettlementCashFlowAmount,
         currencyCode,
         usdKrwRate,
       );
-      internalCashMovementAmount += _toKrw(
+      internalCashMovementAmount += amountInKrw(
         record.internalCashMovementAmount,
         currencyCode,
         usdKrwRate,
       );
-      buyAmount += _toKrw(record.buyAmount, currencyCode, usdKrwRate);
-      sellAmount += _toKrw(record.sellAmount, currencyCode, usdKrwRate);
+      buyAmount += amountInKrw(record.buyAmount, currencyCode, usdKrwRate);
+      sellAmount += amountInKrw(record.sellAmount, currencyCode, usdKrwRate);
       buyCount += record.buyCount;
       sellCount += record.sellCount;
       incomeCount += record.incomeCount;
@@ -228,9 +232,5 @@ class InvestmentReviewSnapshotBuilder {
       incomeCount: incomeCount,
       cashFlowCount: cashFlowCount,
     );
-  }
-
-  double _toKrw(double amount, String currencyCode, double exchangeRate) {
-    return currencyCode.toUpperCase() == 'USD' ? amount * exchangeRate : amount;
   }
 }

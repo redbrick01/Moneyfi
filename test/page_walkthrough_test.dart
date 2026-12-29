@@ -176,12 +176,16 @@ void main() {
 
     for (final (label, pageText) in const [
       ('홈', null),
-      ('포트폴', '포트폴리오'),
+      ('비중', '포트폴리오'),
       ('거래', '거래'),
       ('분석', '분석'),
-      ('My', 'My'),
+      ('내 정보', '내 정보'),
     ]) {
       final tab = find.byKey(ValueKey('bottom-tab-$label'));
+      expect(
+        find.descendant(of: tab, matching: find.text(label)),
+        findsOneWidget,
+      );
       final tabIcon = find.descendant(of: tab, matching: find.byType(Icon));
       final previousGlyph = tester.widget<Icon>(tabIcon).icon;
       await tester.tap(tab);
@@ -204,11 +208,9 @@ void main() {
     expect(find.text('투자 회고'), findsNothing);
     expect(find.text('내 포트폴리오'), findsNothing);
     expect(find.text('먼저 확인할 항목'), findsNothing);
-    final titles = ['총자산 변화', '내 투자 분석', '리서치·채팅', '종합 뉴스', '종목별 뉴스'];
-    expect(
-      tester.getTopLeft(find.text('스냅샷 캘린더')).dy,
-      greaterThan(tester.getTopLeft(find.text('종목별 뉴스')).dy),
-    );
+    expect(find.text('시장 리서치'), findsOneWidget);
+    expect(find.text('종합 뉴스'), findsNothing);
+    final titles = ['총자산 변화', '날짜별 기록', '성과·수입', '자산 구성·위험', '스냅샷 캘린더'];
     for (var i = 1; i < titles.length; i++) {
       expect(
         tester.getTopLeft(find.text(titles[i])).dy,
@@ -230,9 +232,21 @@ void main() {
       await settlePage(tester);
       expect(find.text('총자산 변화'), findsOneWidget);
     }
-    for (final label in ['기업 리서치', 'Reddit 요약', 'RAG채팅']) {
+    await tester.ensureVisible(find.text('시장 리서치'));
+    await tester.tap(find.text('시장 리서치'));
+    await settlePage(tester);
+    expect(find.text('총자산 변화'), findsNothing);
+    expect(find.text('스냅샷 캘린더'), findsNothing);
+    expect(find.text('종합 뉴스'), findsOneWidget);
+    expect(find.text('종목별 뉴스'), findsOneWidget);
+    expect(find.text('리서치·채팅'), findsNothing);
+    for (final label in ['기업 리서치', 'Reddit 요약', '리서치 채팅']) {
       expect(find.widgetWithText(ListTile, label), findsOneWidget);
     }
+    await tester.tap(find.text('내 투자'));
+    await settlePage(tester);
+    expect(find.text('총자산 변화'), findsOneWidget);
+    expect(find.text('종합 뉴스'), findsNothing);
   });
 
   testWidgets('market and company news load independently as separate cards', (
@@ -474,7 +488,7 @@ void main() {
     await pumpInteractivePage(tester, const InvestmentPerformancePage());
 
     expect(find.text('투자성과 분석'), findsWidgets);
-    expect(find.text('성과 스코어보드'), findsWidgets);
+    expect(find.text('성과 요약'), findsWidgets);
     expect(find.text('순 투자성과'), findsWidgets);
     expect(find.text('수익률'), findsWidgets);
     expect(find.text('S&P 500 대비'), findsOneWidget);

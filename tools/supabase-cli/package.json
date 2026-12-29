@@ -1,0 +1,7 @@
+{
+  "name": "moneyfy-supabase-cli",
+  "private": true,
+  "dependencies": {
+    "supabase": "3.6.0"
+  }
+}

@@ -1,19 +1,22 @@
 import 'package:flutter/material.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
+import 'package:moneyfy/components/section_card.dart';
+import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 import 'package:moneyfy/components/panels/app_sheet_surface.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/utils/number_formatters.dart';
 
-class MoneyfyFormScaffold extends StatelessWidget {
+class MoneyfyFormScaffold extends StatefulWidget {
   const MoneyfyFormScaffold({
     super.key,
     required this.title,
     required this.actionLabel,
     required this.isSaving,
     required this.onSave,
+    this.onDelete,
     required this.children,
     this.actionEnabled = true,
   });
@@ -22,18 +25,51 @@ class MoneyfyFormScaffold extends StatelessWidget {
   final String actionLabel;
   final bool isSaving;
   final VoidCallback onSave;
+  final Future<void> Function()? onDelete;
   final bool actionEnabled;
   final List<Widget> children;
 
   @override
+  State<MoneyfyFormScaffold> createState() => _MoneyfyFormScaffoldState();
+}
+
+class _MoneyfyFormScaffoldState extends State<MoneyfyFormScaffold> {
+  bool _isDeleting = false;
+
+  Future<void> _delete() async {
+    final onDelete = widget.onDelete;
+    if (onDelete == null || widget.isSaving || _isDeleting) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _isDeleting = true);
+    try {
+      await onDelete();
+    } finally {
+      if (mounted) setState(() => _isDeleting = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    // Sections reserve the last 8dp for either a card inset or plain text.
+    final gutter = context.contentHorizontalPadding - context.spacing.xs;
+    final busy = widget.isSaving || _isDeleting;
+    final saveButton = AppPrimaryButton(
+      label: widget.isSaving ? '저장 중...' : widget.actionLabel,
+      onPressed: widget.actionEnabled && !busy
+          ? () {
+              FocusScope.of(context).unfocus();
+              widget.onSave();
+            }
+          : null,
+    );
 
     return Scaffold(
       backgroundColor: context.colors.neutralBackground,
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: Text(title),
+        titleSpacing: context.contentHorizontalPadding,
+        title: Text(widget.title),
         backgroundColor: context.colors.neutralBackground,
       ),
       body: SafeArea(
@@ -43,12 +79,17 @@ class MoneyfyFormScaffold extends StatelessWidget {
           child: ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: EdgeInsets.fromLTRB(
-              context.contentHorizontalPadding,
+              gutter,
               context.spacing.md,
-              context.contentHorizontalPadding,
-              context.spacing.xxxl + context.spacing.xl + bottomInset,
+              gutter,
+              context.spacing.sectionGap,
             ),
-            children: children,
+            children: [
+              for (final (index, section) in widget.children.indexed) ...[
+                if (index > 0) SizedBox(height: context.spacing.sectionGap),
+                section,
+              ],
+            ],
           ),
         ),
       ),
@@ -59,17 +100,26 @@ class MoneyfyFormScaffold extends StatelessWidget {
             context.contentHorizontalPadding,
             context.spacing.sm,
             context.contentHorizontalPadding,
-            context.spacing.md + context.spacing.xs / 2 + bottomInset,
+            context.spacing.md + bottomInset,
           ),
-          child: AppPrimaryButton(
-            label: isSaving ? '저장 중...' : actionLabel,
-            onPressed: actionEnabled && !isSaving
-                ? () {
-                    FocusScope.of(context).unfocus();
-                    onSave();
-                  }
-                : null,
-          ),
+          child: widget.onDelete == null
+              ? saveButton
+              : PopScope(
+                  canPop: !_isDeleting,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      saveButton,
+                      SizedBox(height: context.spacing.sm),
+                      AppPrimaryButton(
+                        label: '삭제',
+                        destructive: true,
+                        onPressed: busy ? null : _delete,
+                      ),
+                    ],
+                  ),
+                ),
         ),
       ),
     );
@@ -82,34 +132,42 @@ class MoneyfyFormSection extends StatelessWidget {
     required this.title,
     required this.child,
     this.caption,
+    this.inCard = false,
   });
 
   final String? title;
   final String? caption;
+  final bool inCard;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: context.spacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (title case final sectionTitle?) ...[
-            Text(
-              sectionTitle,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: AppFontWeights.semibold,
-              ),
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (title case final sectionTitle?) ...[
+          Text(
+            sectionTitle,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: AppFontWeights.semibold,
             ),
-            SizedBox(height: context.spacing.sm),
-          ],
-          child,
+          ),
+          SizedBox(height: context.spacing.sm),
         ],
-      ),
+        child,
+      ],
     );
+    return inCard
+        ? SectionCard(
+            padding: EdgeInsets.all(context.spacing.xs),
+            child: content,
+          )
+        : Padding(
+            padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
+            child: content,
+          );
   }
 }
 
@@ -131,7 +189,7 @@ class MoneyfyFormInfoPanel extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(context.spacing.sm + context.spacing.xs / 4),
+      padding: EdgeInsets.all(context.spacing.md),
       decoration: BoxDecoration(
         color: context.colors.primaryContainer,
         borderRadius: BorderRadius.circular(context.radius.rLg),
@@ -143,7 +201,7 @@ class MoneyfyFormInfoPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: context.colors.primary, size: 20),
-          SizedBox(width: context.spacing.xs + context.spacing.xs / 4),
+          SizedBox(width: context.spacing.xs),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -155,7 +213,7 @@ class MoneyfyFormInfoPanel extends StatelessWidget {
                     fontWeight: AppFontWeights.semibold,
                   ),
                 ),
-                SizedBox(height: context.spacing.xs / 2),
+                SizedBox(height: context.spacing.xs),
                 Text(
                   body,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -355,68 +413,55 @@ class MoneyfyFormField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: context.spacing.sm + context.spacing.xs / 4,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            unit == null ? label : '$label ($unit)',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: context.colors.neutralTextMuted,
-              fontWeight: AppFontWeights.semibold,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          unit == null ? label : '$label ($unit)',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: context.colors.neutralTextMuted,
+            fontWeight: AppFontWeights.semibold,
+          ),
+        ),
+        SizedBox(height: context.spacing.xs),
+        TextField(
+          controller: controller,
+          focusNode: focusNode,
+          onChanged: onChanged,
+          maxLines: maxLines,
+          keyboardType: keyboardType,
+          inputFormatters: groupThousands
+              ? const [ThousandsInputFormatter()]
+              : null,
+          textInputAction: maxLines == 1
+              ? TextInputAction.done
+              : TextInputAction.newline,
+          onTapOutside: (_) => FocusScope.of(context).unfocus(),
+          onEditingComplete: () => FocusScope.of(context).unfocus(),
+          decoration: InputDecoration(
+            hintText: label,
+            helperText: helperText,
+            helperMaxLines: 2,
+            errorText: errorText,
+            errorMaxLines: 3,
+            filled: true,
+            fillColor: context.colors.neutralSurfaceBase,
+            contentPadding: EdgeInsets.all(context.spacing.md),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(context.radius.rPill),
+              borderSide: BorderSide(color: context.colors.neutralOutline),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(context.radius.rPill),
+              borderSide: BorderSide(color: context.colors.neutralOutline),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(context.radius.rPill),
+              borderSide: BorderSide(color: context.colors.primary, width: 1.4),
             ),
           ),
-          SizedBox(height: context.spacing.xs),
-          TextField(
-            controller: controller,
-            focusNode: focusNode,
-            onChanged: onChanged,
-            maxLines: maxLines,
-            keyboardType: keyboardType,
-            inputFormatters: groupThousands
-                ? const [ThousandsInputFormatter()]
-                : null,
-            textInputAction: maxLines == 1
-                ? TextInputAction.done
-                : TextInputAction.newline,
-            onTapOutside: (_) => FocusScope.of(context).unfocus(),
-            onEditingComplete: () => FocusScope.of(context).unfocus(),
-            decoration: InputDecoration(
-              hintText: label,
-              helperText: helperText,
-              helperMaxLines: 2,
-              errorText: errorText,
-              errorMaxLines: 3,
-              filled: true,
-              fillColor: context.colors.neutralSurfaceBase,
-              contentPadding: EdgeInsets.symmetric(
-                horizontal: context.spacing.md,
-                vertical: maxLines == 1
-                    ? context.spacing.sm + context.spacing.xs / 4
-                    : context.spacing.md,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(context.radius.rPill),
-                borderSide: BorderSide(color: context.colors.neutralOutline),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(context.radius.rPill),
-                borderSide: BorderSide(color: context.colors.neutralOutline),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(context.radius.rPill),
-                borderSide: BorderSide(
-                  color: context.colors.primary,
-                  width: 1.4,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -531,74 +576,66 @@ class MoneyfySelectionField<T> extends StatelessWidget {
       return InkWell(onTap: onTap, child: trigger);
     }
 
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: context.spacing.sm + context.spacing.xs / 4,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: context.colors.neutralTextMuted,
-              fontWeight: AppFontWeights.semibold,
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: context.colors.neutralTextMuted,
+            fontWeight: AppFontWeights.semibold,
           ),
-          SizedBox(height: context.spacing.xs),
-          InkWell(
-            borderRadius: BorderRadius.circular(context.radius.rPill),
-            onTap: onTap,
-            child: Ink(
-              padding: EdgeInsets.symmetric(
-                horizontal: context.spacing.md + context.spacing.xs / 4,
-                vertical: context.spacing.sm + context.spacing.xs / 2 + 1,
-              ),
-              decoration: BoxDecoration(
-                color: context.colors.neutralSurfaceBase,
-                borderRadius: BorderRadius.circular(context.radius.rPill),
-                border: Border.all(color: context.colors.neutralOutline),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        MoneyfyAssetTitle(
-                          name: selected?.title ?? placeholder,
-                          assetName: selected?.assetName,
+        ),
+        SizedBox(height: context.spacing.xs),
+        InkWell(
+          borderRadius: BorderRadius.circular(context.radius.rPill),
+          onTap: onTap,
+          child: Ink(
+            padding: EdgeInsets.all(context.spacing.md),
+            decoration: BoxDecoration(
+              color: context.colors.neutralSurfaceBase,
+              borderRadius: BorderRadius.circular(context.radius.rPill),
+              border: Border.all(color: context.colors.neutralOutline),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      MoneyfyAssetTitle(
+                        name: selected?.title ?? placeholder,
+                        assetName: selected?.assetName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: selected == null
+                              ? context.colors.neutralTextMuted
+                              : context.colors.neutralText,
+                          fontWeight: AppFontWeights.semibold,
+                        ),
+                      ),
+                      if (selected?.subtitle case final subtitle?) ...[
+                        SizedBox(height: context.spacing.xs),
+                        Text(
+                          subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: selected == null
-                                ? context.colors.neutralTextMuted
-                                : context.colors.neutralText,
-                            fontWeight: AppFontWeights.semibold,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: context.colors.neutralTextMuted,
                           ),
                         ),
-                        if (selected?.subtitle case final subtitle?) ...[
-                          SizedBox(height: context.spacing.xs / 4),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: context.colors.neutralTextMuted,
-                            ),
-                          ),
-                        ],
                       ],
-                    ),
+                    ],
                   ),
-                  SizedBox(width: context.spacing.sm),
-                  const Icon(Icons.expand_more_rounded),
-                ],
-              ),
+                ),
+                SizedBox(width: context.spacing.sm),
+                const Icon(Icons.expand_more_rounded),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -624,7 +661,6 @@ class _MoneyfySelectionSheet<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
 
     return AppSheetSurface(
       backgroundColor: context.colors.neutralBackground,
@@ -633,28 +669,35 @@ class _MoneyfySelectionSheet<T> extends StatelessWidget {
           context.contentHorizontalPadding,
           context.spacing.sm,
           context.contentHorizontalPadding,
-          context.spacing.lg + bottomInset,
+          0,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Center(child: AppSheetHandle()),
-            SizedBox(height: context.spacing.md + context.spacing.xs / 4),
-            Text(title, style: theme.textTheme.titleLarge),
-            SizedBox(height: context.spacing.md + context.spacing.xs / 4),
+            SizedBox(height: context.spacing.xs),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: context.cardPadding()),
+              child: Text(title, style: theme.textTheme.titleLarge),
+            ),
+            SizedBox(height: context.spacing.xs),
             Flexible(
               child: ListView.separated(
+                padding: EdgeInsets.only(bottom: context.spacing.sectionGap),
                 shrinkWrap: true,
                 itemCount: options.length,
-                separatorBuilder: (context, index) => SizedBox(
-                  height: context.spacing.xs + context.spacing.xs / 4,
-                ),
+                separatorBuilder: (context, index) =>
+                    SizedBox(height: context.spacing.xs),
                 itemBuilder: (context, index) {
                   final option = options[index];
-                  return _MoneyfySelectionOptionTile<T>(
-                    option: option,
-                    isSelected: option.value == value,
+                  // Keep Ink decorations inside the scrolling viewport.
+                  return Material(
+                    type: MaterialType.transparency,
+                    child: _MoneyfySelectionOptionTile<T>(
+                      option: option,
+                      isSelected: option.value == value,
+                    ),
                   );
                 },
               ),
@@ -685,8 +728,8 @@ class _MoneyfySelectionOptionTile<T> extends StatelessWidget {
       onTap: () => Navigator.of(context).pop(option.value),
       child: Ink(
         padding: EdgeInsets.symmetric(
-          horizontal: context.spacing.md + context.spacing.xs / 4,
-          vertical: context.spacing.sm + context.spacing.xs / 2 + 1,
+          horizontal: context.cardPadding(),
+          vertical: context.spacing.xs,
         ),
         decoration: BoxDecoration(
           color: isSelected
@@ -715,7 +758,7 @@ class _MoneyfySelectionOptionTile<T> extends StatelessWidget {
                     ),
                   ),
                   if (subtitle.isNotEmpty) ...[
-                    SizedBox(height: context.spacing.xs / 2 - 1),
+                    SizedBox(height: context.spacing.xs),
                     Text(
                       subtitle,
                       maxLines: 1,
@@ -773,17 +816,20 @@ class MoneyfyChoiceWrap<T> extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Wrap(
-      spacing: context.spacing.xs + context.spacing.xs / 4,
-      runSpacing: context.spacing.xs + context.spacing.xs / 4,
+      spacing: context.spacing.xs,
+      runSpacing: context.spacing.xs,
       children: [
         for (final option in options)
           InkWell(
             borderRadius: BorderRadius.circular(context.radius.rPill),
             onTap: () => onChanged(option),
             child: Container(
+              constraints: BoxConstraints(
+                minHeight: VisualSpec.icon.minTapTarget,
+              ),
               padding: EdgeInsets.symmetric(
-                horizontal: context.spacing.sm + context.spacing.xs / 4,
-                vertical: context.spacing.xs + context.spacing.xs / 4,
+                horizontal: context.spacing.md,
+                vertical: context.spacing.xs,
               ),
               decoration: BoxDecoration(
                 color: option == value

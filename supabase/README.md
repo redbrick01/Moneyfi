@@ -37,11 +37,13 @@ project name: Moneyfi
 
 ## Common Commands
 
+저장소 루트에서 최초 1회 `npm ci --prefix tools/supabase-cli --ignore-scripts`로 CLI v3를 설치한다.
+
 ```bash
-supabase migration list
-supabase db diff --from migrations --to linked --schema public
-supabase functions list
-supabase secrets list
+./scripts/supabase migration list --remote
+./scripts/supabase db diff --from=migrations --to=remote --schema public
+./scripts/supabase functions list
+./scripts/supabase secrets list
 deno check supabase/functions/*/index.ts
 deno fmt --check supabase/functions
 ```

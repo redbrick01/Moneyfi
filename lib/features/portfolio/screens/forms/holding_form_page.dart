@@ -292,9 +292,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                         fontWeight: AppFontWeights.semibold,
                       ),
                     ),
-                    SizedBox(
-                      height: context.spacing.xs + context.spacing.xs / 4,
-                    ),
+                    SizedBox(height: context.spacing.xs),
                     MoneyfyChoiceWrap<String>(
                       options: currencyOptions,
                       value: selectedCurrencyCode,
@@ -306,7 +304,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                       },
                     ),
                     if (!isCashAsset && selectedCurrencyCode == 'USD') ...[
-                      SizedBox(height: context.spacing.md),
+                      SizedBox(height: context.spacing.xs),
                       Text(
                         '거래소',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -314,9 +312,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                           fontWeight: AppFontWeights.semibold,
                         ),
                       ),
-                      SizedBox(
-                        height: context.spacing.xs + context.spacing.xs / 4,
-                      ),
+                      SizedBox(height: context.spacing.xs),
                       MoneyfyChoiceWrap<String>(
                         options: exchangeOptions.keys.toList(growable: false),
                         value: selectedExchangeCode,
@@ -335,6 +331,7 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
             MoneyfyFormSection(
               title: canSearchMarketItem ? '종목 선택' : '기본 정보',
               child: Column(
+                spacing: context.spacing.xs,
                 children: [
                   if (canSearchMarketItem) ...[
                     MarketSearchField<MarketSearchResult>(
@@ -373,7 +370,6 @@ class _HoldingFormPageState extends State<HoldingFormPage> {
                       },
                       onSelected: _selectMarketResult,
                     ),
-                    SizedBox(height: context.spacing.xs / 2),
                   ],
                   if (!canSearchMarketItem)
                     MoneyfyFormField(label: '이름', controller: nameController),
@@ -463,7 +459,7 @@ class _SearchResultTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(context.radius.rMd),
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: context.spacing.sm + context.spacing.xs / 4,
+          horizontal: context.spacing.md,
           vertical: context.spacing.sm,
         ),
         child: Row(
@@ -479,7 +475,7 @@ class _SearchResultTile extends StatelessWidget {
                       fontWeight: AppFontWeights.semibold,
                     ),
                   ),
-                  SizedBox(height: context.spacing.xs / 2 - 1),
+                  SizedBox(height: context.spacing.xs),
                   Text(
                     result.subtitle,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -514,7 +510,7 @@ class _SelectedMarketResultView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(context.spacing.sm + context.spacing.xs / 4),
+      padding: EdgeInsets.all(context.spacing.md),
       decoration: BoxDecoration(
         color: context.colors.primaryContainer,
         borderRadius: BorderRadius.circular(context.radius.rMd),

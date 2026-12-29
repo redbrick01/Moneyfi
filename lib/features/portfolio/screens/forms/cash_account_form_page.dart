@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 
 import 'package:moneyfy/db/app_database.dart';
@@ -190,6 +191,7 @@ class _CashAccountFormPageState extends State<CashAccountFormPage> {
         MoneyfyFormSection(
           title: '계좌 정보',
           child: Column(
+            spacing: context.spacing.xs,
             children: [
               MoneyfyFormField(label: '이름', controller: nameController),
               MoneyfyFormField(
@@ -200,6 +202,8 @@ class _CashAccountFormPageState extends State<CashAccountFormPage> {
                   decimal: true,
                 ),
               ),
+              if (widget.item != null)
+                const Text('현재 잔고를 직접 수정하면 기존 거래는 유지되고 기준 잔고가 조정돼요. 입출금이나 이자로 기록되지는 않아요.'),
               MoneyfyFormField(
                 label: '메모',
                 controller: noteController,

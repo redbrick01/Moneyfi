@@ -96,31 +96,6 @@ class SnapshotVisibility {
         false;
   }
 
-  bool includesTransaction(SnapshotTransactionRecord row) {
-    final asset = _asset(row.assetId, null, row.assetTitle);
-    return (asset?.isClosed == true || asset?.isHidden != true) &&
-        !_childIsHidden(
-          asset,
-          id: row.holdingId,
-          clientId: null,
-          name: row.holdingName,
-          cash: false,
-        );
-  }
-
-  bool includesCashTransaction(SnapshotCashTransactionRecord row) {
-    final asset = _asset(row.assetId, null, row.assetTitle);
-    return (asset?.isClosed == true || asset?.isHidden != true) &&
-        !_childIsHidden(
-          asset,
-          id: _cashHoldingId(row.cashAccountId),
-          clientId: null,
-          name: row.cashAccountName,
-          cash: true,
-          currencyCode: row.currencyCode,
-        );
-  }
-
   List<SnapshotDisplayItem> buildItems({
     required DailyPortfolioSnapshot snapshot,
     required List<DailyPortfolioSnapshotItem> items,

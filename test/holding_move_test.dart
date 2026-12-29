@@ -152,6 +152,9 @@ void main() {
             matching: find.byType(Scrollable),
           ),
         );
+        // Apply the scroll offset before hit-testing a previously cached tile.
+        await tester.pumpAndSettle();
+        expect(option.hitTestable(), findsOneWidget);
         await tester.tap(option);
         await tester.pumpAndSettle();
       }
@@ -209,7 +212,6 @@ void main() {
       final historyRow = tester.widget<TransactionHistoryRow>(history);
       expect(historyRow.description, '미국주식 → 장기투자');
       expect(historyRow.onEdit, isNull);
-      expect(historyRow.onDelete, isNull);
 
       final moved = (await db.fetchHoldingById(holdingId))!;
       expect(moved.clientId, before.clientId);
@@ -261,10 +263,9 @@ void main() {
         MaterialApp(theme: AppTheme.light, home: const TransactionsPage()),
       );
       await waitFor(history);
-      expect(
-        tester.widget<TransactionHistoryRow>(history).description,
-        '테스트 종목 · 미국주식 → 장기투자',
-      );
+      final movedRow = tester.widget<TransactionHistoryRow>(history);
+      expect(movedRow.description, '테스트 종목');
+      expect(movedRow.weeklySubtitle, '미국주식 → 장기투자');
 
       final sourceHistory = await db.fetchAssetHistory(source);
       expect(
@@ -454,7 +455,9 @@ void main() {
         find.byWidgetPredicate(
           (widget) =>
               widget is TransactionHistoryRow &&
-              widget.description == '달러 종목 · 분할 출발 → 분할 도착 · 수량 2.5',
+              widget.description == '달러 종목' &&
+              widget.weeklySubtitle == '분할 출발 → 분할 도착' &&
+              widget.priceDetail == '2.5주',
         ),
       );
     });

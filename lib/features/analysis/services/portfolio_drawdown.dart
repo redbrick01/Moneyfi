@@ -25,6 +25,7 @@ class PortfolioPerformanceMetrics {
     required this.periodReturn,
     required this.annualizedVolatility,
     required this.drawdown,
+    required this.latestDrawdownPercent,
     required List<double> dailyReturns,
   }) : _dailyReturns = dailyReturns;
 
@@ -32,6 +33,7 @@ class PortfolioPerformanceMetrics {
   final double? periodReturn;
   final double? annualizedVolatility;
   final PortfolioDrawdown? drawdown;
+  final double? latestDrawdownPercent;
   final List<double> _dailyReturns;
 
   int get dailyReturnCount => _dailyReturns.length;
@@ -87,6 +89,7 @@ PortfolioPerformanceMetrics calculatePortfolioPerformanceMetrics(
             1
       : null;
 
+  final drawdowns = _calculateDrawdown(intervals);
   return PortfolioPerformanceMetrics._(
     cagr: cagr,
     periodReturn: periodReturn,
@@ -96,7 +99,8 @@ PortfolioPerformanceMetrics calculatePortfolioPerformanceMetrics(
             dailyReturns,
             periodsPerYear: _calendarDaysPerYear,
           ),
-    drawdown: _calculateDrawdown(intervals),
+    drawdown: drawdowns.worst,
+    latestDrawdownPercent: drawdowns.latest,
     dailyReturns: dailyReturns,
   );
 }
@@ -104,7 +108,9 @@ PortfolioPerformanceMetrics calculatePortfolioPerformanceMetrics(
 PortfolioDrawdown? calculatePortfolioDrawdown(
   List<DailyPortfolioSnapshot> snapshots,
   Map<String, double> externalCashFlowByDate,
-) => _calculateDrawdown(_adjustedIntervals(snapshots, externalCashFlowByDate));
+) => _calculateDrawdown(
+  _adjustedIntervals(snapshots, externalCashFlowByDate),
+).worst;
 
 typedef _AdjustedInterval = ({
   DailyPortfolioSnapshot previous,
@@ -158,10 +164,13 @@ Iterable<_AdjustedInterval> _adjustedIntervals(
   }
 }
 
-PortfolioDrawdown? _calculateDrawdown(Iterable<_AdjustedInterval> intervals) {
+({PortfolioDrawdown? worst, double? latest}) _calculateDrawdown(
+  Iterable<_AdjustedInterval> intervals,
+) {
   DailyPortfolioSnapshot? peak;
   var valueRelativeToPeak = 1.0;
   PortfolioDrawdown? worst;
+  double? latest;
 
   for (final interval in intervals) {
     final current = interval.current;
@@ -169,11 +178,13 @@ PortfolioDrawdown? _calculateDrawdown(Iterable<_AdjustedInterval> intervals) {
     peak ??= interval.previous;
 
     if (intervalReturn == null) {
+      latest = null;
       peak = current;
       valueRelativeToPeak = 1;
       continue;
     }
 
+    latest = 0;
     worst ??= const PortfolioDrawdown(percent: 0, amount: 0);
     valueRelativeToPeak *= 1 + intervalReturn;
     if (valueRelativeToPeak >= 1 - performanceCalculationTolerance) {
@@ -187,6 +198,7 @@ PortfolioDrawdown? _calculateDrawdown(Iterable<_AdjustedInterval> intervals) {
     final loss = valueRelativeToPeak - 1;
     // Keep floating-point noise from moving a loss across a risk threshold.
     final percent = double.parse((loss * 100).toStringAsFixed(9));
+    latest = percent;
     if (percent < worst.percent) {
       worst = PortfolioDrawdown(
         percent: percent,
@@ -200,5 +212,5 @@ PortfolioDrawdown? _calculateDrawdown(Iterable<_AdjustedInterval> intervals) {
     }
   }
 
-  return worst;
+  return (worst: worst, latest: latest);
 }

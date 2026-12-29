@@ -182,7 +182,7 @@ void main() {
     expect(requests.last, ['2018-11-22']);
     expect(find.text('기간 등락률 +400.00%'), findsOneWidget);
     expect(find.text('기간 평균 자산  123원'), findsOneWidget);
-    expect(find.textContaining('10년 중 제공 구간'), findsOneWidget);
+    expect(find.text('2018-11-22 ~ 2026-11-22'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilterChip, '주식 · ₩80'));
     await tester.pumpAndSettle();
     expect(tester.widget<FilterChip>(stockChip).selected, isFalse);

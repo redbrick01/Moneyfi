@@ -2,6 +2,8 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/db/app_database.dart';
+import 'package:moneyfy/features/sync/services/sync_preview.dart';
+import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 
 void main() {
   late AppDatabase db;
@@ -23,6 +25,63 @@ void main() {
     averageValue: '',
     note: '',
   );
+
+  test(
+    'a transfer counts once, even when only its two lines remain dirty',
+    () async {
+      await db.customStatement(
+        "INSERT INTO transaction_events (client_id, occurred_at, kind, dirty) "
+        "VALUES ('transfer', '2026-12-15', 'transfer', 1)",
+      );
+      await db.customStatement(
+        "INSERT INTO transaction_lines (event_id, client_id, dirty, action, cash_delta) "
+        "VALUES (1, 'out', 1, 'withdraw', -25), (1, 'in', 1, 'deposit', 25)",
+      );
+      expect((await readPendingCounts(db)).total, 1);
+      await db.customStatement('UPDATE transaction_events SET dirty = 0');
+      expect((await readPendingCounts(db)).transactions, 1);
+      await db.customStatement('UPDATE transaction_lines SET dirty = 0');
+      expect((await readPendingCounts(db)).total, 0);
+    },
+  );
+
+  test('pending operations include deletes, notes and closing an asset', () async {
+    final id = await asset('예금');
+    await asset('삭제');
+    await db.customStatement(
+      'UPDATE assets SET dirty = 0, pending_closed = 1 WHERE id = ?', [id],
+    );
+    await db.customStatement(
+      "UPDATE assets SET deleted_at = '2026-12-15' WHERE id <> ?", [id],
+    );
+    await db.customStatement(
+      "INSERT INTO snapshot_notes (snapshot_date, note, dirty) VALUES ('2026-12-15','메모',1)",
+    );
+    final pending = await readPendingCounts(db);
+    expect(pending.total, 3);
+    expect(pending.assets, 1);
+    expect(pending.notes, 1);
+    expect(pending.closures, 1);
+  });
+
+  test('changed ownerless journal invalidates a confirmed replacement', () async {
+    final original = await db.exportReviewBackup(null);
+    await db.customStatement(
+      "INSERT INTO daily_investment_reviews (review_date, status, mode, created_at, updated_at) "
+      "VALUES ('2026-12-15', 'draft', 'trade', '2026-12-15', '2026-12-15')",
+    );
+    await expectLater(
+      db.replaceLocalSyncData(
+        {},
+        ownerId: 'next',
+        enforceOwnerMatch: true,
+        expectedOwnerlessReviewBackup: original,
+      ),
+      throwsStateError,
+    );
+    expect(await db.localDataOwner(), isNull);
+    expect(await db.select(db.dailyInvestmentReviews).get(), hasLength(1));
+  });
 
   test('orphan cash leg uses its account asset only until acknowledged', () async {
     final id = await asset('계좌 자산');
@@ -59,6 +118,81 @@ void main() {
     await db.markDirtySyncPayloadAsSynced(sent, ack);
     expect(await db.hasPendingSyncChanges(), isFalse);
   });
+
+  test(
+    'a partial refresh identifies missed holdings and preserves their last price and time',
+    () async {
+      await db.assignLocalDataOwner('owner');
+      final group = await asset('주식');
+      for (final symbol in ['000001', '000002']) {
+        await db.createHolding(
+          assetId: group,
+          currencyCode: 'KRW',
+          exchangeCode: '',
+          name: symbol,
+          symbol: symbol,
+          quantity: 1,
+          averagePrice: 90,
+          currentPrice: 100,
+          note: '',
+        );
+      }
+      final holdings = await db.fetchHoldingsForMarketRefresh();
+      final now = DateTime.utc(2026, 12, 17);
+      final rows = [
+        for (final h in holdings)
+          {
+            'client_id': h.clientId,
+            'symbol': h.symbol,
+            'currency_code': 'KRW',
+            'exchange_code': '',
+            'current_price': 110,
+            'market_updated_at': now.toIso8601String(),
+          },
+      ];
+      await db.applyServerHoldingPrices(
+        rows,
+        ownerId: 'owner',
+        canApply: () => true,
+      );
+      final accepted = <String>{};
+      await db.applyServerHoldingPrices(
+        [
+          {
+            ...rows.first,
+            'current_price': 120,
+            'market_updated_at': now
+                .add(const Duration(minutes: 1))
+                .toIso8601String(),
+          },
+          {...rows.last, 'current_price': 0},
+        ],
+        ownerId: 'owner',
+        canApply: () => true,
+        matchedClientIds: accepted,
+      );
+      expect(accepted, {holdings.first.clientId});
+      final missed = (await db.fetchHoldingById(holdings.last.id!))!;
+      expect(missed.currentPrice, 110);
+      expect(DateTime.parse(missed.marketUpdatedAt!), now);
+      expect(
+        HoldingQuoteState.resolve(missed, matched: false, now: now),
+        HoldingQuoteState.missed,
+      );
+      expect(
+        HoldingQuoteState.resolve(missed, matched: null, now: now),
+        HoldingQuoteState.saved,
+      );
+      expect(
+        HoldingQuoteState.resolve(
+          missed,
+          matched: true,
+          now: now.add(const Duration(days: 7)),
+        ),
+        HoldingQuoteState.stale,
+      );
+    },
+  );
 
   test('server quote refresh updates only matching owned holdings', () async {
     await db.assignLocalDataOwner('first-user');

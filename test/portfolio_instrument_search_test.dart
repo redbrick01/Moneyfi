@@ -66,7 +66,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(theme: AppTheme.light, home: const PortfolioPage()),
         );
-        for (var i = 0; i < 100 && find.text('종목 검색').evaluate().isEmpty; i++) {
+        for (var i = 0; i < 100 && find.byType(TextField).evaluate().isEmpty; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
           await tester.pump();
         }

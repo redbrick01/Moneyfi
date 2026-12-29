@@ -19,7 +19,7 @@ class KeyValueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+      padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
       child: Row(
         children: [
           Expanded(child: Text(label, style: context.typography.meta)),

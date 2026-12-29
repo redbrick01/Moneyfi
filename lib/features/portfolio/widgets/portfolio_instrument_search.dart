@@ -117,7 +117,7 @@ class _PortfolioInstrumentSearchState extends State<PortfolioInstrumentSearch> {
     return SectionCard(
       child: MarketSearchField<MarketSearchResult>(
         controller: controller,
-        label: '종목 검색',
+        label: widget.assetType == null ? null : '종목 검색',
         localSearch: (query) =>
             searchMarketLocally(widget.assets, types, query),
         verify: (query, local) async {

@@ -59,7 +59,7 @@ class InlineError extends StatelessWidget {
                     ),
                   ),
                   if ((detail ?? '').trim().isNotEmpty) ...[
-                    SizedBox(height: context.spacing.xs / 2),
+                    SizedBox(height: context.spacing.xs),
                     Text(
                       detail!,
                       style: context.typography.caption.copyWith(

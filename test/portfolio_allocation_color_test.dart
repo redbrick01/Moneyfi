@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:moneyfy/components/chips/moneyfy_pill.dart';
+import 'package:moneyfy/components/rows/allocation_legend_row.dart';
 import 'package:moneyfy/design_system/app_theme.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
@@ -29,6 +32,7 @@ void main() {
   ) async {
     expect(VisualSpec.brand.allocationRankPalette.toSet(), hasLength(6));
     String? selected;
+    int? openedAsset;
     HoldingItem? opened;
     final assets = [
       for (var value = 1; value <= 8; value++)
@@ -69,6 +73,7 @@ void main() {
             child: buildAllocationSectionForTesting(
               assets,
               onSelectAsset: (label) => selected = label,
+              onOpenAssetDetail: (id) => openedAsset = id,
               onOpenHoldingDetail: (holding) => opened = holding,
             ),
           ),
@@ -77,7 +82,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('상위 3개 합계 58.3%'), findsOneWidget);
+    expect(find.textContaining('상위 3개 합계'), findsNothing);
     expect(find.text('기타 8.3%'), findsOneWidget);
     final donut = find.ancestor(
       of: find.text('₩36').first,
@@ -88,15 +93,35 @@ void main() {
       matching: find.byType(CustomPaint),
     ).first;
     expect(painter, paintsExactlyCountTimes(#drawArc, 7));
-    final last = find.text('자산 1');
+    final last = find.text('자산 1').last;
     await tester.ensureVisible(last);
     expect(find.byTooltip('자산 1 상세 보기'), findsNothing);
     await tester.tap(last);
     expect(selected, '자산 1');
     await tester.pumpAndSettle();
     expect(find.byTooltip('자산 1 상세 보기'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(AllocationLegendRow, '자산 1'),
+        matching: find.byIcon(VisualSpec.icon.checkCircle),
+      ),
+      findsNothing,
+    );
+    expect(find.text('전체 보기'), findsOneWidget);
     final holdingRow = find.text('종목 1').last;
     await tester.ensureVisible(holdingRow);
+    final actions = find.byType(CustomSlidableAction);
+    await tester.drag(holdingRow, const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(actions, findsNothing);
+    expect(find.byTooltip('자산 1 상세 보기'), findsOneWidget);
+    await tester.drag(last, const Offset(-140, 0));
+    await tester.pumpAndSettle();
+    expect(actions, findsNothing);
+    expect(find.byType(Slidable), findsNothing);
+    expect(openedAsset, isNull);
+    await tester.tap(find.byTooltip('자산 1 상세 보기'));
+    expect(openedAsset, 1);
     await tester.tap(holdingRow);
     await tester.pumpAndSettle();
     expect(find.byTooltip('자산 1 상세 보기'), findsNothing);
@@ -164,7 +189,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull, reason: 'Card width $width');
-      expect(find.text('가장 큰 자산군 · ISA 65.9%'), findsOneWidget);
+      expect(find.textContaining('가장 큰 자산군'), findsNothing);
       expect(find.textContaining('상위 3개 합계'), findsNothing);
       final chart = tester.getCenter(find.text('₩13,763,409'));
       final legend = tester.getTopLeft(find.text('ISA'));
@@ -174,6 +199,8 @@ void main() {
         expect(chart.dx, lessThan(legend.dx));
         expect(chart.dy, greaterThan(legend.dy));
       }
+      expect(find.byType(AllocationTrack), findsNothing);
+      expect(find.widgetWithText(MoneyfyBadge, '65.9%'), findsOneWidget);
       expect(tester.getTopRight(find.text('65.9%')).dx, lessThan(width));
     }
     for (final count in [1, 2]) {
@@ -182,7 +209,7 @@ void main() {
         home: Scaffold(body: buildAllocationSectionForTesting(assets.take(count).toList())),
       ));
       await tester.pumpAndSettle();
-      expect(find.textContaining('가장 큰 자산군'), count == 1 ? findsNothing : findsOneWidget);
+      expect(find.textContaining('가장 큰 자산군'), findsNothing);
       expect(find.textContaining('상위 3개 합계'), findsNothing);
     }
   });

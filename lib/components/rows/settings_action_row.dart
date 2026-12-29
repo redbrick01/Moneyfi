@@ -53,23 +53,14 @@ class SettingsActionRow extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: VisualSpec.icon.minTapTarget),
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: context.spacing.sm,
-              vertical: context.spacing.sm + context.spacing.xs / 2,
-            ),
+            padding: EdgeInsets.symmetric(vertical: context.spacing.md),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                SizedBox(
-                  width: VisualSpec.icon.minTapTarget,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: AppIcon.raw(
-                      icon,
-                      size: VisualSpec.icon.sizeDefault,
-                      color: iconColor,
-                    ),
-                  ),
+                AppIcon.raw(
+                  icon,
+                  size: VisualSpec.icon.sizeDefault,
+                  color: iconColor,
                 ),
                 SizedBox(width: context.spacing.xs),
                 Expanded(
@@ -86,7 +77,7 @@ class SettingsActionRow extends StatelessWidget {
                         ),
                       ),
                       if ((subtitle ?? '').trim().isNotEmpty) ...[
-                        SizedBox(height: context.spacing.xs / 2),
+                        SizedBox(height: context.spacing.xs),
                         Text(
                           subtitle!,
                           maxLines: subtitleMaxLines,

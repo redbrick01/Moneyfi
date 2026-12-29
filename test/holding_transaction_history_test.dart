@@ -229,10 +229,7 @@ void main() {
       expect(latestDetail.dx, greaterThan(latestDate.dx));
       expect(latestDetail.dx, lessThan(latestAmount.dx));
       expect(latestAmount.dy, closeTo(latestDate.dy, 1));
-      expect(
-        tester.getCenter(find.byTooltip('거래 옵션').first).dy,
-        closeTo(latestDate.dy, 1),
-      );
+      expect(find.byTooltip('거래 옵션'), findsNothing);
       expect(tester.takeException(), isNull);
 
       final addHoldingTransaction = find.widgetWithText(TextButton, '추가');
@@ -298,9 +295,13 @@ void main() {
       holdingRouter.pop();
       await tester.pumpAndSettle();
 
-      final latestOptions = find.byTooltip('거래 옵션').first;
-      await tester.ensureVisible(latestOptions);
-      await tester.tap(latestOptions);
+      final latestTrade = find.text('2026-02-06');
+      await tester.ensureVisible(latestTrade);
+      final latestTradePosition = tester.getCenter(latestTrade);
+      await tester.drag(latestTrade, const Offset(-240, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(latestTrade), latestTradePosition);
+      await tester.tap(latestTrade);
       await tester.pumpAndSettle();
       await tester.tap(find.text('삭제'));
       await tester.pumpAndSettle();
@@ -308,11 +309,6 @@ void main() {
       await tester.tap(find.text('취소'));
       await tester.pumpAndSettle();
 
-      await tester.tap(latestOptions);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('수정'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
       final form = tester.widget<TransactionFormPage>(
         find.byType(TransactionFormPage),
       );
@@ -426,7 +422,7 @@ void main() {
       expect(find.widgetWithText(TextButton, '추가'), findsOneWidget);
       expect(find.text('거래 금액'), findsOneWidget);
       expect(find.text('수량 × 단가'), findsNothing);
-      expect(find.byTooltip('거래 옵션'), findsNWidgets(5));
+      expect(find.byTooltip('거래 옵션'), findsNothing);
 
       tester.view.physicalSize = const Size(360, 800);
       await tester.pump();
@@ -489,6 +485,24 @@ void main() {
       expect(find.text('거래 설정'), findsOneWidget);
       expect(find.text('거래 유형'), findsNothing);
       expect(find.byType(MoneyfyChoiceWrap<String>), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+
+      final latestDeposit = find.text('2026-02-06');
+      await tester.ensureVisible(latestDeposit);
+      final latestDepositPosition = tester.getCenter(latestDeposit);
+      await tester.drag(latestDeposit, const Offset(-240, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(latestDeposit), latestDepositPosition);
+      await tester.tap(latestDeposit);
+      await tester.pumpAndSettle();
+      expect(find.text('입금 수정'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+      await tester.pumpAndSettle();
+      expect(find.text('2026-02-06 입금 내역을 삭제하시겠습니까?'), findsOneWidget);
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      expect(find.text('입금 수정'), findsOneWidget);
       router.pop();
       await tester.pumpAndSettle();
 

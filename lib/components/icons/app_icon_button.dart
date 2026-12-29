@@ -69,3 +69,40 @@ class AppExpandIconButton extends StatelessWidget {
     );
   }
 }
+
+class AppInfoButton extends StatelessWidget {
+  const AppInfoButton({super.key, required this.title, required this.message});
+
+  final String title;
+  final String message;
+
+  static Future<void> show(
+    BuildContext context, {
+    required String title,
+    required String message,
+  }) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('확인'),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return AppIconButton(
+      tooltip: title,
+      icon: AppIconName.info,
+      size: VisualSpec.icon.sizeSmall,
+      color: context.colors.neutralTextMuted,
+      onPressed: () => show(context, title: title, message: message),
+    );
+  }
+}

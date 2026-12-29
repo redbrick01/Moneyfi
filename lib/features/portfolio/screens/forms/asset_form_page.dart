@@ -61,7 +61,9 @@ enum _AssetTypePreset {
 }
 
 class AssetFormPage extends StatefulWidget {
-  const AssetFormPage({super.key, this.item});
+  const AssetFormPage({super.key, this.item, this.returnCreatedId = false});
+
+  final bool returnCreatedId;
 
   final AssetItem? item;
 
@@ -132,9 +134,10 @@ class _AssetFormPageState extends State<AssetFormPage> {
     const changeText = '0.0%';
     final alias = aliasController.text.trim();
 
+    int? createdId;
     if (item == null) {
       final groupName = alias.isEmpty ? selectedType.label : alias;
-      await AppDatabase.instance.createAsset(
+      createdId = await AppDatabase.instance.createAsset(
         assetType: selectedType.label,
         title: groupName,
         alias: groupName,
@@ -195,7 +198,11 @@ class _AssetFormPageState extends State<AssetFormPage> {
     }
 
     if (!mounted) return;
-    Navigator.of(context).pop(true);
+    if (widget.returnCreatedId) {
+      Navigator.of(context).pop(createdId);
+    } else {
+      Navigator.of(context).pop(true);
+    }
   }
 
   @override
@@ -225,6 +232,7 @@ class _AssetFormPageState extends State<AssetFormPage> {
         MoneyfyFormSection(
           title: '기본 정보',
           child: Column(
+            spacing: context.spacing.xs,
             children: [
               MoneyfyFormField(
                 label: '별명',
@@ -239,7 +247,6 @@ class _AssetFormPageState extends State<AssetFormPage> {
                   label: const Text('아이콘 변경'),
                 ),
               ),
-              SizedBox(height: context.spacing.sm),
               MoneyfyFormField(
                 label: '메모',
                 controller: noteController,
@@ -274,7 +281,7 @@ class _AssetGroupIconSheet extends StatelessWidget {
     final tileHeight =
         VisualSpec.icon.sizeDefault +
         context.spacing.sm * 2 +
-        context.spacing.xs / 2 +
+        context.spacing.xs +
         labelHeight * 2;
 
     return AppSheetSurface(
@@ -289,7 +296,7 @@ class _AssetGroupIconSheet extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Center(child: AppSheetHandle()),
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             Text('자산군 아이콘', style: context.typography.sectionTitle),
             SizedBox(height: context.spacing.sm),
             GridView.count(
@@ -323,7 +330,7 @@ class _AssetGroupIconSheet extends StatelessWidget {
                         ),
                         child: Padding(
                           padding: EdgeInsets.symmetric(
-                            horizontal: context.spacing.xs / 2,
+                            horizontal: context.spacing.xs,
                           ),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -332,7 +339,7 @@ class _AssetGroupIconSheet extends StatelessWidget {
                                 option.icon,
                                 size: VisualSpec.icon.sizeDefault,
                               ),
-                              SizedBox(height: context.spacing.xs / 2),
+                              SizedBox(height: context.spacing.xs),
                               Text(
                                 option.label,
                                 maxLines: 2,

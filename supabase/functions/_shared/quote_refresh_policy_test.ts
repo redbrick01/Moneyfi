@@ -25,5 +25,15 @@ Deno.test("persist close, changes, first quote and periodic freshness", () => {
   equal(deferHeartbeat(10, 11, recent, at, null), false);
   equal(deferHeartbeat(10, 10, recent, at, close), false);
   equal(deferHeartbeat(10, 10, null, at, null), false);
-  equal(deferHeartbeat(10, 10, "2026-12-11T06:15Z", at, null), false);
+  const open = { ...close, kind: "intraday" as const };
+  for (const plan of [open, null]) {
+    equal(deferHeartbeat(10, 10, "2026-12-11T06:15Z", at, plan), true);
+    equal(deferHeartbeat(10, 10, "2026-12-11T05:35Z", at, plan), true);
+    equal(deferHeartbeat(10, 10, "2026-12-11T05:31Z", at, plan), false);
+    equal(deferHeartbeat(10, 10, "2026-12-11T05:30Z", at, plan), false);
+    equal(deferHeartbeat(10, 11, recent, at, plan), false);
+    equal(deferHeartbeat(null, 10, recent, at, plan), false);
+    equal(deferHeartbeat(10, 10, "bad-date", at, plan), false);
+    equal(deferHeartbeat(10, 10, "2026-12-11T06:31Z", at, plan), false);
+  }
 });

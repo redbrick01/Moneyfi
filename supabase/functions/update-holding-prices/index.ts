@@ -1,8 +1,9 @@
-import { createSlotBatcher, type QuoteSession, shareKeyFetch } from "../_shared/quote_concurrency.ts";
+import { createQuoteDb, type QuoteDbSample, refreshOutcome } from "../_shared/quote_db.ts";
+import { createSlotBatcher, type QuoteSession } from "../_shared/quote_concurrency.ts";
 import { deferHeartbeat, refreshFilter, unsupportedStock } from "../_shared/quote_refresh_policy.ts";
-import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
 
-import { authenticateUser, parseBearerToken } from "../_shared/auth.ts";
+import { createQuoteAuth } from "../_shared/quote_auth.ts";
 import {
   kisProviderErrorCode,
   kisTokenExpiresAt,
@@ -259,26 +260,7 @@ async function loadOrIssueKisAccessToken(
 }
 
 const reserveTogether = createSlotBatcher();
-const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-let quoteVerifier: SupabaseClient | undefined;
-
-async function stockQuoteSession(req: Request): Promise<QuoteSession | null> {
-  const token = parseBearerToken(req.headers.get("authorization"));
-  if (!token) return null;
-  quoteVerifier ??= createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY") ?? "", {
-    global: { fetch: shareKeyFetch(SUPABASE_URL) },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-  const { data, error } = await quoteVerifier.auth.getClaims(token);
-  const c = data?.claims;
-  if (error || !c || c.iss !== SUPABASE_URL + "/auth/v1" ||
-      c.role !== "authenticated" || !(c.aud === "authenticated" ||
-        (Array.isArray(c.aud) && c.aud.includes("authenticated"))) ||
-      typeof c.exp !== "number" || c.exp <= Date.now() / 1000 ||
-      typeof c.sub !== "string" || !uuid.test(c.sub) ||
-      typeof c.session_id !== "string" || !uuid.test(c.session_id)) return null;
-  return { userId: c.sub, sessionId: c.session_id, expires: c.exp };
-}
+const verifyQuoteUser = createQuoteAuth(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY") ?? "");
 
 class InactiveQuoteSession extends Error {}
 
@@ -590,6 +572,8 @@ Deno.serve(async (req) => {
   const enteredAt = Date.now();
   const workerRequest = ++workerRequestCount;
   const deadline = AbortSignal.timeout(115_000);
+  const dbSamples: QuoteDbSample[] = [];
+  const quoteDb = createQuoteDb(deadline, dbSamples);
   const rpcRequests: {
     rpc: number; sent_at_ms: number; headers_ms?: number; request_id?: string; status?: number;
     postgrest_ms?: Record<string, number>;
@@ -609,7 +593,10 @@ Deno.serve(async (req) => {
       SUPABASE_SERVICE_ROLE_KEY,
       {
         global: { fetch: async (url, init) => {
-          const options = { ...init, signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)]) };
+          // Quote DB operations supply their own bounded signal. Keep the original
+          // timeout for KIS scheduling, token access and other detail requests.
+          const signal = (init as RequestInit | undefined)?.signal ?? AbortSignal.timeout(5000);
+          const options = { ...init, signal: AbortSignal.any([deadline, signal]) };
           if (timings.mode !== "stock_details" ||
               !String(url).startsWith(SUPABASE_URL + "/rest/v1/rpc/reserve_stock_quote_slot")) {
             return fetch(url, options);
@@ -646,33 +633,16 @@ Deno.serve(async (req) => {
     const readOnly = body?.mode === "read";
 
     let targetUserId = requestedUserId;
-    if (body.mode === "stock_details") {
+    const stockDetails = body.mode === "stock_details";
+    if (stockDetails || readOnly || !cronSecret || req.headers.get("x-cron-secret") !== cronSecret) {
       const authStart = performance.now();
-      const session = await stockQuoteSession(req);
+      const auth = await verifyQuoteUser(req.headers.get("Authorization"), stockDetails);
       timings.authMs = performance.now() - authStart;
-      if (!session) return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-      if (requestedUserId && requestedUserId !== session.userId) {
+      if (auth instanceof Response) return auth;
+      if (requestedUserId && requestedUserId !== auth.userId) {
         return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
       }
-      timings.session = session;
-    } else if (readOnly || !cronSecret || req.headers.get("x-cron-secret") !== cronSecret) {
-      const authStart = performance.now();
-      const auth = await authenticateUser(
-        req.headers.get("Authorization"),
-        SUPABASE_URL,
-        Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-      );
-      timings.authMs = performance.now() - authStart;
-      if (!auth.userId) {
-        return Response.json({ ok: false, error: "Unauthorized" }, {
-          status: 401,
-        });
-      }
-      if (requestedUserId && requestedUserId !== auth.userId) {
-        return Response.json({ ok: false, error: "Forbidden" }, {
-          status: 403,
-        });
-      }
+      timings.session = auth.session;
       targetUserId = auth.userId;
     }
 
@@ -763,8 +733,8 @@ Deno.serve(async (req) => {
     }
 
     if (!readOnly) {
-      const { data: token, error } = await supabase.rpc(
-        "acquire_holding_quote_refresh",
+      const { data: token, error } = await quoteDb("acquire", () =>
+        supabase.rpc("acquire_holding_quote_refresh")
       );
       if (error) throw new Error("Could not acquire the holding quote refresh");
       if (!token) {
@@ -781,9 +751,9 @@ Deno.serve(async (req) => {
       }
 
       releaseRefresh = async () => {
-        const { error } = await supabase.rpc("release_holding_quote_refresh", {
-          p_token: token,
-        });
+        const { error } = await quoteDb("release", () =>
+          supabase.rpc("release_holding_quote_refresh", { p_token: token })
+        );
         if (error) throw error;
       };
     }
@@ -793,9 +763,9 @@ Deno.serve(async (req) => {
       readOnly && targetUserId && body.client_id == null &&
       typeof body.price_revision === "string"
     ) {
-      const { data, error } = await supabase.rpc("holding_price_read_revision", {
-        p_user_id: targetUserId,
-      });
+      const { data, error } = await quoteDb("revision", () =>
+        supabase.rpc("holding_price_read_revision", { p_user_id: targetUserId })
+      );
       if (error || typeof data !== "string") {
         throw new Error("Could not check the price revision");
       }
@@ -836,13 +806,21 @@ Deno.serve(async (req) => {
     let data;
     let previousCursor = 0;
     if (readOnly) {
-      ({ data } = await fetchAllRows(buildQuery));
+      ({ data } = await fetchAllRows(() => ({
+        range: (from: number, to: number) => quoteDb("candidates", () =>
+          buildQuery().range(from, to)
+        ),
+      })));
     } else {
-      const { data: cursor, error } = await supabase.rpc("holding_quote_cursor", { p_scope: scope });
-      if (error) throw error;
+      const { data: cursor, error } = await quoteDb("cursor_read", () =>
+        supabase.rpc("holding_quote_cursor", { p_scope: scope })
+      );
+      if (error) throw new Error("Could not read the holding quote cursor");
       previousCursor = Number(cursor);
-      const page = await buildQuery().gt("id", cursor).limit(pageSize + 1);
-      if (page.error) throw page.error;
+      const page = await quoteDb("candidates", () =>
+        buildQuery().gt("id", cursor).limit(pageSize + 1)
+      );
+      if (page.error) throw new Error("Could not read holding quote candidates");
       data = page.data;
     }
     const hasMore = !readOnly && data.length > pageSize;
@@ -950,10 +928,9 @@ Deno.serve(async (req) => {
     }, started + 65_000);
 
     for (const [userId, quotesForUser] of batches) {
-      const { data: result, error } = await supabase.rpc("apply_holding_quote_batch", {
-        p_user_id: userId,
-        p_quotes: quotesForUser,
-      });
+      const { data: result, error } = await quoteDb("apply", () =>
+        supabase.rpc("apply_holding_quote_batch", { p_user_id: userId, p_quotes: quotesForUser })
+      );
       if (error) {
         failures.push({ holding_id: "apply_holding_quote_batch", error: error.message });
         continue;
@@ -967,18 +944,21 @@ Deno.serve(async (req) => {
     const deferred = processed < normalized.length || hasMore;
     const nextCursor = deferred && processed ? normalized[processed - 1].holding.id : 0;
     if (previousCursor !== 0 || nextCursor !== 0) {
-      const { error: cursorError } = await supabase.rpc("holding_quote_cursor", {
-        p_scope: scope, p_after: nextCursor,
-      });
-      if (cursorError) throw cursorError;
+      const { error: cursorError } = await quoteDb("cursor_write", () =>
+        supabase.rpc("holding_quote_cursor", { p_scope: scope, p_after: nextCursor })
+      );
+      if (cursorError) throw new Error("Could not save the holding quote cursor");
     }
-    console.info("holding_quote_refresh", { processed, deferred, deferredChecks, refreshedCount, batched: domestic.size,
-      failures: failures.length, elapsed_ms: Math.round(performance.now() - started) });
-    const status = failures.length > 0 && refreshedCount === 0 && deferredChecks === 0 ? 500 : 200;
+    const { status, outcome } = refreshOutcome(failures.length, refreshedCount, deferredChecks);
+    const summary = { outcome, processed, deferred, deferredChecks, refreshedCount, updatedCount,
+      batched: domestic.size, failures: failures.length, elapsed_ms: Math.round(performance.now() - started) };
+    if (failures.length) console.warn("holding_quote_refresh", summary);
+    else console.info("holding_quote_refresh", summary);
 
     return new Response(
       JSON.stringify({
         ok: failures.length === 0,
+        outcome,
         processed_count: processed,
         more_pending: deferred,
         batched_symbols: domestic.size,
@@ -1027,6 +1007,13 @@ Deno.serve(async (req) => {
       } catch {
         console.warn("Could not release the holding quote refresh lease");
       }
+    }
+    // One event per invocation, including lease release. No request payloads or account IDs.
+    if (timings.mode === "refresh" || timings.mode === "read") {
+      console.info("quote_db_timing " + JSON.stringify({
+        mode: timings.mode, start_ms: enteredAt, total_ms: Math.round(performance.now() - started),
+        auth_ms: Math.round(timings.authMs), calls: dbSamples,
+      }));
     }
   }
 });

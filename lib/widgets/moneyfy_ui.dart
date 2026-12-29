@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 
 import 'package:moneyfy/widgets/app_refresh_indicator.dart';
+import 'package:moneyfy/ui_scaffold/app_insets.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
@@ -14,6 +15,8 @@ class MoneyfyPage extends StatelessWidget {
     this.trailing,
     this.onRefresh,
     this.scrollController,
+    this.hasFloatingNavInset = false,
+    this.bottomOverlayHeight = 0,
     required this.children,
   });
 
@@ -22,59 +25,61 @@ class MoneyfyPage extends StatelessWidget {
   final Widget? trailing;
   final Future<void> Function()? onRefresh;
   final ScrollController? scrollController;
+  final bool hasFloatingNavInset;
+  final double bottomOverlayHeight;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final horizontalPadding = context.contentHorizontalPadding;
     final canPop = Navigator.canPop(context);
     final scrollView = SingleChildScrollView(
       controller: scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(
-        horizontalPadding,
-        context.spacing.pageTop,
-        horizontalPadding,
-        context.spacing.pageBottomInset + bottomInset,
+      padding: AppInsets.pagePadding(
+        context,
+        hasFloatingNav: hasFloatingNavInset,
+        bottomAdditional: bottomOverlayHeight,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (canPop) ...[
-                IconButton(
-                  tooltip: '뒤로',
-                  icon: const Icon(Icons.arrow_back_ios_new_rounded),
-                  onPressed: () => Navigator.of(context).maybePop(),
-                ),
-                SizedBox(width: context.spacing.xs),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: context.typography.pageTitle),
-                    if (subtitle != null) ...[
-                      SizedBox(height: context.spacing.xs),
-                      Text(
-                        subtitle!,
-                        style: context.typography.body.copyWith(
-                          color: colorScheme.onSurfaceVariant,
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: context.cardPadding()),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (canPop) ...[
+                  IconButton(
+                    tooltip: '뒤로',
+                    icon: const Icon(Icons.arrow_back_ios_new_rounded),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  SizedBox(width: context.spacing.xs),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: context.typography.pageTitle),
+                      if (subtitle != null) ...[
+                        SizedBox(height: context.spacing.xs),
+                        Text(
+                          subtitle!,
+                          style: context.typography.body.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              ...?trailing == null
-                  ? null
-                  : [SizedBox(width: context.spacing.sm), trailing!],
-            ],
+                ...?trailing == null
+                    ? null
+                    : [SizedBox(width: context.spacing.sm), trailing!],
+              ],
+            ),
           ),
           SizedBox(height: context.spacing.sectionGap),
           ...children,
@@ -148,7 +153,7 @@ class MoneyfyCardHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
-    this.bottomSpacing = 16,
+    this.bottomSpacing = 8,
   });
 
   final String title;
@@ -174,7 +179,7 @@ class MoneyfyCardHeader extends StatelessWidget {
               children: [
                 Text(title, style: context.typography.sectionTitle),
                 if (subtitle != null) ...[
-                  SizedBox(height: context.spacing.xs / 2),
+                  SizedBox(height: context.spacing.xs),
                   Text(
                     subtitle!,
                     style: theme.textTheme.bodyMedium?.copyWith(
@@ -188,9 +193,9 @@ class MoneyfyCardHeader extends StatelessWidget {
           ...?trailing == null
               ? null
               : [
-                  SizedBox(width: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(width: context.spacing.xs),
                   Container(width: 1, height: 24, color: dividerColor),
-                  SizedBox(width: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(width: context.spacing.xs),
                   trailing!,
                 ],
         ],
@@ -207,7 +212,7 @@ class MoneyfySectionCard extends StatelessWidget {
     this.subtitle,
     this.trailing,
     this.padding,
-    this.headerBottomSpacing = 16,
+    this.headerBottomSpacing = 8,
     this.variant = MoneyfySurfaceCardVariant.base,
   });
 
@@ -252,8 +257,8 @@ class MoneyfyIconButtonSurface extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(context.radius.rPill),
       child: Ink(
-        width: context.spacing.xl + context.spacing.sm,
-        height: context.spacing.xl + context.spacing.sm,
+        width: 44.0,
+        height: 44.0,
         decoration: BoxDecoration(
           color: context.colors.neutralSurfaceBase,
           borderRadius: BorderRadius.circular(context.radius.rPill),

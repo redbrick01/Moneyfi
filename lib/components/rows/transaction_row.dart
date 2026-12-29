@@ -28,10 +28,10 @@ class TransactionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final badgeWidth = context.spacing.xxl + context.spacing.md;
+    const badgeWidth = 68.0;
     final trailingWidth = MediaQuery.sizeOf(context).width <= 430
-        ? context.spacing.xxxl
-        : context.spacing.xxxl + context.spacing.xl;
+        ? 96.0
+        : 128.0;
 
     return InkWell(
       onTap: onTap,
@@ -71,7 +71,7 @@ class TransactionRow extends StatelessWidget {
                       style: context.typography.cardTitle,
                     ),
                     if (showSubtitle && subtitle.trim().isNotEmpty) ...[
-                      SizedBox(height: context.spacing.xs / 2),
+                      SizedBox(height: context.spacing.xs),
                       Text(
                         subtitle,
                         maxLines: 1,
@@ -106,7 +106,7 @@ class TransactionRow extends StatelessWidget {
                       ),
                     ),
                     if ((metaText ?? '').trim().isNotEmpty) ...[
-                      SizedBox(height: context.spacing.xs / 2),
+                      SizedBox(height: context.spacing.xs),
                       Text(metaText!, style: context.typography.caption),
                     ],
                   ],

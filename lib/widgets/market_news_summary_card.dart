@@ -174,10 +174,10 @@ class _MarketNewsSummaryCardState extends State<MarketNewsSummaryCard> {
           ),
           if (summary?.updatedAt != null ||
               (summary?.model ?? '').trim().isNotEmpty) ...[
-            SizedBox(height: context.spacing.xs - context.spacing.xs / 4),
+            SizedBox(height: context.spacing.xs),
             Wrap(
               spacing: context.spacing.xs,
-              runSpacing: context.spacing.xs / 2,
+              runSpacing: context.spacing.xs,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (summary?.updatedAt != null)
@@ -197,12 +197,12 @@ class _MarketNewsSummaryCardState extends State<MarketNewsSummaryCard> {
               ],
             ),
           ],
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           if (summary == null)
             SizedBox(
               width: double.infinity,
               child: Text(
-                '시장 뉴스 요약을 불러오지 못했어요. 저장된 캐시가 없거나 외부 API가 일시적으로 응답하지 않습니다.',
+                '시장 뉴스 조회 실패',
                 textAlign: TextAlign.center,
                 style: context.typography.body.copyWith(
                   color: context.colors.neutralTextMuted,
@@ -213,8 +213,8 @@ class _MarketNewsSummaryCardState extends State<MarketNewsSummaryCard> {
             if (summary.marketSummary.trim().isNotEmpty) ...[
               AppInnerPanel(
                 padding: EdgeInsets.symmetric(
-                  horizontal: context.spacing.sm + context.spacing.xs / 4,
-                  vertical: context.spacing.md + context.spacing.xs / 4,
+                  horizontal: context.spacing.md,
+                  vertical: context.spacing.md,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

@@ -42,7 +42,7 @@ class AppSheetHandle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: context.spacing.xl + context.spacing.xs,
+      width: 40.0,
       height: 5,
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.outlineVariant,

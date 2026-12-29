@@ -26,32 +26,30 @@ class AppInnerPanel extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final resolvedPadding =
         padding ??
-        EdgeInsets.all(
-          dense
-              ? context.spacing.sm
-              : context.spacing.sm + context.spacing.xs / 4,
-        );
+        EdgeInsets.all(dense ? context.spacing.sm : context.spacing.md);
     final background = switch (tone) {
       AppInnerPanelTone.base => context.colors.neutralSurfaceBase,
       AppInnerPanelTone.raised => context.colors.neutralSurfaceRaised,
     };
     final borderRadius = BorderRadius.circular(context.radius.rMd);
 
-    return Container(
+    return SizedBox(
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: borderRadius,
-        border: showBorder
-            ? Border.all(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.42),
-                width: VisualSpec.surface.borderWidth,
-              )
-            : null,
-      ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: Padding(padding: resolvedPadding, child: child),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: borderRadius,
+          border: showBorder
+              ? Border.all(
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.42),
+                  width: VisualSpec.surface.borderWidth,
+                )
+              : null,
+        ),
+        child: ClipRRect(
+          borderRadius: borderRadius,
+          child: Padding(padding: resolvedPadding, child: child),
+        ),
       ),
     );
   }

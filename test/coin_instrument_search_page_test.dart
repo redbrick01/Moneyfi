@@ -91,7 +91,7 @@ void main() {
         final searchField = find.byType(MarketSearchField<MarketSearchResult>);
         expect(searchField.hitTestable(), findsOneWidget);
         expect(find.text('등록된 현금 계좌가 없어요'), findsOneWidget);
-        expect(find.text('+ 버튼을 눌러 현금 계좌를 추가하세요.'), findsOneWidget);
+        expect(find.text('+ 버튼을 눌러 현금 계좌를 추가하세요.'), findsNothing);
         expect(find.text('현금 계좌 추가'), findsNothing);
         final addCashAccount = find.byTooltip('현금 계좌 추가');
         await tester.ensureVisible(addCashAccount);
@@ -157,7 +157,7 @@ void main() {
         expect(searchField.hitTestable(), findsOneWidget);
         expect(find.text('종목 검색'), findsOneWidget);
         expect(find.text('등록된 보유 종목이 없어요'), findsOneWidget);
-        expect(find.text('종목을 검색하고 매수하세요.'), findsOneWidget);
+        expect(find.text('종목을 검색하고 매수하세요.'), findsNothing);
         expect(find.text('종목 매수'), findsNothing);
         expect(find.text('현금 계좌'), findsOneWidget);
         final search = tester.widget<MarketSearchField<MarketSearchResult>>(

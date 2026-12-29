@@ -35,27 +35,42 @@ class AnalysisPage extends StatefulWidget {
   State<AnalysisPage> createState() => _AnalysisPageState();
 }
 
+enum _AnalysisView { personal, research }
+
 class _AnalysisPageState extends State<AnalysisPage> {
+  _AnalysisView _view = _AnalysisView.personal;
+  final _calendarKey = GlobalKey();
   late Future<List<DailyPortfolioSnapshot>> _history;
   late Future<(List<DailyPortfolioSnapshot>, Set<String>)> _calendar;
-  late Future<List<CompanyNewsSummaryItem>> _companyNews;
-  late Future<MarketNewsSummary?> _marketNews;
+  Future<List<CompanyNewsSummaryItem>>? _companyNews;
+  Future<MarketNewsSummary?>? _marketNews;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadPersonal();
   }
 
   @override
   void didUpdateWidget(AnalysisPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.dataRefreshTick != oldWidget.dataRefreshTick) _load();
+    if (widget.dataRefreshTick != oldWidget.dataRefreshTick) {
+      _loadPersonal();
+      if (_view == _AnalysisView.research) {
+        _loadResearch();
+      } else {
+        _marketNews = null;
+        _companyNews = null;
+      }
+    }
   }
 
-  void _load({bool refresh = false}) {
+  void _loadPersonal() {
     _history = AppDatabase.instance.fetchAllPortfolioSnapshots();
     _calendar = (_history, AppDatabase.instance.fetchTransactionDates()).wait;
+  }
+
+  void _loadResearch({bool refresh = false}) {
     _companyNews = CompanyNewsSummaryService.instance.fetchUserSummaries(
       forceRefresh: refresh,
     );
@@ -63,10 +78,20 @@ class _AnalysisPageState extends State<AnalysisPage> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _load(refresh: true));
-    // Each card presents its own error state.
+    final personal = _view == _AnalysisView.personal;
+    setState(() {
+      if (personal) {
+        _loadPersonal();
+      } else {
+        _loadResearch(refresh: true);
+      }
+    });
+    // The visible cards render their own errors and retry actions.
+    final futures = personal
+        ? [_history, _calendar]
+        : [_companyNews!, _marketNews!];
     await Future.wait<void>(
-      [_history, _calendar, _companyNews, _marketNews].map(
+      futures.map(
         (future) =>
             future.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
       ),
@@ -88,126 +113,190 @@ class _AnalysisPageState extends State<AnalysisPage> {
   @override
   Widget build(BuildContext context) {
     final gap = SizedBox(height: context.spacing.sectionGap);
-    final smallGap = SizedBox(height: context.spacing.sm);
     return MoneyfyPage(
       title: '분석',
+      hasFloatingNavInset: true,
       scrollController: widget.scrollController,
       onRefresh: _refresh,
       children: [
-        FutureBuilder<List<DailyPortfolioSnapshot>>(
-          future: _history,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return const SectionCard(
-                title: '총자산 변화',
-                child: Text('자산 기록을 불러오지 못했어요. 아래로 당겨 다시 시도해 주세요.'),
-              );
-            }
-            if (!snapshot.hasData) {
-              return const SectionCard(
-                title: '총자산 변화',
-                child: LinearProgressIndicator(),
-              );
-            }
-            return TotalAssetHistoryCard(
-              interactiveRange: true,
-              snapshots: snapshot.requireData,
-              loadItems: fetchVisibleSnapshotSummaryItemsByDates,
-            );
-          },
-        ),
-        gap,
-        Text('내 투자 분석', style: context.typography.sectionTitle),
-        smallGap,
-        SectionCard(
-          title: '성과·수입',
-          child: Column(
-            children: [
-              _link(
-                '투자성과 분석',
-                const Icon(Icons.query_stats_rounded),
-                context.openInvestmentPerformance,
-              ),
-              _link(
-                '배당/이자 분석',
-                const Icon(Icons.payments_rounded),
-                context.openDividendInterest,
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<_AnalysisView>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: _AnalysisView.personal, label: Text('내 투자')),
+              ButtonSegment(
+                value: _AnalysisView.research,
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('시장 리서치'),
+                ),
               ),
             ],
-          ),
-        ),
-        smallGap,
-        SectionCard(
-          title: '자산 구성·위험',
-          child: Column(
-            children: [
-              _link(
-                '포트폴리오 진단',
-                const Icon(Icons.insights_rounded),
-                context.openPortfolioDiagnosis,
-              ),
-              _link(
-                '자산 추이·통계',
-                const Icon(Icons.insert_chart_outlined_rounded),
-                context.openStatistics,
-              ),
-            ],
-          ),
-        ),
-        if (showInvestmentReviewEntryPoints) ...[
-          smallGap,
-          SectionCard(
-            title: '투자 기록',
-            child: _link(
-              '투자 회고',
-              const Icon(Icons.rate_review_rounded),
-              () => _open(const InvestmentReviewPage()),
+            selected: {_view},
+            onSelectionChanged: (selection) {
+              setState(() {
+                _view = selection.single;
+                if (_view == _AnalysisView.research && _marketNews == null) {
+                  _loadResearch();
+                }
+              });
+            },
+            style: SegmentedButton.styleFrom(
+              minimumSize: Size(0, VisualSpec.icon.minTapTarget),
+              selectedBackgroundColor: context.colors.primary,
+              selectedForegroundColor: Theme.of(context).colorScheme.onPrimary,
+              side: BorderSide(color: context.colors.neutralOutline),
+              textStyle: context.typography.cardTitle,
+              padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
             ),
           ),
-        ],
-        smallGap,
-        SectionCard(
-          title: '리서치·채팅',
+        ),
+        SizedBox(height: context.spacing.sectionGap),
+        Visibility(
+          visible: _view == _AnalysisView.personal,
+          maintainState: true,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _link(
-                '기업 리서치',
-                const Icon(Icons.manage_search_rounded),
-                context.openEquityResearch,
+              FutureBuilder<List<DailyPortfolioSnapshot>>(
+                future: _history,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return const SectionCard(
+                      title: '총자산 변화',
+                      child: Text('자산 기록 조회 실패 · 당겨서 새로고침'),
+                    );
+                  }
+                  if (!snapshot.hasData) {
+                    return const SectionCard(
+                      title: '총자산 변화',
+                      child: LinearProgressIndicator(),
+                    );
+                  }
+                  return TotalAssetHistoryCard(
+                    interactiveRange: true,
+                    snapshots: snapshot.requireData,
+                    loadItems: fetchVisibleSnapshotSummaryItemsByDates,
+                  );
+                },
               ),
-              _link(
-                'Reddit 요약',
-                const ImageIcon(AssetImage('assets/reddit_snoo.png')),
-                context.openRedditPostSummaries,
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () {
+                    final target = _calendarKey.currentContext;
+                    if (target != null) {
+                      Scrollable.ensureVisible(
+                        target,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : context.motion.fast,
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  label: const Text('날짜별 기록'),
+                ),
               ),
-              _link(
-                'RAG채팅',
-                const Icon(Icons.chat_bubble_outline),
-                () => _open(const RedditChatPage()),
+              gap,
+              SectionCard(
+                title: '성과·수입',
+                child: Column(
+                  children: [
+                    _link(
+                      '투자성과 분석',
+                      const Icon(Icons.query_stats_rounded),
+                      context.openInvestmentPerformance,
+                    ),
+                    _link(
+                      '배당/이자 분석',
+                      const Icon(Icons.payments_rounded),
+                      context.openDividendInterest,
+                    ),
+                  ],
+                ),
+              ),
+              gap,
+              SectionCard(
+                title: '자산 구성·위험',
+                child: Column(
+                  children: [
+                    _link(
+                      '포트폴리오 진단',
+                      const Icon(Icons.insights_rounded),
+                      context.openPortfolioDiagnosis,
+                    ),
+                    _link(
+                      '자산 추이·통계',
+                      const Icon(Icons.insert_chart_outlined_rounded),
+                      context.openStatistics,
+                    ),
+                  ],
+                ),
+              ),
+              if (showInvestmentReviewEntryPoints) ...[
+                gap,
+                SectionCard(
+                  title: '투자 기록',
+                  child: _link(
+                    '투자 회고',
+                    const Icon(Icons.rate_review_rounded),
+                    () => _open(const InvestmentReviewPage()),
+                  ),
+                ),
+              ],
+              gap,
+              FutureBuilder<(List<DailyPortfolioSnapshot>, Set<String>)>(
+                key: _calendarKey,
+                future: _calendar,
+                builder: (context, snapshot) {
+                  if (!snapshot.hasData && !snapshot.hasError) {
+                    return const SectionCard(
+                      title: '스냅샷 캘린더',
+                      child: LinearProgressIndicator(),
+                    );
+                  }
+                  return SnapshotCalendarSection(
+                    snapshots: snapshot.data?.$1 ?? const [],
+                    transactionDates: snapshot.data?.$2 ?? const {},
+                    sectionError: snapshot.error,
+                    onRetry: _refresh,
+                  );
+                },
               ),
             ],
           ),
         ),
-        gap,
-        AnalysisNewsCards(marketNews: _marketNews, companyNews: _companyNews),
-        gap,
-        FutureBuilder<(List<DailyPortfolioSnapshot>, Set<String>)>(
-          future: _calendar,
-          builder: (context, snapshot) {
-            if (!snapshot.hasData && !snapshot.hasError) {
-              return const SectionCard(
-                title: '스냅샷 캘린더',
-                child: LinearProgressIndicator(),
-              );
-            }
-            return SnapshotCalendarSection(
-              snapshots: snapshot.data?.$1 ?? const [],
-              transactionDates: snapshot.data?.$2 ?? const {},
-              sectionError: snapshot.error,
-              onRetry: _refresh,
-            );
-          },
-        ),
+        if (_view == _AnalysisView.research) ...[
+          SectionCard(
+            child: Column(
+              children: [
+                _link(
+                  '기업 리서치',
+                  const Icon(Icons.manage_search_rounded),
+                  context.openEquityResearch,
+                ),
+                _link(
+                  'Reddit 요약',
+                  const ImageIcon(AssetImage('assets/reddit_snoo.png')),
+                  context.openRedditPostSummaries,
+                ),
+                _link(
+                  '리서치 채팅',
+                  const Icon(Icons.chat_bubble_outline),
+                  () => _open(const RedditChatPage()),
+                ),
+              ],
+            ),
+          ),
+          gap,
+          AnalysisNewsCards(
+            marketNews: _marketNews!,
+            companyNews: _companyNews!,
+          ),
+          gap,
+        ],
       ],
     );
   }
@@ -243,7 +332,7 @@ class SnapshotCalendarCard extends StatelessWidget {
     return MoneyfySectionCard(
       title: '스냅샷 참고 캘린더',
       subtitle: '기록 기반 참고 지표 · ${focusedMonth.year}년 ${focusedMonth.month}월',
-      headerBottomSpacing: 18,
+      headerBottomSpacing: 8,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -298,8 +387,8 @@ class SnapshotCalendarCard extends StatelessWidget {
               itemCount: totalCells + trailingEmpty,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 7,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 6,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
                 childAspectRatio: 0.92,
               ),
               itemBuilder: (context, index) {
@@ -319,12 +408,12 @@ class SnapshotCalendarCard extends StatelessWidget {
                 final hasTransaction = transactionDates.contains(dateKey);
                 final isPivotDay = MonthlyPivot.current.matches(date);
                 final dayColor = isPivotDay
-                    ? VisualSpec.brand.brandRed
+                    ? Theme.of(context).colorScheme.error
                     : hasSnapshot
                     ? context.colors.primary
                     : context.colors.neutralTextMuted;
                 final borderColor = isPivotDay
-                    ? VisualSpec.brand.brandRed.withValues(alpha: 0.34)
+                    ? Theme.of(context).colorScheme.error.withValues(alpha: 0.34)
                     : hasSnapshot
                     ? context.colors.primary
                     : context.colors.neutralOutline;
@@ -359,9 +448,7 @@ class SnapshotCalendarCard extends StatelessWidget {
                                 : AppFontWeights.semibold,
                           ),
                         ),
-                        SizedBox(
-                          height: context.spacing.xs - context.spacing.xs / 4,
-                        ),
+                        SizedBox(height: context.spacing.xs),
                         Container(
                           width: 6,
                           height: 6,
@@ -496,11 +583,18 @@ fetchVisibleSnapshotSummaryItemsByDates(List<String> snapshotDates) async {
     );
   }
 
-  return (await AppDatabase.instance.fetchPortfolioSnapshotItemsByDates(
-        snapshotDates,
-      ))
-      .where((item) => isVisibleSnapshotAsset(item.assetId, item.assetTitle))
-      .toList(growable: false);
+  // Keep both date and snapshot ID queries under SQLite's variable limit.
+  final dates = snapshotDates.toSet().toList()..sort();
+  final result = <DailyPortfolioSnapshotItem>[];
+  const batchSize = 500;
+  for (var offset = 0; offset < dates.length; offset += batchSize) {
+    final rows = await AppDatabase.instance.fetchPortfolioSnapshotItemsByDates(
+      dates.skip(offset).take(batchSize).toList(),
+    );
+    result.addAll(rows.where((row) =>
+        isVisibleSnapshotAsset(row.assetId, row.assetTitle)));
+  }
+  return result;
 }
 
 String _normalizeVisibleSnapshotAssetTitle(String value) {
@@ -569,12 +663,12 @@ class _MonthlyClosingAssetsCardState extends State<MonthlyClosingAssetsCard> {
         children: [
           Text('월별 최종 자산', style: theme.textTheme.titleLarge),
           if (widget.items.isEmpty) ...[
-            SizedBox(height: context.spacing.md + context.spacing.xs / 4),
+            SizedBox(height: context.spacing.xs),
             Container(
               width: double.infinity,
               constraints: const BoxConstraints(minHeight: 140),
               padding: EdgeInsets.symmetric(
-                horizontal: context.spacing.md + context.spacing.xs / 2,
+                horizontal: context.spacing.md,
                 vertical: context.spacing.lg,
               ),
               decoration: BoxDecoration(
@@ -593,13 +687,13 @@ class _MonthlyClosingAssetsCardState extends State<MonthlyClosingAssetsCard> {
               ),
             ),
           ] else ...[
-            SizedBox(height: context.spacing.md + context.spacing.xs / 4),
+            SizedBox(height: context.spacing.xs),
             for (final item in fixedItems) ...[
               _MonthlyClosingAssetRow(item: item),
               if (item != fixedItems.last) ...[
-                SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
+                SizedBox(height: context.spacing.xs),
                 Divider(color: dividerColor, height: 1),
-                SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
+                SizedBox(height: context.spacing.xs),
               ],
             ],
             if (canExpand) ...[
@@ -610,32 +704,22 @@ class _MonthlyClosingAssetsCardState extends State<MonthlyClosingAssetsCard> {
                 child: _expanded
                     ? Column(
                         children: [
-                          SizedBox(
-                            height: context.spacing.sm + context.spacing.xs / 4,
-                          ),
+                          SizedBox(height: context.spacing.xs),
                           Divider(color: dividerColor, height: 1),
-                          SizedBox(
-                            height: context.spacing.sm + context.spacing.xs / 4,
-                          ),
+                          SizedBox(height: context.spacing.xs),
                           for (final item in expandedItems) ...[
                             _MonthlyClosingAssetRow(item: item),
                             if (item != expandedItems.last) ...[
-                              SizedBox(
-                                height:
-                                    context.spacing.sm + context.spacing.xs / 4,
-                              ),
+                              SizedBox(height: context.spacing.xs),
                               Divider(color: dividerColor, height: 1),
-                              SizedBox(
-                                height:
-                                    context.spacing.sm + context.spacing.xs / 4,
-                              ),
+                              SizedBox(height: context.spacing.xs),
                             ],
                           ],
                         ],
                       )
                     : const SizedBox.shrink(),
               ),
-              SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+              SizedBox(height: context.spacing.xs),
               Center(
                 child: IconButton(
                   onPressed: () => setState(() => _expanded = !_expanded),
@@ -673,7 +757,7 @@ class _MonthlyClosingAssetRow extends StatelessWidget {
         );
       },
       child: Padding(
-        padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+        padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
         child: Row(
           children: [
             Expanded(
@@ -698,7 +782,7 @@ class _MonthlyClosingAssetRow extends StatelessWidget {
                     fontWeight: AppFontWeights.semibold,
                   ),
                 ),
-                SizedBox(height: context.spacing.xs / 2),
+                SizedBox(height: context.spacing.xs),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

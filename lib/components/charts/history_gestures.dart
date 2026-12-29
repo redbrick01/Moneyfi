@@ -3,12 +3,15 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
+import 'package:moneyfy/design_system/spec.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The range strip also supports devices without a pinch gesture.
 class HistoryGestures extends StatefulWidget {
   const HistoryGestures({
     super.key,
     required this.label,
+    required this.hasPoints,
     required this.onZoom,
     required this.onPan,
     required this.onReset,
@@ -16,6 +19,7 @@ class HistoryGestures extends StatefulWidget {
   });
 
   final String label;
+  final bool hasPoints;
   final ValueChanged<double> onZoom;
   final ValueChanged<double> onPan;
   final VoidCallback onReset;
@@ -30,6 +34,48 @@ class _HistoryGesturesState extends State<HistoryGestures> {
   double _trackpadScale = 1;
   bool _pinching = false;
 
+  static const _hintKey = 'history.zoomHintSeen';
+  bool _checkedHint = false;
+  bool _showHint = false;
+  bool _active = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _active = TickerMode.valuesOf(context).enabled;
+    if (!_active) _showHint = false;
+    _checkHint();
+  }
+
+  @override
+  void didUpdateWidget(HistoryGestures oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _checkHint();
+  }
+
+  Future<void> _checkHint() async {
+    if (_checkedHint || !_active || !widget.hasPoints) return;
+    _checkedHint = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      if (!_active || !widget.hasPoints) {
+        _checkedHint = false;
+        return;
+      }
+      if (prefs.getBool(_hintKey) == true) return;
+      setState(() => _showHint = true);
+      await prefs.setBool(_hintKey, true);
+    } catch (_) {
+      // A preference store failure must not block chart interaction.
+    }
+  }
+
+  void _zoom(double factor) {
+    if (_showHint) setState(() => _showHint = false);
+    widget.onZoom(factor);
+  }
+
   void _move(PointerMoveEvent event) {
     if (!_touches.containsKey(event.pointer)) return;
     final old = _touches[event.pointer]!;
@@ -40,7 +86,7 @@ class _HistoryGesturesState extends State<HistoryGestures> {
         .value;
     final before = (other - old).distance;
     final after = (other - event.position).distance;
-    if (before > 4 && after > 4) widget.onZoom(after / before);
+    if (before > 4 && after > 4) _zoom(after / before);
   }
 
   void _end(PointerEvent event) {
@@ -60,8 +106,8 @@ class _HistoryGesturesState extends State<HistoryGestures> {
             Semantics(
               label: '차트 기간 ${widget.label}',
               hint: '두 번 탭하면 최근 3개월로 돌아갑니다',
-              onIncrease: () => widget.onZoom(0.5),
-              onDecrease: () => widget.onZoom(2),
+              onIncrease: () => _zoom(0.5),
+              onDecrease: () => _zoom(2),
               onTap: widget.onReset,
               excludeSemantics: true,
               child: MouseRegion(
@@ -71,7 +117,7 @@ class _HistoryGesturesState extends State<HistoryGestures> {
                   behavior: HitTestBehavior.opaque,
                   onDoubleTap: widget.onReset,
                   onHorizontalDragUpdate: (details) =>
-                      widget.onZoom(math.exp(5 * details.delta.dx / width)),
+                      _zoom(math.exp(5 * details.delta.dx / width)),
                   child: Padding(
                     padding: EdgeInsets.symmetric(vertical: spacing.sm),
                     child: Row(
@@ -83,16 +129,18 @@ class _HistoryGesturesState extends State<HistoryGestures> {
                         ),
                         SizedBox(width: spacing.xs),
                         Text(widget.label, style: context.typography.meta),
-                        SizedBox(width: spacing.sm),
-                        Expanded(
-                          child: Text(
-                            '좌우로 밀어 확대·축소',
-                            textAlign: TextAlign.end,
-                            style: context.typography.caption.copyWith(
-                              color: context.colors.neutralTextMuted,
+                        if (_showHint && widget.hasPoints) ...[
+                          SizedBox(width: spacing.sm),
+                          Expanded(
+                            child: Text(
+                              '좌우로 밀어 확대·축소',
+                              textAlign: TextAlign.end,
+                              style: context.typography.caption.copyWith(
+                                color: context.colors.neutralTextMuted,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -114,7 +162,7 @@ class _HistoryGesturesState extends State<HistoryGestures> {
               onPointerPanZoomStart: (_) => _trackpadScale = 1,
               onPointerPanZoomUpdate: (event) {
                 if (event.scale > 0 && event.scale != _trackpadScale) {
-                  widget.onZoom(event.scale / _trackpadScale);
+                  _zoom(event.scale / _trackpadScale);
                   _trackpadScale = event.scale;
                 }
               },
@@ -129,7 +177,9 @@ class _HistoryGesturesState extends State<HistoryGestures> {
                   }
                 },
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: spacing.xxxl * 2),
+                  constraints: BoxConstraints(
+                    minHeight: VisualSpec.chart.minPlotHeight,
+                  ),
                   child: widget.child,
                 ),
               ),

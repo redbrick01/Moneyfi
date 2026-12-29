@@ -111,3 +111,14 @@ Deno.test("missing close leaves captured rows intact", async () => {
   );
   assert.deepEqual(job.original, baseline);
 });
+
+Deno.test("a legacy identity rate cannot price a USD buy", async () => {
+  await assert.rejects(
+    rebuildBuySnapshot({
+      ...job,
+      original: { ...job.original, exchange_rate: 1 },
+      legs: [{ ...buy, currency_code: "USD" }],
+    }, async () => 10),
+    /Missing historical exchange rate/,
+  );
+});

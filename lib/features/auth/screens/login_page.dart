@@ -10,6 +10,7 @@ import 'package:moneyfy/components/states/inline_error.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/features/auth/services/app_data_lifecycle_service.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
+import 'package:moneyfy/features/auth/widgets/password_field.dart';
 import 'package:moneyfy/features/analysis/services/company_news_summary_service.dart';
 import 'package:moneyfy/features/analysis/services/market_news_summary_service.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
@@ -153,10 +154,11 @@ class _LoginPageState extends State<LoginPage> {
       _snapshotState = SyncStepState.pending;
     });
 
-    final failure = await SyncService.instance.pullRemoteCoreDataWithDiagnostics(
-      reason: 'login_refresh_core',
-      allowSafeAccountSwitch: true,
-    );
+    final failure = await SyncService.instance
+        .pullRemoteCoreDataWithDiagnostics(
+          reason: 'login_refresh_core',
+          allowSafeAccountSwitch: true,
+        );
     if (!mounted) return false;
     if (failure != null) {
       setState(() {
@@ -169,8 +171,8 @@ class _LoginPageState extends State<LoginPage> {
           _needsAccountReview = true;
           _syncErrorMessage = '로그인됐어요. 이 기기의 데이터를 확인해 주세요.';
           _syncErrorDetail = failure == CorePullFailure.previous
-              ? '이전 계정에 아직 저장하지 않은 변경사항이 있어요. My에서 이전 계정으로 다시 로그인해 먼저 동기화해 주세요.'
-              : 'My에서 ‘코어 데이터 가져오기’를 누르면 기존 데이터 처리 방법을 확인할 수 있어요.';
+              ? '이전 계정에 아직 저장하지 않은 변경사항이 있어요. 내 정보에서 이전 계정으로 다시 로그인해 먼저 동기화해 주세요.'
+              : '내 정보에서 ‘이 기기와 동기화’를 눌러 기존 데이터 처리 방법을 확인하세요.';
           _syncRetryMessage = null;
         }
       });
@@ -255,7 +257,7 @@ class _LoginPageState extends State<LoginPage> {
   void _closeSyncOverlay() {
     if (_needsAccountReview) {
       AppDataLifecycleService.beginReplacement(
-        message: 'My에서 계정 데이터를 확인해 주세요.',
+        message: '내 정보에서 계정 데이터를 확인해 주세요.',
       );
       final router = GoRouter.maybeOf(context);
       if (router != null) {
@@ -282,7 +284,10 @@ class _LoginPageState extends State<LoginPage> {
         _showSyncOverlay = false;
         _isSubmitting = false;
       });
-      AppSnackBar.showInfo(context, '앱으로 이동합니다. 실패한 데이터는 My에서 다시 동기화할 수 있어요.');
+      AppSnackBar.showInfo(
+        context,
+        '앱으로 이동합니다. 실패한 데이터는 내 정보에서 다시 동기화할 수 있어요.',
+      );
       Navigator.of(context).pop();
       return;
     }
@@ -335,7 +340,7 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   String get _syncOverlayCloseLabel => _needsAccountReview
-      ? 'My에서 확인'
+      ? '내 정보에서 확인'
       : _canContinueAfterSyncFailure
       ? '앱으로 이동'
       : '닫기';
@@ -350,9 +355,13 @@ class _LoginPageState extends State<LoginPage> {
       children: [
         Scaffold(
           resizeToAvoidBottomInset: false,
-          appBar: AppBar(title: const Text('로그인')),
+          appBar: AppBar(
+            titleSpacing: horizontal + context.cardPadding(),
+            title: const Text('로그인'),
+          ),
           body: SafeArea(
             child: GestureDetector(
+              excludeFromSemantics: true,
               behavior: HitTestBehavior.translucent,
               onTap: () => FocusScope.of(context).unfocus(),
               child: SingleChildScrollView(
@@ -362,45 +371,44 @@ class _LoginPageState extends State<LoginPage> {
                   horizontal,
                   context.spacing.md,
                   horizontal,
-                  context.spacing.xl + bottomInset,
+                  context.spacing.sectionGap + bottomInset,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(height: context.spacing.sm),
-                    SectionCard(
-                      child: Column(
-                        children: [
-                          if ((_errorMessage ?? '').trim().isNotEmpty) ...[
-                            InlineError(message: _errorMessage!),
+                    AutofillGroup(
+                      child: SectionCard(
+                        child: Column(
+                          children: [
+                            if ((_errorMessage ?? '').trim().isNotEmpty) ...[
+                              InlineError(message: _errorMessage!),
+                              SizedBox(height: context.spacing.sm),
+                            ],
+                            TextField(
+                              controller: _emailController,
+                              autofillHints: const [
+                                AutofillHints.username,
+                                AutofillHints.email,
+                              ],
+                              keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
+                              autocorrect: false,
+                              decoration: const InputDecoration(
+                                labelText: '이메일',
+                                hintText: 'name@example.com',
+                              ),
+                            ),
                             SizedBox(height: context.spacing.sm),
+                            PasswordField(
+                              controller: _passwordController,
+                              onSubmitted: (_) =>
+                                  _isSubmitting ? null : _handleLogin(),
+                            ),
                           ],
-                          TextField(
-                            controller: _emailController,
-                            keyboardType: TextInputType.emailAddress,
-                            textInputAction: TextInputAction.next,
-                            autocorrect: false,
-                            decoration: const InputDecoration(
-                              labelText: '이메일',
-                              hintText: 'name@example.com',
-                            ),
-                          ),
-                          SizedBox(height: context.spacing.sm),
-                          TextField(
-                            controller: _passwordController,
-                            obscureText: true,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: (_) =>
-                                _isSubmitting ? null : _handleLogin(),
-                            decoration: const InputDecoration(
-                              labelText: '비밀번호',
-                              hintText: '비밀번호를 입력하세요',
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                    SizedBox(height: context.spacing.md),
+                    SizedBox(height: context.spacing.sectionGap),
                     AppPrimaryButton(
                       label: '로그인',
                       onPressed: _isSubmitting
@@ -495,20 +503,20 @@ LoginSyncFailureCopy _loginSyncFailureCopy(_LoginSyncFailureStage stage) {
       message: '코어 데이터를 가져오지 못했어요.',
       detail:
           '자산, 보유, 거래 내역을 불러와야 앱을 안전하게 시작할 수 있어요. 인터넷 연결과 로그인 상태를 확인한 뒤 다시 시도해 주세요.',
-      retryMessage: '연결이 회복됐거나 잠시 기다렸다면 코어 데이터 가져오기를 다시 시도하세요.',
+      retryMessage: '연결 상태를 확인한 뒤 다시 시도하세요.',
       stepMeta: '앱 시작에 필요한 핵심 데이터가 아직 적용되지 않았어요.',
     ),
     _LoginSyncFailureStage.news => const LoginSyncFailureCopy(
       message: '뉴스 데이터를 준비하지 못했어요.',
       detail:
-          '자산과 거래 데이터는 적용됐어요. 뉴스 요약은 일부 비어 있거나 캐시/기본 안내로 표시될 수 있고, 앱 진입 후 My에서 다시 동기화할 수 있어요.',
+          '자산과 거래 데이터는 적용됐어요. 뉴스 요약은 일부 비어 있거나 캐시/기본 안내로 표시될 수 있고, 앱 진입 후 내 정보에서 다시 동기화할 수 있어요.',
       retryMessage: '뉴스 요약이 꼭 필요하면 재시도하고, 아니면 앱으로 이동해도 됩니다.',
       stepMeta: '시장/종목 뉴스 요약은 나중에 다시 받을 수 있어요.',
     ),
     _LoginSyncFailureStage.snapshots => const LoginSyncFailureCopy(
       message: '스냅샷 데이터를 가져오지 못했어요.',
       detail:
-          '자산과 뉴스 단계는 끝났어요. 분석 차트나 과거 성과 일부가 최신이 아닐 수 있으니 앱 진입 후 My에서 다시 동기화해 주세요.',
+          '자산과 뉴스 단계는 끝났어요. 분석 차트나 과거 성과 일부가 최신이 아닐 수 있으니 앱 진입 후 내 정보에서 다시 동기화해 주세요.',
       retryMessage: '분석 화면의 최신 스냅샷이 필요하면 재시도하고, 아니면 앱으로 이동해도 됩니다.',
       stepMeta: '분석 차트용 스냅샷은 나중에 다시 받을 수 있어요.',
     ),

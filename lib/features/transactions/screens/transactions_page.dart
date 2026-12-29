@@ -1,16 +1,14 @@
 import 'package:moneyfy/utils/monthly_pivot.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
 
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/icons/app_icon.dart';
-import 'package:moneyfy/components/panels/app_detail_section.dart';
+import 'package:moneyfy/components/separators/app_divider.dart';
 import 'package:moneyfy/components/panels/app_sheet_surface.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
 import 'package:moneyfy/features/portfolio/widgets/holding_move_return_dialog.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/components/states/empty_state.dart';
-import 'package:moneyfy/components/states/inline_error.dart';
 import 'package:moneyfy/components/states/retry_row.dart';
 import 'package:moneyfy/components/states/skeletons.dart';
 import 'package:moneyfy/db/app_database.dart';
@@ -46,13 +44,10 @@ class TransactionsPage extends StatefulWidget {
 class _TransactionsPageState extends State<TransactionsPage> {
   static const int _defaultVisiblePeriodCount = 1;
   static const int _defaultLoadMorePeriodCount = 1;
-  static const String _kSlidableGroupTag = 'transactions_page_slidable_group';
   late Future<_TransactionsPageData> _pageFuture;
   late final TextEditingController _searchController;
   late int _visiblePeriodLimit;
-  _TransactionPeriodFilter _selectedPeriod = _TransactionPeriodFilter.all;
-  _TransactionCategoryFilter _selectedCategory = _TransactionCategoryFilter.all;
-  _TransactionQuickFilter _selectedQuickFilter = _TransactionQuickFilter.all;
+  _TransactionFilters _filters = _TransactionFilters();
 
   @override
   void initState() {
@@ -108,6 +103,8 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
         final account = _TransactionAccountOption(
           assetId: assetId,
+          assetClientId: asset.clientId,
+          symbol: holding.symbol,
           holdingId: holdingId,
           holdingClientId: holding.clientId,
           title: holding.name,
@@ -257,15 +254,14 @@ class _TransactionsPageState extends State<TransactionsPage> {
     }
     setState(() {
       _resetVisiblePeriodLimit();
-      _selectedPeriod = _TransactionPeriodFilter.all;
-      _selectedCategory = _TransactionCategoryFilter.all;
-      _selectedQuickFilter = _TransactionQuickFilter.all;
+      _filters = _TransactionFilters();
     });
   }
 
-  Future<void> _openFilterSheet() async {
-    final result = await showModalBottomSheet<_TransactionFilterDraft>(
+  Future<void> _openFilterSheet(_FilterOptions options) async {
+    final result = await showModalBottomSheet<_TransactionFilters>(
       context: context,
+      showDragHandle: false,
       isScrollControlled: true,
       backgroundColor: Theme.of(
         context,
@@ -273,28 +269,21 @@ class _TransactionsPageState extends State<TransactionsPage> {
       barrierColor: Theme.of(context).colorScheme.scrim.withValues(
         alpha: VisualSpec.surface.modalBarrierAlpha,
       ),
-      builder: (context) => _TransactionFilterSheet(
-        initialPeriod: _selectedPeriod,
-        initialCategory: _selectedCategory,
-      ),
+      builder: (context) =>
+          _TransactionFilterSheet(initial: _filters, options: options),
     );
     if (result == null || !mounted) return;
 
     setState(() {
       _resetVisiblePeriodLimit();
-      _selectedPeriod = result.period;
-      _selectedCategory = result.category;
-      _selectedQuickFilter = _TransactionQuickFilter.fromCategory(
-        result.category,
-      );
+      _filters = result;
     });
   }
 
-  void _selectQuickFilter(_TransactionQuickFilter filter) {
+  void _selectQuickFilter(_TransactionCategoryFilter filter) {
     setState(() {
       _resetVisiblePeriodLimit();
-      _selectedQuickFilter = filter;
-      _selectedCategory = filter.category;
+      _filters.toggleCategory(filter);
     });
   }
 
@@ -366,65 +355,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _deleteTransaction(_TransactionEntry entry) async {
-    final item = entry.transaction;
-    if (item.id == null && item.ledgerEventId == null) return;
-    final confirmed = await _confirmDelete(
-      title: '거래 내역 삭제',
-      message: '${item.date} ${item.type} 내역을 삭제하시겠습니까?',
-    );
-    if (confirmed != true) return;
-
-    try {
-      await AppDatabase.instance.deleteLedgerTransactionItem(item);
-    } on StateError catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
-      }
-      return;
-    }
-    if (SyncService.instance.canSync) {
-      await SyncService.instance.syncNow(reason: 'transactions_page_delete');
-    }
-    if (!mounted) return;
-    setState(() {
-      _resetVisiblePeriodLimit();
-      _pageFuture = _loadPageData();
-    });
-  }
-
-  Future<bool?> _confirmDelete({
-    required String title,
-    required String message,
-  }) {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('취소'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              '삭제',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<_TransactionsPageData>(
       future: _pageFuture,
       builder: (context, snapshot) {
-        final data = snapshot.data ?? const _TransactionsPageData.empty();
+        final data = snapshot.data ?? _TransactionsPageData.empty();
         final matchingEntries = _matchingEntries(data.entries);
         final shownPeriodKeys = matchingEntries
             .map((entry) => entry.statementPeriodKey)
@@ -443,6 +379,8 @@ class _TransactionsPageState extends State<TransactionsPage> {
           title: '거래',
           subtitle: data.entries.isEmpty
               ? null
+              : shownEntries.length == matchingEntries.length
+              ? '$resultLabel ${shownEntries.length}건'
               : '표시 ${shownEntries.length}건 · '
                     '$resultLabel ${matchingEntries.length}건',
           enablePullToRefresh: true,
@@ -476,9 +414,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     final query = _searchController.text.trim().toLowerCase();
     return entries
         .where((entry) {
-          if (!_selectedPeriod.matches(entry)) return false;
-          if (!_selectedCategory.matches(entry)) return false;
-          if (!_selectedQuickFilter.matches(entry)) return false;
+          if (!_filters.matches(entry)) return false;
           if (query.isEmpty) return true;
           return entry.searchText.contains(query);
         })
@@ -496,25 +432,13 @@ class _TransactionsPageState extends State<TransactionsPage> {
     }
 
     if (snapshot.hasError) {
-      return Column(
-        children: [
-          const InlineError(
-            message: '거래 내역을 불러오지 못했어요.',
-            detail: '잠시 후 다시 시도해 주세요.',
-          ),
-          SizedBox(height: context.spacing.sm),
-          RetryRow(message: '로컬 데이터를 다시 불러옵니다.', onRetry: _refreshPage),
-        ],
-      );
+      return RetryRow(message: '거래 내역 조회 실패', onRetry: _refreshPage);
     }
 
     if (data.entries.isEmpty) {
       final hasAccounts = data.accounts.isNotEmpty;
       return EmptyStateCard(
         title: hasAccounts ? '아직 거래 내역이 없어요' : '거래를 기록할 계좌가 없어요',
-        description: hasAccounts
-            ? '첫 거래를 등록하고 자산 흐름을 기록하세요.'
-            : '먼저 자산군을 만들고 자산 상세에서 보유 종목이나 현금 계좌를 추가해 주세요.',
         icon: AppIconName.wallet,
         actionLabel: hasAccounts ? '거래 추가' : '자산 추가',
         onAction: hasAccounts
@@ -524,70 +448,146 @@ class _TransactionsPageState extends State<TransactionsPage> {
       );
     }
 
+    final options = data.options;
     return Column(
       children: [
         _TransactionQueryPanel(
+          filters: _filters,
+          options: options,
           searchController: _searchController,
-          selectedPeriod: _selectedPeriod,
-          selectedCategory: _selectedCategory,
-          selectedQuickFilter: _selectedQuickFilter,
           onQuickFilterChanged: _selectQuickFilter,
-          onFilterPressed: _openFilterSheet,
+          onFilterPressed: () => _openFilterSheet(options),
           onReset: _resetQuery,
         ),
-        SizedBox(height: context.spacing.md),
+        SizedBox(height: context.spacing.sectionGap),
         if (shownEntries.isEmpty)
           EmptyStateCard(
             title: '조건에 맞는 거래가 없어요',
-            description: '검색어나 필터를 조정해 보세요.',
             icon: AppIconName.inbox,
             actionLabel: '조건 초기화',
             onAction: _resetQuery,
             variant: EmptyStateVariant.embedded,
           )
         else
-          AppDetailSection(
-            title: '거래 내역',
-            child: TransactionHistoryLayout(
-              builder: (context, showColumns) => SlidableAutoCloseBehavior(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: _buildTransactionListChildren(
-                    shownEntries,
-                    showColumns: showColumns,
-                    hasMorePeriods: hasMorePeriods,
+          _buildWeeklyHistory(shownEntries),
+        if (hasMorePeriods)
+          _TransactionLoadMoreButton(onPressed: _showMoreEntries),
+      ],
+    );
+  }
+
+  Widget _buildWeeklyHistory(List<_TransactionEntry> entries) {
+    // Group after pagination so a week across two periods stays in one card.
+    final weeks = <DateTime?, List<_TransactionEntry>>{};
+    for (final entry in entries) {
+      final date = TransactionItem.parseDay(entry.transaction.date);
+      final monday = date == null
+          ? null
+          : DateTime(date.year, date.month, date.day - date.weekday + 1);
+      (weeks[monday] ??= []).add(entry);
+    }
+    final inset = context.cardPadding();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: inset),
+          child: Text('거래 내역', style: context.typography.sectionTitle),
+        ),
+        for (final (index, week) in weeks.entries.indexed) ...[
+          SizedBox(
+            height: index == 0
+                ? context.spacing.sm
+                : context.spacing.sectionGap,
+          ),
+          SectionCard(
+            key: ValueKey(week.key),
+            padding: EdgeInsets.fromLTRB(
+              inset,
+              inset,
+              inset,
+              context.spacing.xs,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OverflowBar(
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.start,
+                  spacing: context.spacing.sm,
+                  children: [
+                    Text(
+                      _weekLabel(week.key),
+                      style: context.typography.cardTitle,
+                    ),
+                    Text(
+                      '${week.value.length}건',
+                      style: context.typography.meta,
+                    ),
+                  ],
+                ),
+                TransactionHistoryLayout(
+                  builder: (context, showColumns) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _buildTransactionListChildren(
+                      week.value,
+                      showColumns: showColumns,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
-        SizedBox(height: context.spacing.xl),
+        ],
       ],
     );
   }
 
   List<Widget> _buildTransactionListChildren(
-    List<_TransactionEntry> shownEntries, {
+    List<_TransactionEntry> entries, {
     required bool showColumns,
-    required bool hasMorePeriods,
   }) {
-    final divider = TransactionHistoryDivider(showColumns: showColumns);
-    final children = <Widget>[
-      if (showColumns) ...[const TransactionHistoryHeader(), divider],
-    ];
-    String? previousPeriodKey;
-
-    for (final entry in shownEntries) {
-      if (previousPeriodKey != null) children.add(divider);
-
-      final periodKey = entry.statementPeriodKey;
-      if (periodKey != previousPeriodKey) {
-        children.add(
-          _TransactionMonthHeader(label: _statementPeriodLabel(periodKey)),
+    const weekdays = ['월', '화', '수', '목', '금', '토', '일'];
+    final children = <Widget>[];
+    String? previousDay;
+    for (final entry in entries) {
+      final raw = entry.transaction.date;
+      final day = TransactionItem.parseDay(raw);
+      final label = day == null
+          ? raw
+          : '${day.month.toString().padLeft(2, '0')}.${day.day.toString().padLeft(2, '0')}';
+      if (label != previousDay) {
+        final dateText = Text(
+          label,
+          semanticsLabel: raw,
+          style: context.typography.meta.copyWith(
+            fontWeight: AppFontWeights.semibold,
+          ),
         );
-        previousPeriodKey = periodKey;
+        children.add(
+          Padding(
+            padding: EdgeInsets.only(top: context.spacing.sm),
+            child: Semantics(
+              header: true,
+              child: day == null
+                  ? dateText
+                  : Row(
+                      children: [
+                        dateText,
+                        SizedBox(width: context.spacing.xs),
+                        Text(
+                          '${weekdays[day.weekday - 1]}요일',
+                          style: context.typography.meta,
+                        ),
+                        SizedBox(width: context.spacing.sm),
+                        const Expanded(child: AppDivider(inset: 0)),
+                      ],
+                    ),
+            ),
+          ),
+        );
+        previousDay = label;
       }
-
       children.add(
         _TransactionEntryRow(
           key: ValueKey(
@@ -597,10 +597,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
           showColumns: showColumns,
           onTap: () =>
               _openTransactionForm(entry.account, item: entry.transaction),
-          onDelete: () => _deleteTransaction(entry),
           onReverse: !entry.isReadOnly && entry.transaction.canReverseMove
               ? () async {
-                  if (await showHoldingMoveReturn(context, entry.transaction) && mounted) {
+                  if (await showHoldingMoveReturn(context, entry.transaction) &&
+                      mounted) {
                     final nextPage = _loadPageData();
                     setState(() {
                       _pageFuture = nextPage;
@@ -612,37 +612,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
       );
     }
 
-    if (hasMorePeriods) {
-      children.add(_TransactionLoadMoreButton(onPressed: _showMoreEntries));
-    }
-
     return children;
-  }
-}
-
-class _TransactionMonthHeader extends StatelessWidget {
-  const _TransactionMonthHeader({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        top: context.spacing.xs,
-        bottom: context.spacing.xs / 2,
-      ),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          label,
-          style: context.typography.meta.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            fontWeight: AppFontWeights.semibold,
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -675,32 +645,25 @@ class _TransactionLoadMoreButton extends StatelessWidget {
 
 class _TransactionQueryPanel extends StatelessWidget {
   const _TransactionQueryPanel({
+    required this.filters,
+    required this.options,
     required this.searchController,
-    required this.selectedPeriod,
-    required this.selectedCategory,
-    required this.selectedQuickFilter,
     required this.onQuickFilterChanged,
     required this.onFilterPressed,
     required this.onReset,
   });
 
   final TextEditingController searchController;
-  final _TransactionPeriodFilter selectedPeriod;
-  final _TransactionCategoryFilter selectedCategory;
-  final _TransactionQuickFilter selectedQuickFilter;
-  final ValueChanged<_TransactionQuickFilter> onQuickFilterChanged;
+  final _TransactionFilters filters;
+  final _FilterOptions options;
+  final ValueChanged<_TransactionCategoryFilter> onQuickFilterChanged;
   final VoidCallback onFilterPressed;
   final VoidCallback onReset;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final summary = _activeFilterSummary(
-      searchText: searchController.text,
-      period: selectedPeriod,
-      category: selectedCategory,
-      quickFilter: selectedQuickFilter,
-    );
+    final summary = filters.summary(options, searchController.text);
     return SectionCard(
       dense: true,
       child: Column(
@@ -720,8 +683,8 @@ class _TransactionQueryPanel extends StatelessWidget {
                       size: VisualSpec.icon.sizeSmall,
                     ),
                     prefixIconConstraints: BoxConstraints(
-                      minWidth: context.spacing.xl + context.spacing.sm,
-                      minHeight: context.spacing.xxl,
+                      minWidth: 44.0,
+                      minHeight: VisualSpec.icon.minTapTarget,
                     ),
                     suffixIcon: searchController.text.trim().isEmpty
                         ? null
@@ -734,12 +697,11 @@ class _TransactionQueryPanel extends StatelessWidget {
                             ),
                           ),
                     suffixIconConstraints: BoxConstraints(
-                      minWidth: context.spacing.xxl,
-                      minHeight: context.spacing.xxl,
+                      minWidth: VisualSpec.icon.minTapTarget,
+                      minHeight: VisualSpec.icon.minTapTarget,
                     ),
                     constraints: BoxConstraints(
-                      minHeight: context.spacing.xxl,
-                      maxHeight: context.spacing.xxl,
+                      minHeight: VisualSpec.icon.minTapTarget,
                     ),
                     contentPadding: EdgeInsets.symmetric(
                       horizontal: context.spacing.sm,
@@ -765,20 +727,13 @@ class _TransactionQueryPanel extends StatelessWidget {
               ),
               SizedBox(width: context.spacing.xs),
               _TransactionFilterButton(
-                activeCount: _activeFilterCount(
-                  period: selectedPeriod,
-                  category: selectedCategory,
-                  quickFilter: selectedQuickFilter,
-                ),
+                activeCount: filters.activeCount,
                 onPressed: onFilterPressed,
               ),
             ],
           ),
           SizedBox(height: context.spacing.sm),
-          _QuickFilterStrip(
-            selected: selectedQuickFilter,
-            onChanged: onQuickFilterChanged,
-          ),
+          _QuickFilterStrip(filters: filters, onChanged: onQuickFilterChanged),
           if (summary != null) ...[
             SizedBox(height: context.spacing.sm),
             _ActiveFilterSummary(summary: summary, onReset: onReset),
@@ -813,7 +768,7 @@ class _TransactionFilterButton extends StatelessWidget {
             icon: Icon(VisualSpec.icon.filter, size: VisualSpec.icon.sizeSmall),
             label: const Text('필터'),
             style: OutlinedButton.styleFrom(
-              minimumSize: Size(0, context.spacing.xxl),
+              minimumSize: Size(0, VisualSpec.icon.minTapTarget),
               padding: EdgeInsets.symmetric(horizontal: context.spacing.sm),
               foregroundColor: isActive
                   ? colorScheme.primary
@@ -834,12 +789,10 @@ class _TransactionFilterButton extends StatelessWidget {
               top: -4,
               child: Container(
                 constraints: BoxConstraints(
-                  minWidth: VisualSpec.icon.sizeBadge - context.spacing.xs / 4,
-                  minHeight: VisualSpec.icon.sizeBadge - context.spacing.xs / 4,
+                  minWidth: VisualSpec.icon.sizeBadge - 2,
+                  minHeight: VisualSpec.icon.sizeBadge - 2,
                 ),
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.spacing.xs - context.spacing.xs / 4,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: colorScheme.primary,
@@ -862,25 +815,6 @@ class _TransactionFilterButton extends StatelessWidget {
   }
 }
 
-class _QuickFilterStrip extends StatelessWidget {
-  const _QuickFilterStrip({required this.selected, required this.onChanged});
-
-  final _TransactionQuickFilter selected;
-  final ValueChanged<_TransactionQuickFilter> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return _FilterStrip<_TransactionQuickFilter>(
-      values: _TransactionQuickFilter.values,
-      selected: selected,
-      labelBuilder: (filter) => filter.label,
-      leadingIconBuilder: (filter) =>
-          filter == selected ? Icons.check_rounded : null,
-      onChanged: onChanged,
-    );
-  }
-}
-
 class _ActiveFilterSummary extends StatelessWidget {
   const _ActiveFilterSummary({required this.summary, required this.onReset});
 
@@ -895,7 +829,7 @@ class _ActiveFilterSummary extends StatelessWidget {
         Expanded(
           child: Text(
             summary,
-            maxLines: 1,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: context.typography.meta.copyWith(
               color: colorScheme.onSurfaceVariant,
@@ -908,7 +842,7 @@ class _ActiveFilterSummary extends StatelessWidget {
           style: TextButton.styleFrom(
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
-            minimumSize: Size(0, context.spacing.xl),
+            minimumSize: const Size(0, 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: const Text('초기화'),
@@ -918,20 +852,19 @@ class _ActiveFilterSummary extends StatelessWidget {
   }
 }
 
-class _FilterStrip<T> extends StatelessWidget {
-  const _FilterStrip({
-    required this.values,
-    required this.selected,
-    required this.labelBuilder,
-    this.leadingIconBuilder,
-    required this.onChanged,
-  });
+class _QuickFilterStrip extends StatelessWidget {
+  const _QuickFilterStrip({required this.filters, required this.onChanged});
 
-  final List<T> values;
-  final T selected;
-  final String Function(T value) labelBuilder;
-  final IconData? Function(T value)? leadingIconBuilder;
-  final ValueChanged<T> onChanged;
+  final _TransactionFilters filters;
+  final ValueChanged<_TransactionCategoryFilter> onChanged;
+
+  static const values = [
+    _TransactionCategoryFilter.all,
+    _TransactionCategoryFilter.buy,
+    _TransactionCategoryFilter.sell,
+    _TransactionCategoryFilter.dividend,
+    _TransactionCategoryFilter.cashFlow,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -942,8 +875,7 @@ class _FilterStrip<T> extends StatelessWidget {
           for (final value in values) ...[
             Builder(
               builder: (context) {
-                final icon = leadingIconBuilder?.call(value);
-                final isSelected = selected == value;
+                final isSelected = filters.isSelected(value);
                 final pillStyle = MoneyfyPillStyle.resolve(
                   context,
                   size: MoneyfyPillSize.lg,
@@ -955,15 +887,29 @@ class _FilterStrip<T> extends StatelessWidget {
                       : MoneyfyPillVariant.outline,
                 );
                 return RawChip(
-                  avatar: icon == null
-                      ? null
-                      : Icon(icon, size: 16, color: pillStyle.foreground),
-                  label: Text(labelBuilder(value)),
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        value == _TransactionCategoryFilter.all
+                            ? '전체'
+                            : value.label,
+                      ),
+                      if (isSelected) ...[
+                        SizedBox(width: context.spacing.xs),
+                        Icon(
+                          VisualSpec.icon.check,
+                          size: VisualSpec.icon.chipIcon,
+                          color: pillStyle.foreground,
+                        ),
+                      ],
+                    ],
+                  ),
                   selected: isSelected,
                   onPressed: () => onChanged(value),
                   showCheckmark: false,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
                   backgroundColor: pillStyle.background,
                   selectedColor: pillStyle.background,
                   shape: RoundedRectangleBorder(
@@ -978,7 +924,7 @@ class _FilterStrip<T> extends StatelessWidget {
                   labelStyle: pillStyle.textStyle.copyWith(
                     fontWeight: isSelected
                         ? AppFontWeights.semibold
-                        : AppFontWeights.regular,
+                        : AppFontWeights.medium,
                   ),
                 );
               },
@@ -991,21 +937,93 @@ class _FilterStrip<T> extends StatelessWidget {
   }
 }
 
-class _TransactionFilterDraft {
-  const _TransactionFilterDraft({required this.period, required this.category});
+// Empty sets mean all. The sheet edits its own copy until results are applied.
+class _TransactionFilters {
+  _TransactionFilters();
 
-  final _TransactionPeriodFilter period;
-  final _TransactionCategoryFilter category;
+  _TransactionFilters.copy(_TransactionFilters other) {
+    period = other.period;
+    categories.addAll(other.categories);
+    groups.addAll(other.groups);
+    accounts.addAll(other.accounts);
+  }
+
+  _TransactionPeriodFilter period = _TransactionPeriodFilter.all;
+  final categories = <_TransactionCategoryFilter>{};
+  final groups = <String>{};
+  final accounts = <String>{};
+
+  static const _cashTypes = {
+    _TransactionCategoryFilter.deposit,
+    _TransactionCategoryFilter.withdrawal,
+  };
+
+  bool isSelected(_TransactionCategoryFilter type) => switch (type) {
+    _TransactionCategoryFilter.all => categories.isEmpty,
+    _TransactionCategoryFilter.cashFlow => categories.containsAll(_cashTypes),
+    _ => categories.contains(type),
+  };
+
+  void toggleCategory(_TransactionCategoryFilter type) {
+    if (type == _TransactionCategoryFilter.all) {
+      categories.clear();
+    } else if (type == _TransactionCategoryFilter.cashFlow) {
+      if (isSelected(type)) {
+        categories.removeAll(_cashTypes);
+      } else {
+        categories.addAll(_cashTypes);
+      }
+    } else if (!categories.remove(type)) {
+      categories.add(type);
+    }
+  }
+
+  bool matches(_TransactionEntry entry) {
+    if (!period.matches(entry)) return false;
+    if (categories.isNotEmpty &&
+        !categories.any((type) => type.matches(entry))) {
+      return false;
+    }
+    // Both conditions must match the same side of a transfer.
+    return (groups.isEmpty && accounts.isEmpty) ||
+        entry.participants.any(
+          (a) =>
+              (groups.isEmpty || groups.contains(a.groupKey)) &&
+              (accounts.isEmpty || accounts.contains(a.accountKey)),
+        );
+  }
+
+  int get activeCount =>
+      groups.length +
+      accounts.length +
+      categories.length +
+      (period == _TransactionPeriodFilter.all ? 0 : 1);
+
+  String get categoryLabel => categories.map((type) => type.label).join(', ');
+
+  String groupLabel(_FilterOptions options) =>
+      groups.map((key) => options.groups[key] ?? '자산 없음').join(', ');
+
+  String accountLabel(_FilterOptions options) =>
+      accounts.map((key) => options.accounts[key] ?? '계좌 없음').join(', ');
+
+  String? summary(_FilterOptions options, String searchText) {
+    final parts = [
+      if (searchText.trim().isNotEmpty) '검색어: ${searchText.trim()}',
+      if (period != _TransactionPeriodFilter.all) period.label,
+      if (categories.isNotEmpty) categoryLabel,
+      if (groups.isNotEmpty) groupLabel(options),
+      if (accounts.isNotEmpty) accountLabel(options),
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 }
 
 class _TransactionFilterSheet extends StatefulWidget {
-  const _TransactionFilterSheet({
-    required this.initialPeriod,
-    required this.initialCategory,
-  });
+  const _TransactionFilterSheet({required this.options, required this.initial});
 
-  final _TransactionPeriodFilter initialPeriod;
-  final _TransactionCategoryFilter initialCategory;
+  final _FilterOptions options;
+  final _TransactionFilters initial;
 
   @override
   State<_TransactionFilterSheet> createState() =>
@@ -1013,271 +1031,393 @@ class _TransactionFilterSheet extends StatefulWidget {
 }
 
 class _TransactionFilterSheetState extends State<_TransactionFilterSheet> {
-  late _TransactionPeriodFilter _period;
-  late _TransactionCategoryFilter _category;
+  late _TransactionFilters _draft = _TransactionFilters.copy(widget.initial);
+  _FilterSection? _section;
 
-  @override
-  void initState() {
-    super.initState();
-    _period = widget.initialPeriod;
-    _category = widget.initialCategory;
+  void _back() => setState(() => _section = null);
+
+  Widget _choices<T>(
+    Map<T, String> labels,
+    bool Function(T key) isSelected,
+    ValueChanged<T> toggle,
+  ) {
+    final entries = labels.entries.toList();
+    return ListView.builder(
+      padding: EdgeInsets.zero,
+      itemCount: entries.length,
+      itemBuilder: (context, index) {
+        final entry = entries[index];
+        final active = isSelected(entry.key);
+        return Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            selected: active,
+            selectedColor: context.colors.primaryOnContainer,
+            selectedTileColor: context.colors.primaryContainer,
+            title: Text(entry.value),
+            trailing: SizedBox.square(
+              dimension: VisualSpec.icon.sizeDefault,
+              child: active ? Icon(VisualSpec.icon.check) : null,
+            ),
+            onTap: () => setState(() => toggle(entry.key)),
+          ),
+        );
+      },
+    );
   }
 
-  void _reset() {
-    setState(() {
-      _period = _TransactionPeriodFilter.all;
-      _category = _TransactionCategoryFilter.all;
-    });
+  Widget _scopeChoices(
+    String allLabel,
+    Map<String, String> labels,
+    Set<String> selected, {
+    VoidCallback? onChanged,
+  }) => _choices<String?>(
+    {null: allLabel, ...labels},
+    (key) => key == null ? selected.isEmpty : selected.contains(key),
+    (key) {
+      if (key == null) {
+        selected.clear();
+      } else if (!selected.remove(key)) {
+        selected.add(key);
+      }
+      onChanged?.call();
+    },
+  );
+
+  bool _accountInScope(String account) =>
+      _draft.groups.isEmpty ||
+      _draft.groups.contains(widget.options.accountGroups[account]);
+
+  Widget _buildChoices(_FilterSection section) {
+    final options = widget.options;
+    final choices = switch (section) {
+      _FilterSection.category => _choices(
+        {
+          for (final type in _TransactionCategoryFilter.values)
+            type: type.label,
+        },
+        _draft.isSelected,
+        _draft.toggleCategory,
+      ),
+      _FilterSection.group => _scopeChoices(
+        '전체 자산',
+        options.groups,
+        _draft.groups,
+        onChanged: () => _draft.accounts.retainWhere(_accountInScope),
+      ),
+      _FilterSection.account => _scopeChoices('전체 계좌·종목', {
+        for (final entry in options.accounts.entries)
+          if (_accountInScope(entry.key)) entry.key: entry.value,
+      }, _draft.accounts),
+    };
+    final spacing = context.spacing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: choices),
+        const Divider(height: 1),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            spacing.md,
+            spacing.sm,
+            spacing.md,
+            spacing.md,
+          ),
+          child: FilledButton(onPressed: _back, child: const Text('선택 완료')),
+        ),
+      ],
+    );
   }
 
-  void _apply() {
-    Navigator.of(
-      context,
-    ).pop(_TransactionFilterDraft(period: _period, category: _category));
-  }
+  void _reset() => setState(() => _draft = _TransactionFilters());
+
+  void _apply() => Navigator.of(context).pop(_draft);
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    return AppSheetSurface(
-      heightFactor: 0.82,
-      child: Column(
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              context.spacing.md,
-              context.spacing.sm,
-              context.spacing.md,
-              context.spacing.sm,
+    final spacing = context.spacing;
+    final section = _section;
+    final count = switch (section) {
+      _FilterSection.category => _draft.categories.length,
+      _FilterSection.group => _draft.groups.length,
+      _FilterSection.account => _draft.accounts.length,
+      null => 0,
+    };
+    return PopScope<_TransactionFilters>(
+      canPop: section == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _section != null) _back();
+      },
+      child: AppSheetSurface(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(height: spacing.sm),
+            const AppSheetHandle(),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                spacing.md,
+                spacing.sm,
+                spacing.sm,
+                spacing.sm,
+              ),
+              child: Row(
+                children: [
+                  if (section != null)
+                    IconButton(
+                      tooltip: '뒤로 가기',
+                      onPressed: _back,
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    ),
+                  Expanded(
+                    child: Wrap(
+                      spacing: spacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          section?.label ?? '상세 필터',
+                          style: context.typography.sectionTitle,
+                        ),
+                        if (count > 0)
+                          Text('$count개 선택', style: context.typography.meta),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '닫기',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
             ),
+            Flexible(
+              child: Stack(
+                children: [
+                  // Use the overview to size the sheet and preserve its scroll position.
+                  Visibility(
+                    visible: section == null,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: _buildOverview(context),
+                  ),
+                  if (section != null)
+                    Positioned.fill(child: _buildChoices(section)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverview(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    const periods = _TransactionPeriodFilter.values;
+    final options = widget.options;
+    final spacing = context.spacing;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(horizontal: spacing.md),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const AppSheetHandle(),
-                SizedBox(height: context.spacing.md),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('상세 필터', style: context.typography.sectionTitle),
-                    const Spacer(),
-                    TextButton(onPressed: _reset, child: const Text('초기화')),
+                    Text('기간', style: context.typography.cardTitle),
+                    Text(
+                      _draft.period.label,
+                      style: context.typography.cardTitle.copyWith(
+                        color: colorScheme.primary,
+                      ),
+                    ),
                   ],
                 ),
+                Semantics(
+                  label: '조회 기간',
+                  child: Slider(
+                    value: _draft.period.index.toDouble(),
+                    max: (periods.length - 1).toDouble(),
+                    divisions: periods.length - 1,
+                    semanticFormatterCallback: (value) =>
+                        periods[value.round()].label,
+                    onChanged: (value) =>
+                        setState(() => _draft.period = periods[value.round()]),
+                  ),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(periods.first.label, style: context.typography.meta),
+                    Text('전체', style: context.typography.meta),
+                  ],
+                ),
+                SizedBox(height: spacing.sm),
+                const Divider(height: 1),
+                _FilterRow(
+                  section: _FilterSection.category,
+                  value: _draft.categories.isEmpty
+                      ? '전체 유형'
+                      : _draft.categoryLabel,
+                  active: _draft.categories.isNotEmpty,
+                  onTap: () =>
+                      setState(() => _section = _FilterSection.category),
+                ),
+                const Divider(height: 1),
+                _FilterRow(
+                  section: _FilterSection.group,
+                  value: _draft.groups.isEmpty
+                      ? '전체 자산'
+                      : _draft.groupLabel(options),
+                  active: _draft.groups.isNotEmpty,
+                  onTap: () => setState(() => _section = _FilterSection.group),
+                ),
+                const Divider(height: 1),
+                _FilterRow(
+                  section: _FilterSection.account,
+                  value: _draft.accounts.isEmpty
+                      ? '전체 계좌·종목'
+                      : _draft.accountLabel(options),
+                  active: _draft.accounts.isNotEmpty,
+                  onTap: () =>
+                      setState(() => _section = _FilterSection.account),
+                ),
+                SizedBox(height: spacing.sm),
               ],
             ),
           ),
-          Expanded(
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                context.spacing.md,
-                0,
-                context.spacing.md,
-                context.spacing.md,
+        ),
+        Container(
+          padding: EdgeInsets.fromLTRB(
+            context.spacing.md,
+            context.spacing.sm,
+            context.spacing.md,
+            context.spacing.md,
+          ),
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            border: Border(top: BorderSide(color: colorScheme.outlineVariant)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _reset,
+                  child: const Text('초기화'),
+                ),
               ),
-              children: [
-                _FilterSheetSection(
-                  title: '기간',
-                  child: _FilterOptionWrap<_TransactionPeriodFilter>(
-                    values: _TransactionPeriodFilter.values,
-                    selected: _period,
-                    labelBuilder: (period) => period.label,
-                    onChanged: (period) {
-                      setState(() {
-                        _period = period;
-                      });
-                    },
-                  ),
+              SizedBox(width: context.spacing.sm),
+              Expanded(
+                flex: 2,
+                child: FilledButton(
+                  onPressed: _apply,
+                  child: const Text('결과 보기'),
                 ),
-                _FilterSheetSection(
-                  title: '거래 유형',
-                  child: _FilterOptionWrap<_TransactionCategoryFilter>(
-                    values: _TransactionCategoryFilter.values,
-                    selected: _category,
-                    labelBuilder: (category) => category.label,
-                    onChanged: (category) {
-                      setState(() {
-                        _category = category;
-                      });
-                    },
-                  ),
-                ),
-                _FilterSheetSection(
-                  title: '계좌',
-                  child: _DisabledFilterNotice(text: '계좌별 필터는 다음 단계에서 추가합니다.'),
-                ),
-                _FilterSheetSection(
-                  title: '자산',
-                  child: _DisabledFilterNotice(text: '자산별 필터는 다음 단계에서 추가합니다.'),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: EdgeInsets.fromLTRB(
-              context.spacing.md,
-              context.spacing.sm,
-              context.spacing.md,
-              context.spacing.md + bottomInset,
-            ),
-            decoration: BoxDecoration(
-              color: colorScheme.surface,
-              border: Border(
-                top: BorderSide(color: colorScheme.outlineVariant),
               ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _reset,
-                    child: const Text('초기화'),
-                  ),
-                ),
-                SizedBox(width: context.spacing.sm),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton(
-                    onPressed: _apply,
-                    child: const Text('결과 보기'),
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FilterSheetSection extends StatelessWidget {
-  const _FilterSheetSection({required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: context.spacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: context.typography.cardTitle),
-          SizedBox(height: context.spacing.sm),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-class _FilterOptionWrap<T> extends StatelessWidget {
-  const _FilterOptionWrap({
-    required this.values,
-    required this.selected,
-    required this.labelBuilder,
-    required this.onChanged,
-  });
-
-  final List<T> values;
-  final T selected;
-  final String Function(T value) labelBuilder;
-  final ValueChanged<T> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: context.spacing.xs,
-      runSpacing: context.spacing.xs,
-      children: [
-        for (final value in values)
-          _FilterOptionChip<T>(
-            value: value,
-            selected: selected,
-            labelBuilder: labelBuilder,
-            onChanged: onChanged,
-          ),
+        ),
       ],
     );
   }
 }
 
-class _FilterOptionChip<T> extends StatelessWidget {
-  const _FilterOptionChip({
+enum _FilterSection {
+  category('거래 유형'),
+  group('자산'),
+  account('계좌·종목');
+
+  const _FilterSection(this.label);
+  final String label;
+}
+
+class _FilterRow extends StatelessWidget {
+  const _FilterRow({
+    required this.section,
     required this.value,
-    required this.selected,
-    required this.labelBuilder,
-    required this.onChanged,
+    required this.active,
+    required this.onTap,
   });
 
-  final T value;
-  final T selected;
-  final String Function(T value) labelBuilder;
-  final ValueChanged<T> onChanged;
+  final _FilterSection section;
+  final String value;
+  final bool active;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final isSelected = value == selected;
-    final pillStyle = MoneyfyPillStyle.resolve(
-      context,
-      size: MoneyfyPillSize.lg,
-      tone: isSelected ? MoneyfyPillTone.primary : MoneyfyPillTone.neutral,
-      variant: isSelected
-          ? MoneyfyPillVariant.selected
-          : MoneyfyPillVariant.outline,
-    );
-
-    return RawChip(
-      avatar: isSelected
-          ? Icon(Icons.check_rounded, size: 16, color: pillStyle.foreground)
-          : null,
-      label: Text(labelBuilder(value)),
-      selected: isSelected,
-      showCheckmark: false,
-      onPressed: () => onChanged(value),
-      backgroundColor: pillStyle.background,
-      selectedColor: pillStyle.background,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(pillStyle.radius),
-      ),
-      padding: pillStyle.padding,
-      labelPadding: EdgeInsets.zero,
-      side: BorderSide(color: pillStyle.border, width: pillStyle.borderWidth),
-      labelStyle: pillStyle.textStyle.copyWith(
-        fontWeight: isSelected
-            ? AppFontWeights.semibold
-            : AppFontWeights.regular,
+    final colors = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: context.spacing.md),
+        child: Row(
+          children: [
+            Text(section.label, style: context.typography.cardTitle),
+            SizedBox(width: context.spacing.sm),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.end,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.typography.body.copyWith(
+                  color: !active ? colors.onSurfaceVariant : colors.primary,
+                ),
+              ),
+            ),
+            SizedBox(width: context.spacing.xs),
+            Icon(
+              VisualSpec.icon.chevronRight,
+              color: colors.onSurfaceVariant,
+              size: VisualSpec.icon.sizeSmall,
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _DisabledFilterNotice extends StatelessWidget {
-  const _DisabledFilterNotice({required this.text});
+// Use the same visible event legs for filtering and for the option list.
+class _FilterOptions {
+  final groups = <String, String>{};
+  final accounts = <String, String>{};
+  final accountGroups = <String, String>{};
 
-  final String text;
+  _FilterOptions(List<_TransactionEntry> entries) {
+    for (final entry in entries) {
+      for (final a in entry.participants) {
+        groups[a.groupKey] = a.subtitle;
+        accounts[a.accountKey] = [
+          a.subtitle,
+          if (!a.isCash && a.symbol.isNotEmpty && a.symbol != a.title) a.symbol,
+          '${a.title} (${a.currencyCode})',
+        ].join(' · ');
+        accountGroups[a.accountKey] = a.groupKey;
+      }
+    }
+    _disambiguate(groups);
+    _disambiguate(accounts);
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.symmetric(
-        horizontal: context.spacing.sm,
-        vertical: context.spacing.sm,
-      ),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(context.radius.rMd),
-        border: Border.all(color: colorScheme.outlineVariant),
-      ),
-      child: Text(
-        text,
-        style: context.typography.meta.copyWith(
-          color: colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
+  void _disambiguate(Map<String, String> labels) {
+    final counts = <String, int>{};
+    for (final label in labels.values) {
+      counts[label] = (counts[label] ?? 0) + 1;
+    }
+    final indexes = <String, int>{};
+    labels.updateAll((_, label) {
+      if (counts[label] == 1) return label;
+      final index = indexes[label] = (indexes[label] ?? 0) + 1;
+      return '$label · $index';
+    });
   }
 }
 
@@ -1287,14 +1427,12 @@ class _TransactionEntryRow extends StatelessWidget {
     required this.entry,
     required this.showColumns,
     required this.onTap,
-    required this.onDelete,
     this.onReverse,
   });
 
   final _TransactionEntry entry;
   final bool showColumns;
   final VoidCallback onTap;
-  final Future<void> Function() onDelete;
   final VoidCallback? onReverse;
 
   @override
@@ -1308,22 +1446,20 @@ class _TransactionEntryRow extends StatelessWidget {
     );
     final type = transaction.type.trim();
     final transferRoute = entry.transferRoute;
-    final description = [
-      transferRoute ?? entry.account.title,
-      if (entry.showsMemo) transaction.memo.trim(),
-      if (transaction.isHoldingMove && (transaction.quantityValue ?? 0) > 0)
-        '수량 ${transaction.quantity}',
-      if (transaction.moveReversed) '취소됨',
-      if (entry.isReadOnly) '사용 종료',
+    final subtitle = [
       if (transferRoute == null && !transaction.isHoldingMove)
         transaction.assetTitle ?? entry.account.subtitle,
+      if (entry.showsMemo) transaction.memo.trim(),
+      if (transaction.moveReversed) '취소됨',
+      if (entry.isReadOnly) '사용 종료',
       if (!transaction.includeInCalculations) '기록전용',
     ].where((value) => value.trim().isNotEmpty).join(' · ');
 
     return TransactionHistoryRow(
       date: transaction.date,
+      weeklySubtitle: subtitle,
       typeLabel: type,
-      description: description,
+      description: transferRoute ?? entry.account.title,
       amountText: transaction.isHoldingMove
           ? '—'
           : _signedAmountText(transaction, formatAmount(amountValue)),
@@ -1337,21 +1473,23 @@ class _TransactionEntryRow extends StatelessWidget {
             ),
       isTrade: !entry.account.isCash && isTransactionHistoryTrade(transaction),
       showColumns: showColumns,
-      groupTag: _TransactionsPageState._kSlidableGroupTag,
       onEdit: transaction.isHoldingMove || entry.isReadOnly ? null : onTap,
       onReverse: onReverse,
-      onOpenOriginal: transaction.relatedMoveClientId == null ? null :
-          () => showOriginalHoldingMove(context, transaction.relatedMoveClientId!),
+      onOpenOriginal: transaction.relatedMoveClientId == null
+          ? null
+          : () => showOriginalHoldingMove(
+              context,
+              transaction.relatedMoveClientId!,
+            ),
       onOpenSource: transaction.moveSourceHoldingId == null
           ? null
           : () => context.openHoldingDetail(
               HoldingDetailRouteArgs(
                 holdingId: transaction.moveSourceHoldingId!,
                 holdingClientId: transaction.moveSourceHoldingClientId,
-              focusHistory: true,
+                focusHistory: true,
               ),
             ),
-      onDelete: transaction.isHoldingMove || entry.isReadOnly ? null : onDelete,
     );
   }
 }
@@ -1359,12 +1497,12 @@ class _TransactionEntryRow extends StatelessWidget {
 enum _TransactionCreateKind {
   investment(
     '종목 거래',
-    '보유 종목의 매수, 매도, 배당, 이자를 기록합니다.',
+    '매수 · 매도 · 배당 · 이자',
     Icons.trending_up_rounded,
   ),
   cash(
     '현금 계좌 거래',
-    '현금 계좌의 입금, 출금, 이체, 환전을 기록합니다.',
+    '입금 · 출금 · 이체 · 환전',
     Icons.account_balance_wallet_rounded,
   );
 
@@ -1375,8 +1513,8 @@ enum _TransactionCreateKind {
   final IconData icon;
 
   String get disabledSubtitle => switch (this) {
-    _TransactionCreateKind.investment => '보유 종목을 먼저 추가해 주세요.',
-    _TransactionCreateKind.cash => '현금 계좌를 먼저 추가해 주세요.',
+    _TransactionCreateKind.investment => '보유 종목 필요',
+    _TransactionCreateKind.cash => '현금 계좌 필요',
   };
 }
 
@@ -1387,7 +1525,6 @@ class _TransactionKindPickerSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final hasInvestmentAccount = accounts.any((account) => !account.isCash);
     final hasCashAccount = accounts.any((account) => account.isCash);
@@ -1408,15 +1545,8 @@ class _TransactionKindPickerSheet extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Center(child: AppSheetHandle()),
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.xs),
                 Text('거래 유형 선택', style: context.typography.sectionTitle),
-                SizedBox(height: context.spacing.xs / 2),
-                Text(
-                  '투자 거래는 보유 종목, 현금 거래는 현금 계좌가 필요해요.',
-                  style: context.typography.meta.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
               ],
             ),
           ),
@@ -1424,7 +1554,7 @@ class _TransactionKindPickerSheet extends StatelessWidget {
             child: ListView(
               padding: EdgeInsets.fromLTRB(
                 context.spacing.md,
-                context.spacing.xs / 2,
+                context.spacing.xs,
                 context.spacing.md,
                 context.spacing.md + bottomInset,
               ),
@@ -1496,7 +1626,7 @@ class _TransactionKindTile extends StatelessWidget {
                           : colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  SizedBox(height: context.spacing.xs / 2),
+                  SizedBox(height: context.spacing.xs),
                   Text(
                     enabled ? kind.subtitle : kind.disabledSubtitle,
                     maxLines: 1,
@@ -1524,12 +1654,12 @@ class _TransactionKindTile extends StatelessWidget {
 }
 
 class _TransactionsPageData {
-  const _TransactionsPageData({required this.entries, required this.accounts});
+  _TransactionsPageData({required this.entries, required this.accounts})
+    : options = _FilterOptions(entries);
 
-  const _TransactionsPageData.empty()
-    : entries = const <_TransactionEntry>[],
-      accounts = const <_TransactionAccountOption>[];
+  _TransactionsPageData.empty() : this(entries: const [], accounts: const []);
 
+  final _FilterOptions options;
   final List<_TransactionEntry> entries;
   final List<_TransactionAccountOption> accounts;
 }
@@ -1549,11 +1679,14 @@ class _TransactionEntry {
   final TransactionItem transaction;
   final _TransactionAccountOption account;
   final String currencyCode;
-  final double exchangeRate;
+  final double? exchangeRate;
   final int originalIndex;
   final List<_TransactionAccountOption> relatedAccounts;
   final bool isReadOnly;
   final _TransactionAccountOption? transferDestination;
+
+  Iterable<_TransactionAccountOption> get participants =>
+      relatedAccounts.isEmpty ? [account] : relatedAccounts;
 
   Object get entryKey =>
       transaction.ledgerEventId ?? transaction.id ?? hashCode;
@@ -1607,9 +1740,11 @@ class _TransactionEntry {
       transaction.amount,
       transaction.quantity,
       account.title,
+      account.symbol,
       transaction.assetTitle ?? account.subtitle,
       for (final relatedAccount in relatedAccounts) ...[
         relatedAccount.title,
+        relatedAccount.symbol,
         relatedAccount.subtitle,
         relatedAccount.isCash ? '현금' : '투자',
       ],
@@ -1620,7 +1755,15 @@ class _TransactionEntry {
 }
 
 class _TransactionAccountOption {
+  String get groupKey =>
+      (assetClientId ?? '').isEmpty ? 'local:$assetId' : assetClientId!;
+  String get accountKey =>
+      '$isCash:${(holdingClientId ?? '').isEmpty ? holdingId : holdingClientId}';
+  final String? assetClientId;
+  final String symbol;
   const _TransactionAccountOption({
+    this.assetClientId,
+    this.symbol = '',
     required this.assetId,
     required this.holdingId,
     required this.holdingClientId,
@@ -1640,7 +1783,7 @@ class _TransactionAccountOption {
   final bool isCash;
   final String? assetType;
   final String currencyCode;
-  final double exchangeRate;
+  final double? exchangeRate;
 }
 
 List<_TransactionEntry> _groupEntriesByLedgerEvent(
@@ -1778,12 +1921,12 @@ int _compareTransactionEntries(_TransactionEntry a, _TransactionEntry b) {
 }
 
 enum _TransactionPeriodFilter {
-  all('전체 기간', null),
   week('1주', Duration(days: 7)),
   month('1개월', Duration(days: 31)),
   threeMonths('3개월', Duration(days: 93)),
   sixMonths('6개월', Duration(days: 186)),
-  year('1년', Duration(days: 366));
+  year('1년', Duration(days: 366)),
+  all('전체 기간', null);
 
   const _TransactionPeriodFilter(this.label, this.duration);
 
@@ -1803,48 +1946,13 @@ enum _TransactionPeriodFilter {
   }
 }
 
-enum _TransactionQuickFilter {
-  all('전체', _TransactionCategoryFilter.all),
-  buy('매수', _TransactionCategoryFilter.buy),
-  sell('매도', _TransactionCategoryFilter.sell),
-  dividend('배당·분배금', _TransactionCategoryFilter.dividend),
-  cashFlow('입출금', _TransactionCategoryFilter.all);
-
-  const _TransactionQuickFilter(this.label, this.category);
-
-  final String label;
-  final _TransactionCategoryFilter category;
-
-  static _TransactionQuickFilter fromCategory(
-    _TransactionCategoryFilter category,
-  ) {
-    return switch (category) {
-      _TransactionCategoryFilter.buy => _TransactionQuickFilter.buy,
-      _TransactionCategoryFilter.sell => _TransactionQuickFilter.sell,
-      _TransactionCategoryFilter.dividend => _TransactionQuickFilter.dividend,
-      _ => _TransactionQuickFilter.all,
-    };
-  }
-
-  bool matches(_TransactionEntry entry) {
-    return switch (this) {
-      _TransactionQuickFilter.all ||
-      _TransactionQuickFilter.buy ||
-      _TransactionQuickFilter.sell ||
-      _TransactionQuickFilter.dividend => true,
-      _TransactionQuickFilter.cashFlow =>
-        _TransactionCategoryFilter.deposit.matches(entry) ||
-            _TransactionCategoryFilter.withdrawal.matches(entry),
-    };
-  }
-}
-
 enum _TransactionCategoryFilter {
   all('전체 유형', {}),
   buy('매수', {'buy', '매수'}),
   sell('매도', {'sell', '매도'}),
   dividend('배당·분배금', {'dividend', '배당'}),
   interest('이자', {'interest', '이자'}),
+  cashFlow('입출금', {'deposit', 'opening_cash', '입금', 'withdrawal', '출금'}),
   deposit('입금', {'deposit', 'opening_cash', '입금'}),
   withdrawal('출금', {'withdrawal', '출금'}),
   transfer('이체', {'transfer_out', 'transfer_in', '이체'}),
@@ -1885,39 +1993,6 @@ enum _TransactionCategoryFilter {
   }
 }
 
-int _activeFilterCount({
-  required _TransactionPeriodFilter period,
-  required _TransactionCategoryFilter category,
-  required _TransactionQuickFilter quickFilter,
-}) {
-  var count = 0;
-  if (period != _TransactionPeriodFilter.all) count++;
-  if (category != _TransactionCategoryFilter.all ||
-      quickFilter != _TransactionQuickFilter.all) {
-    count++;
-  }
-  return count;
-}
-
-String? _activeFilterSummary({
-  required String searchText,
-  required _TransactionPeriodFilter period,
-  required _TransactionCategoryFilter category,
-  required _TransactionQuickFilter quickFilter,
-}) {
-  final parts = <String>[];
-  final query = searchText.trim();
-  if (query.isNotEmpty) parts.add('검색어: $query');
-  if (period != _TransactionPeriodFilter.all) parts.add(period.label);
-  if (category != _TransactionCategoryFilter.all) {
-    parts.add(category.label);
-  } else if (quickFilter != _TransactionQuickFilter.all) {
-    parts.add(quickFilter.label);
-  }
-  if (parts.isEmpty) return null;
-  return parts.join(' · ');
-}
-
 String _transactionStatementPeriodKey(String date) {
   final parsed = TransactionItem.parseDay(date);
   if (parsed == null) return date;
@@ -1927,20 +2002,18 @@ String _transactionStatementPeriodKey(String date) {
   return '${start.year}-$month-$day';
 }
 
-String _statementPeriodLabel(String periodKey) {
-  final parts = periodKey.split('-');
-  if (parts.length != 3) return periodKey;
-  final year = int.tryParse(parts[0]);
-  final month = int.tryParse(parts[1]);
-  final day = int.tryParse(parts[2]);
-  if (year == null || month == null || day == null) return periodKey;
-
-  final start = DateTime(year, month, day);
-  final end = MonthlyPivot.current.periodEnd(start);
-  final endLabel = start.year == end.year
+String _weekLabel(DateTime? start) {
+  if (start == null) return '날짜 미확인';
+  final end = DateTime(start.year, start.month, start.day + 6);
+  final year = start.year == DateTime.now().year && start.year == end.year
+      ? ''
+      : '${start.year}년 ';
+  final endLabel = start.year != end.year
+      ? '${end.year}년 ${end.month}월 ${end.day}일'
+      : start.month != end.month
       ? '${end.month}월 ${end.day}일'
-      : '${end.year}년 ${end.month}월 ${end.day}일';
-  return '${start.year}년 ${start.month}월 ${start.day}일 ~ $endLabel';
+      : '${end.day}일';
+  return '$year${start.month}월 ${start.day}일 ~ $endLabel';
 }
 
 String _signedAmountText(TransactionItem transaction, String amountText) {
@@ -2003,11 +2076,15 @@ double _transactionDisplayAmountValue(TransactionItem transaction) {
 String _formatTransactionAmountInKrw(
   double amount, {
   required String sourceCurrency,
-  required double exchangeRate,
+  required double? exchangeRate,
 }) {
-  final normalizedSource = sourceCurrency.toUpperCase();
-  final amountKrw = normalizedSource == 'USD' && exchangeRate > 0
-      ? amount.abs() * exchangeRate
-      : amount.abs();
+  if (sourceCurrency.toUpperCase() == 'USD' &&
+      !isUsableUsdKrwRate(exchangeRate)) {
+    return MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+      amount.abs(),
+      sourceCurrency: sourceCurrency,
+    );
+  }
+  final amountKrw = amountInKrw(amount.abs(), sourceCurrency, exchangeRate);
   return MoneyfyDisplayCurrencySettings.formatAmountFromKrw(amountKrw);
 }

@@ -33,11 +33,9 @@ class SnapshotRow extends StatelessWidget {
       deltaText,
       defaultColor: context.colors.neutralTextMuted,
     );
-    final trailingMinWidth = singleLineDelta
+    final trailingMinWidth = singleLineDelta || deltaPercent == null
         ? 192.0
-        : context.spacing.xxxl +
-              context.spacing.xxxl +
-              (deltaPercent == null ? 0 : 28);
+        : 220.0;
 
     return InkWell(
       onTap: onTap,
@@ -72,7 +70,7 @@ class SnapshotRow extends StatelessWidget {
                       style: context.typography.cardTitle,
                     ),
                     if ((subtitle ?? '').trim().isNotEmpty) ...[
-                      SizedBox(height: context.spacing.xs / 2),
+                      SizedBox(height: context.spacing.xs),
                       Text(
                         subtitle!,
                         style: context.typography.meta,
@@ -98,7 +96,7 @@ class SnapshotRow extends StatelessWidget {
                         fontWeight: AppFontWeights.semibold,
                       ),
                     ),
-                    SizedBox(height: context.spacing.xs / 2),
+                    SizedBox(height: context.spacing.xs),
                     if (singleLineDelta)
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
@@ -116,7 +114,7 @@ class SnapshotRow extends StatelessWidget {
                             ),
                           ),
                           if (deltaPercent != null) ...[
-                            SizedBox(width: context.spacing.xs / 2),
+                            SizedBox(width: context.spacing.xs),
                             MoneyfyBadge(
                               label: _formatPercent(deltaPercent!),
                               size: MoneyfyPillSize.sm,
@@ -142,7 +140,7 @@ class SnapshotRow extends StatelessWidget {
                         ),
                       ),
                     if (!singleLineDelta && deltaPercent != null) ...[
-                      SizedBox(height: context.spacing.xs / 2),
+                      SizedBox(height: context.spacing.xs),
                       DeltaChip(
                         value: deltaPercent!,
                         percent: deltaPercent,

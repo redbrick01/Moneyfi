@@ -7,7 +7,6 @@ import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/icons/app_icon_button.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/components/states/empty_state.dart';
-import 'package:moneyfy/components/states/inline_error.dart';
 import 'package:moneyfy/components/states/retry_row.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
@@ -47,17 +46,7 @@ class _SnapshotCalendarSectionState extends State<SnapshotCalendarSection> {
     if (widget.sectionError != null) {
       return SectionCard(
         title: '스냅샷 캘린더',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const InlineError(
-              message: '캘린더 데이터를 불러오지 못했어요.',
-              detail: '다시 시도해 주세요.',
-            ),
-            SizedBox(height: context.spacing.sm),
-            RetryRow(message: '다시 시도해 주세요.', onRetry: onRetry),
-          ],
-        ),
+        child: RetryRow(message: '캘린더 조회 실패', onRetry: onRetry),
       );
     }
 
@@ -72,7 +61,7 @@ class _SnapshotCalendarSectionState extends State<SnapshotCalendarSection> {
         .whereType<String>()
         .toSet();
 
-    if (snapshots.isEmpty) {
+    if (snapshotByDate.isEmpty && normalizedTransactionDates.isEmpty) {
       final isLoggedIn = AuthService.currentUser != null;
       if (!isLoggedIn) {
         return buildCenteredStatisticsEmptyCard(
@@ -91,19 +80,24 @@ class _SnapshotCalendarSectionState extends State<SnapshotCalendarSection> {
       );
     }
 
-    final latest =
-        DateTime.tryParse(snapshots.last.snapshotDate) ?? DateTime.now();
+    final latestKey = snapshotByDate.keys
+        .followedBy(normalizedTransactionDates)
+        .reduce((a, b) => a.compareTo(b) > 0 ? a : b);
+    final latest = DateTime.parse(latestKey);
     final focusedMonth = _focusedMonth ?? DateTime(latest.year, latest.month);
     final pivotDate = MonthlyPivot.current.inMonth(
       focusedMonth.year,
       focusedMonth.month,
     );
+    final style = context.typography.meta;
+    final dayHeight =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
     return SectionCard(
       title: '스냅샷 캘린더',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('날짜별 저장 기록과 거래 흔적을 확인해요.', style: context.typography.meta),
+          Text('날짜를 눌러 스냅샷과 거래 내역을 확인해요.', style: context.typography.meta),
           SizedBox(height: context.spacing.sm),
           Row(
             children: [
@@ -137,72 +131,74 @@ class _SnapshotCalendarSectionState extends State<SnapshotCalendarSection> {
                 .map(
                   (label) => Expanded(
                     child: Center(
-                      child: Text(label, style: context.typography.caption),
+                      child: Text(
+                        label,
+                        style: context.typography.caption.copyWith(
+                          color: context.colors.neutralText,
+                          fontWeight: AppFontWeights.medium,
+                        ),
+                      ),
                     ),
                   ),
                 )
                 .toList(),
           ),
           SizedBox(height: context.spacing.xs),
-          TableCalendar<void>(
+          // The default cell excludes child semantics, including record status.
+          TableCalendarBase(
+            rowHeight: (dayHeight.ceilToDouble() + 24).clamp(
+              52.0,
+              double.infinity,
+            ),
             firstDay: DateTime.utc(1),
             lastDay: DateTime.utc(9999, 12, 31),
-            focusedDay: focusedMonth,
-            headerVisible: false,
-            daysOfWeekVisible: false,
+            focusedDay: DateTime.utc(focusedMonth.year, focusedMonth.month),
+            pageAnimationEnabled: !MediaQuery.disableAnimationsOf(context),
+            dowVisible: false,
             availableGestures: AvailableGestures.horizontalSwipe,
             startingDayOfWeek: StartingDayOfWeek.sunday,
-            calendarStyle: const CalendarStyle(outsideDaysVisible: false),
             onPageChanged: onMonthChanged,
-            calendarBuilders: CalendarBuilders(
-              prioritizedBuilder: (context, date, focused) {
-                if (date.month != focused.month) return const SizedBox.shrink();
-                final day = date.day;
-                final dateKey = _dateKey(date);
-                final snapshot = snapshotByDate[dateKey];
-                final hasSnapshot = snapshot != null;
-                final hasTransaction = normalizedTransactionDates.contains(
-                  dateKey,
-                );
-                final isPivotDay = MonthlyPivot.current.matches(date);
-                final isSelected = _selectedDateKey == dateKey;
-                final isToday = _dateKey(DateTime.now()) == dateKey;
+            dayBuilder: (context, date, focused) {
+              if (date.month != focused.month) return const SizedBox.shrink();
+              final dateKey = _dateKey(date);
+              final snapshot = snapshotByDate[dateKey];
+              final hasSnapshot = snapshot != null;
+              final hasTransaction = normalizedTransactionDates.contains(
+                dateKey,
+              );
+              final isPivotDay = MonthlyPivot.current.matches(date);
+              final isSelected = _selectedDateKey == dateKey;
+              final isToday = _dateKey(DateTime.now()) == dateKey;
 
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 3,
-                    vertical: 4,
-                  ),
-                  child: _CalendarDayCell(
-                    day: day,
-                    hasSnapshot: hasSnapshot,
-                    hasTransaction: hasTransaction,
-                    isPivotDay: isPivotDay,
-                    isSelected: isSelected,
-                    isToday: isToday,
-                    onTap: () {
-                      setState(() => _selectedDateKey = dateKey);
-                      if (!hasSnapshot) {
-                        AppSnackBar.showInfo(
-                          context,
-                          '선택한 날짜에 스냅샷이 없어요.',
-                          hasFloatingNavInset: true,
-                        );
-                        return;
-                      }
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (context) =>
-                              SnapshotDetailPage(snapshot: snapshot),
-                        ),
-                      );
-                    },
-                  ),
-                );
-              },
-            ),
+              return _CalendarDayCell(
+                date: date,
+                hasSnapshot: hasSnapshot,
+                hasTransaction: hasTransaction,
+                isPivotDay: isPivotDay,
+                isSelected: isSelected,
+                isToday: isToday,
+                onTap: () {
+                  setState(() => _selectedDateKey = dateKey);
+                  if (!hasSnapshot && !hasTransaction) {
+                    AppSnackBar.showInfo(
+                      context,
+                      '선택한 날짜에 스냅샷과 거래 내역이 없어요.',
+                      hasFloatingNavInset: true,
+                    );
+                    return;
+                  }
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => SnapshotDetailPage.forDate(
+                        snapshot?.snapshotDate ?? dateKey,
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           Center(child: _CalendarLegendRow(pivotDate.day)),
         ],
       ),
@@ -235,39 +231,20 @@ class _CalendarLegendRow extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     return Wrap(
       alignment: WrapAlignment.center,
-      spacing: context.spacing.md,
+      spacing: context.spacing.sm,
       runSpacing: context.spacing.xs,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 12,
-              height: 12,
-              decoration: BoxDecoration(
-                color: colorScheme.surface.withValues(alpha: 0),
-                borderRadius: BorderRadius.circular(context.radius.rSm / 2),
-                border: Border.all(
-                  color: colorScheme.primary.withValues(alpha: 0.28),
-                ),
-              ),
-            ),
-            SizedBox(width: context.spacing.xs / 2),
-            Text('스냅샷 있음', style: context.typography.caption),
-          ],
+        Text(
+          '스냅샷 있음',
+          style: context.typography.caption.copyWith(
+            color: colorScheme.primary,
+          ),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color: colorScheme.onSurfaceVariant,
-                shape: BoxShape.circle,
-              ),
-            ),
-            SizedBox(width: context.spacing.xs / 2),
+            const _TransactionMarker(),
+            SizedBox(width: context.spacing.xs),
             Text('거래 있음', style: context.typography.caption),
           ],
         ),
@@ -277,12 +254,17 @@ class _CalendarLegendRow extends StatelessWidget {
             Text(
               '$pivotDay',
               style: context.typography.caption.copyWith(
-                color: VisualSpec.brand.brandRed,
+                color: colorScheme.error,
                 fontWeight: AppFontWeights.semibold,
               ),
             ),
-            SizedBox(width: context.spacing.xs / 2),
-            Text('월 분기점($pivotDay일)', style: context.typography.caption),
+            SizedBox(width: context.spacing.xs),
+            Flexible(
+              child: Text(
+                '월 분기점($pivotDay일)',
+                style: context.typography.caption,
+              ),
+            ),
           ],
         ),
       ],
@@ -292,7 +274,7 @@ class _CalendarLegendRow extends StatelessWidget {
 
 class _CalendarDayCell extends StatelessWidget {
   const _CalendarDayCell({
-    required this.day,
+    required this.date,
     required this.hasSnapshot,
     required this.hasTransaction,
     required this.isPivotDay,
@@ -301,7 +283,7 @@ class _CalendarDayCell extends StatelessWidget {
     required this.onTap,
   });
 
-  final int day;
+  final DateTime date;
   final bool hasSnapshot;
   final bool hasTransaction;
   final bool isPivotDay;
@@ -317,54 +299,85 @@ class _CalendarDayCell extends StatelessWidget {
         ? context.surfaces.surfaceRaised
         : context.surfaces.surfaceBase;
     final dayColor = isPivotDay
-        ? VisualSpec.brand.brandRed
+        ? colorScheme.error
         : hasSnapshot
         ? colorScheme.primary
         : colorScheme.onSurfaceVariant;
-    final borderColor = isPivotDay
-        ? VisualSpec.brand.brandRed.withValues(alpha: 0.34)
-        : hasSnapshot
+    final borderColor = hasSnapshot
         ? colorScheme.primary.withValues(alpha: 0.28)
+        : isPivotDay
+        ? colorScheme.error.withValues(alpha: 0.34)
         : colorScheme.outlineVariant.withValues(alpha: 0.85);
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(context.radius.rSm),
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      excludeSemantics: true,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: context.motion.fast,
-        curve: Curves.easeOut,
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(context.radius.rSm),
-          border: Border.all(color: borderColor),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              '$day',
-              style: context.typography.meta.copyWith(
-                color: dayColor,
-                fontWeight: isPivotDay
-                    ? AppFontWeights.bold
-                    : AppFontWeights.semibold,
-              ),
-            ),
-            SizedBox(height: context.spacing.xs / 2),
-            if (hasTransaction)
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: colorScheme.primary,
-                  shape: BoxShape.circle,
+      label: [
+        '${date.year}년 ${date.month}월 ${date.day}일',
+        if (isToday) '오늘',
+        if (isPivotDay) '월 분기점',
+        hasSnapshot ? '스냅샷 있음' : '스냅샷 없음',
+        if (hasTransaction) '거래 있음',
+      ].join(', '),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(context.radius.rSm),
+        onTap: onTap,
+        child: AnimatedContainer(
+          // Adjacent cells each contribute half the shared gutter.
+          margin: EdgeInsets.all(context.spacing.xs / 2),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : context.motion.fast,
+          curve: Curves.easeOut,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(context.radius.rSm),
+            border: Border.all(color: borderColor),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '${date.day}',
+                  style: context.typography.meta.copyWith(
+                    color: dayColor,
+                    decoration: isPivotDay ? TextDecoration.underline : null,
+                    fontWeight: isPivotDay
+                        ? AppFontWeights.bold
+                        : AppFontWeights.semibold,
+                  ),
                 ),
-              )
-            else
-              const SizedBox(width: 6, height: 6),
-          ],
+              ),
+              SizedBox(height: context.spacing.xs),
+              SizedBox(
+                height: 6,
+                child: hasTransaction ? const _TransactionMarker() : null,
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _TransactionMarker extends StatelessWidget {
+  const _TransactionMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: 6,
+      height: 6,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: scheme.onSurfaceVariant,
       ),
     );
   }
@@ -442,7 +455,7 @@ Widget buildCenteredStatisticsEmptyCard(
                       style: context.typography.meta,
                     ),
                     if (actionLabel != null && onAction != null) ...[
-                      SizedBox(height: context.spacing.md),
+                      SizedBox(height: context.spacing.xs),
                       AppPrimaryButton(
                         label: actionLabel,
                         onPressed: () => onAction(),

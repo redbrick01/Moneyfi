@@ -46,7 +46,7 @@ class _AppShellPageState extends State<AppShellPage>
       icon: Icons.home_rounded,
     ),
     _NavItem(
-      label: '포트폴',
+      label: '비중',
       routeName: MoneyfyRouteNames.portfolio,
       routePath: MoneyfyRoutePaths.portfolio,
       icon: Icons.pie_chart_rounded,
@@ -64,7 +64,7 @@ class _AppShellPageState extends State<AppShellPage>
       icon: Icons.bar_chart_rounded,
     ),
     _NavItem(
-      label: 'My',
+      label: '내 정보',
       routeName: MoneyfyRouteNames.my,
       routePath: MoneyfyRoutePaths.my,
       icon: Icons.person_rounded,
@@ -79,6 +79,7 @@ class _AppShellPageState extends State<AppShellPage>
   int _dataRefreshTick = 0;
   int _monthlyPivotDay = MonthlyPivot.current.day;
   int _transactionsActivationTick = 0;
+  int _portfolioActivationTick = 0;
   int _homeMarketRefreshTick = 0;
   int _dataScopeVersion = 0;
   int _analysisReselectionTick = 0;
@@ -137,6 +138,9 @@ class _AppShellPageState extends State<AppShellPage>
     if (nextIndex != selectedIndex) {
       setState(() {
         selectedIndex = nextIndex;
+        if (_destinations[nextIndex].routePath == MoneyfyRoutePaths.portfolio) {
+          _portfolioActivationTick++;
+        }
         if (_destinations[nextIndex].routePath ==
             MoneyfyRoutePaths.transactions) {
           _transactionsActivationTick++;
@@ -267,7 +271,9 @@ class _AppShellPageState extends State<AppShellPage>
           await db.hasLocalCoreData() &&
           !await db.hasPendingSyncChanges() &&
           (await db.fetchPendingAssetClosures()).isEmpty) {
-        final quietTime = await SyncService.instance.remainingAutoPullDelay(userId);
+        final quietTime = await SyncService.instance.remainingAutoPullDelay(
+          userId,
+        );
         final startupDelay = startupWindow - _openedAt.elapsed;
         final remaining = quietTime > startupDelay ? quietTime : startupDelay;
         if (remaining > Duration.zero) await Future<void>.delayed(remaining);
@@ -293,14 +299,12 @@ class _AppShellPageState extends State<AppShellPage>
   }
 
   Future<void> _syncDisplayCurrencySettings() async {
-    final rate = await AppDatabase.instance.fetchLatestExchangeRate() ?? 1.0;
+    final rate = await AppDatabase.instance.fetchValuationRate();
     MoneyfyDisplayCurrencySettings.update(rate: rate);
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).padding.bottom;
-
     return Scaffold(
       extendBody: true,
       body: Stack(
@@ -325,7 +329,8 @@ class _AppShellPageState extends State<AppShellPage>
                   title: '포트폴리오',
                   child: PortfolioPage(
                     scrollController: _pageScrollControllers[1],
-                    dataRefreshTick: _dataRefreshTick,
+                    dataRefreshTick:
+                        _dataRefreshTick + _portfolioActivationTick,
                   ),
                 ),
                 _DataScopedTabPage(
@@ -351,7 +356,7 @@ class _AppShellPageState extends State<AppShellPage>
                 _DataScopedTabPage(
                   scopeVersion: _dataScopeVersion,
                   replacementMessage: null,
-                  title: 'My',
+                  title: '내 정보',
                   child: MyPage(
                     scrollController: _pageScrollControllers[_myTabIndex],
                     isActive: selectedIndex == _myTabIndex,
@@ -366,7 +371,7 @@ class _AppShellPageState extends State<AppShellPage>
           Positioned(
             left: context.spacing.sm,
             right: context.spacing.sm,
-            bottom: bottomInset > 0 ? bottomInset : 14,
+            bottom: AppInsets.floatingNavBottom(context),
             child: _FloatingTabBar(
               items: _destinations,
               selectedIndex: selectedIndex,
@@ -443,7 +448,6 @@ class _AccountDataReplacementPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final bottomInset = MediaQuery.of(context).padding.bottom;
     return ColoredBox(
       color: context.colors.neutralBackground,
       child: SafeArea(
@@ -452,7 +456,7 @@ class _AccountDataReplacementPage extends StatelessWidget {
             context.contentHorizontalPadding,
             context.spacing.sectionGap,
             context.contentHorizontalPadding,
-            context.spacing.xxxl + context.spacing.md + bottomInset,
+            AppInsets.pagePadding(context).bottom,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -472,7 +476,7 @@ class _AccountDataReplacementPage extends StatelessWidget {
                         color: colorScheme.primary,
                       ),
                     ),
-                    SizedBox(height: context.spacing.md),
+                    SizedBox(height: context.spacing.xs),
                     Text(
                       message,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -523,14 +527,14 @@ class _FloatingTabBar extends StatelessWidget {
     final safeSelectedIndex = itemCount == 0
         ? 0
         : selectedIndex.clamp(0, itemCount - 1).toInt();
-    final horizontalPadding = context.spacing.xs - context.spacing.xs / 4;
+    final horizontalPadding = context.spacing.xs;
     final verticalPadding = context.spacing.xs;
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
         Material(
-          color: colors.neutralSurfaceOverlay.withValues(alpha: 0.92),
+          color: colors.neutralSurfaceOverlay,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(context.radius.rPill),
@@ -552,7 +556,7 @@ class _FloatingTabBar extends StatelessWidget {
                   horizontalPadding + indicatorWidth * safeSelectedIndex;
 
               return SizedBox(
-                height: AppInsets.floatingNavHeight,
+                height: AppInsets.floatingNavHeight(context),
                 child: Stack(
                   children: [
                     Positioned(
@@ -560,17 +564,12 @@ class _FloatingTabBar extends StatelessWidget {
                       top: verticalPadding,
                       bottom: verticalPadding,
                       width: indicatorWidth,
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: context.spacing.xs / 4,
-                        ),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(
-                              context.radius.rPill,
-                            ),
-                            color: colors.primary,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            context.radius.rPill,
                           ),
+                          color: colors.primary,
                         ),
                       ),
                     ),
@@ -624,26 +623,37 @@ class _FloatingTabBarItem extends StatelessWidget {
         ? colorScheme.onPrimary
         : colorScheme.onSurfaceVariant;
 
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: context.spacing.xs / 4),
-      child: Semantics(
-        label: item.label,
-        button: true,
-        selected: isSelected,
-        child: GestureDetector(
-          key: ValueKey('bottom-tab-${item.label}'),
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: SizedBox(
-            height: VisualSpec.icon.minTapTarget,
-            child: Center(
-              child: Icon(
-                item.icon,
-                size: VisualSpec.icon.sizeDefault,
-                color: foregroundColor,
+    return Semantics(
+      label: item.label,
+      button: true,
+      selected: isSelected,
+      child: GestureDetector(
+        key: ValueKey('bottom-tab-${item.label}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              item.icon,
+              size: VisualSpec.icon.sizeDefault,
+              color: foregroundColor,
+            ),
+            ExcludeSemantics(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  item.label,
+                  style: context.typography.caption.copyWith(
+                    color: foregroundColor,
+                    fontWeight: isSelected
+                        ? AppFontWeights.semibold
+                        : AppFontWeights.medium,
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

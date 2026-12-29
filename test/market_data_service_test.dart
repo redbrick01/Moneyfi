@@ -6,12 +6,137 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:drift/native.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/analysis/services/benchmark_price_service.dart';
 import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 
 void main() {
+  test(
+    '24 one-minute polls during a 503 outage make only four requests',
+    () async {
+      final start = DateTime.utc(2026, 12, 18, 19, 15);
+      var now = start.subtract(const Duration(minutes: 5));
+      final cache = StoredPriceReads(now: () => now);
+      final calls = <int>[];
+      const saved = (
+        revision: 'saved',
+        prices: <Map<String, dynamic>>[
+          {'current_price': 123},
+        ],
+      );
+      await cache.read('owner', allowCached: true, fetch: (_) async => saved);
+      for (var minute = 0; minute < 24; minute++) {
+        now = start.add(Duration(minutes: minute));
+        await expectLater(
+          cache.read(
+            'owner',
+            allowCached: true,
+            fetch: (previous) async {
+              expect(previous, saved);
+              calls.add(minute);
+              throw const FunctionException(status: 503);
+            },
+          ),
+          throwsA(anyOf(isA<FunctionException>(), isA<PriceReadDeferred>())),
+        );
+      }
+      expect(calls, [0, 2, 6, 14]);
+      now = start.add(const Duration(minutes: 29));
+      final prices = await cache.read(
+        'owner',
+        allowCached: true,
+        fetch: (previous) async => previous!,
+      );
+      expect(prices.single['current_price'], 123);
+    },
+  );
+
+  test(
+    'automatic price failures back off across slots and reset on success',
+    () async {
+      var now = DateTime.utc(2026, 12, 19, 4, 14);
+      final cache = StoredPriceReads(now: () => now);
+      var requests = 0;
+      var failing = true;
+      Future<List<Map<String, dynamic>>> read() => cache.read(
+        'owner',
+        allowCached: true,
+        fetch: (_) async {
+          requests++;
+          if (failing) throw TimeoutException('upstream');
+          return (revision: 'ok', prices: <Map<String, dynamic>>[]);
+        },
+      );
+
+      for (final minutes in [2, 4, 8, 15, 15]) {
+        await expectLater(read(), throwsA(isA<TimeoutException>()));
+        final before = requests;
+        now = now.add(Duration(minutes: minutes - 1));
+        await expectLater(read(), throwsA(isA<PriceReadDeferred>()));
+        expect(requests, before);
+        now = now.add(const Duration(minutes: 1));
+      }
+      failing = false;
+      expect(await read(), isEmpty);
+      expect(requests, 6);
+      now = now.add(const Duration(minutes: 5));
+      failing = true;
+      await expectLater(read(), throwsA(isA<TimeoutException>()));
+      now = now.add(const Duration(minutes: 2));
+      failing = false;
+      expect(await read(), isEmpty);
+      expect(requests, 8);
+    },
+  );
+
+  test(
+    'manual reads bypass cooldown and a failed old account cannot delay a new one',
+    () async {
+      final cache = StoredPriceReads(now: () => DateTime.utc(2026));
+      var requests = 0;
+      Future<List<Map<String, dynamic>>> read(
+        String owner, {
+        bool manual = false,
+      }) => cache.read(
+        owner,
+        allowCached: !manual,
+        fetch: (_) async {
+          requests++;
+          if (!manual && owner == 'A') throw TimeoutException('upstream');
+          return (
+            revision: owner,
+            prices: <Map<String, dynamic>>[
+              {'owner': owner},
+            ],
+          );
+        },
+      );
+      await expectLater(read('A'), throwsA(isA<TimeoutException>()));
+      expect((await read('A', manual: true)).single['owner'], 'A');
+      expect((await read('A')).single['owner'], 'A');
+      expect(requests, 2);
+      cache.clear();
+      await expectLater(read('A'), throwsA(isA<TimeoutException>()));
+      expect((await read('B')).single['owner'], 'B');
+      expect(requests, 4);
+
+      final late = Completer<StoredPriceSnapshot>();
+      final pending = cache.read(
+        'A',
+        allowCached: true,
+        fetch: (_) => late.future,
+      );
+      cache.clear();
+      final observed = expectLater(pending, throwsA(isA<TimeoutException>()));
+      late.completeError(TimeoutException('old session'));
+      await observed;
+      await expectLater(read('A'), throwsA(isA<TimeoutException>()));
+      expect(requests, 5);
+    },
+  );
+
   test(
     'automatic price reads share each slot and manual reads bypass it',
     () async {

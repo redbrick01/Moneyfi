@@ -127,9 +127,11 @@ void main() {
           MaterialApp(theme: AppTheme.light, home: const MyPage()),
         );
         await tester.pumpAndSettle();
+        expect(find.text('앱 삭제 시 데이터 유실 가능'), findsOneWidget);
+        expect(find.text('이용 범위 보기'), findsNothing);
         expect(
           tester.getTopLeft(find.byType(AppUpdateSetting)).dy,
-          greaterThan(tester.getBottomLeft(find.text('동기화 설정이 필요해요')).dy),
+          greaterThan(tester.getBottomLeft(find.text('기기 내 저장만 지원')).dy),
         );
         if (appReleaseVersion.isEmpty) {
           const developmentVersion = '현재 버전 1.2.3+45 (개발 빌드)';

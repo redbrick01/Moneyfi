@@ -1,6 +1,10 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { authenticateUser } from "../_shared/auth.ts";
 
+import {
+  snapshotRateForUser,
+  storedSnapshotRate,
+} from "../_shared/snapshot_fx.ts";
 import { fetchAllRows } from "../_shared/paginated_rows.ts";
 
 type AssetRow = {
@@ -155,7 +159,7 @@ async function loadLatestExchangeRateFromDb(supabase: SupabaseClient<any>) {
   const response = ensureSupabaseResponse(
     await supabase
       .from("exchange_rates")
-      .select("rate")
+      .select("rate, recorded_at, source")
       .eq("currency_pair", "USD/KRW")
       .order("recorded_at", { ascending: false })
       .limit(1)
@@ -168,7 +172,8 @@ async function loadLatestExchangeRateFromDb(supabase: SupabaseClient<any>) {
     throw new Error(`Failed to load exchange rate: ${error.message}`);
   }
 
-  return parseNumber(data?.rate) || 1;
+  if (!data || data.source === "seed") return null;
+  return storedSnapshotRate(parseNumber(data.rate), data.recorded_at);
 }
 
 function extractUsdKrwRate(json: Record<string, unknown>): number | null {
@@ -240,7 +245,7 @@ async function fetchLatestExchangeRate(supabase: SupabaseClient<any>) {
     }
 
     const rate = extractUsdKrwRate(json as Record<string, unknown>);
-    if (rate == null) {
+    if (rate == null || !Number.isFinite(rate) || rate <= 1) {
       throw new Error("FX API response missing USD/KRW rate");
     }
 
@@ -425,7 +430,7 @@ async function createSnapshotForUser(
   supabase: SupabaseClient<any>,
   userId: string,
   snapshotDate: string,
-  usdKrwRate: number,
+  latestRate: number | null,
 ) {
   const [assets, holdings, cashAccounts] = await Promise.all([
     loadAssets(supabase, userId),
@@ -439,6 +444,16 @@ async function createSnapshotForUser(
       snapshot_date: snapshotDate,
       created: false,
       reason: "no_assets",
+    };
+  }
+
+  const usdKrwRate = snapshotRateForUser(latestRate, holdings, cashAccounts);
+  if (usdKrwRate === null) {
+    return {
+      user_id: userId,
+      snapshot_date: snapshotDate,
+      created: false,
+      reason: "missing_usd_krw_rate",
     };
   }
 
@@ -710,15 +725,19 @@ Deno.serve(async (req) => {
       );
     }
 
+    const missingFx = results.filter((r) =>
+      r.reason === "missing_usd_krw_rate"
+    ).length;
     return new Response(
       JSON.stringify({
-        ok: true,
+        ok: missingFx === 0,
+        missing_fx_user_count: missingFx,
         snapshot_date: snapshotDate,
         processed_user_count: userIds.length,
         results,
       }),
       {
-        status: 200,
+        status: missingFx > 0 ? 503 : 200,
         headers: jsonHeaders,
       },
     );

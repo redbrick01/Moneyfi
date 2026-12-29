@@ -10,8 +10,10 @@ void main() {
     required String date,
     required String type,
     required String name,
+    int? eventId,
   }) {
     return TransactionItem(
+      ledgerEventId: eventId,
       date: date,
       type: type,
       name: name,
@@ -62,6 +64,62 @@ void main() {
     );
   }
 
+  test(
+    'export masks values, quantities, names and transaction details by default',
+    () {
+      final payload = buildGptDbSummaryPayload(
+        assets: [
+          asset(
+            title: '개인계좌',
+            holdings: [
+              holding(
+                name: '테스트종목ABC',
+                transactions: [
+                  transaction(date: '2026-06-05', type: 'buy', name: '개인 메모'),
+                ],
+              ),
+            ],
+          ),
+        ],
+        targetRatios: const {},
+        transactionDates: const ['2026-06-05'],
+        snapshots: const [],
+        generatedAt: DateTime(2026, 6, 5),
+      );
+      final report = buildGptDbSummaryReportText(payload);
+      for (final value in [
+        '개인계좌',
+        '테스트종목ABC',
+        '개인 메모',
+        '_krw',
+        '1200',
+        'recent_transactions',
+        'first_transaction_date',
+      ]) {
+        expect(report, isNot(contains(value)));
+      }
+      expect(report, contains('allocation_rate'));
+      final masked = buildGptDbSummaryReportText(
+        payload,
+        includeTransactions: true,
+      );
+      expect(masked, contains('recent_transactions'));
+      for (final value in ['amount', 'quantity', '개인 메모', '테스트종목ABC', '1000']) {
+        expect(masked, isNot(contains(value)));
+      }
+      final full = buildGptDbSummaryReportText(
+        payload,
+        maskAmounts: false,
+        includeNames: true,
+        includeTransactions: true,
+      );
+      expect(full, contains('1200'));
+      expect(full, contains('테스트종목ABC'));
+      expect(full, contains('quantity'));
+      expect(full, isNot(contains('개인 메모')));
+    },
+  );
+
   test('GPT DB summary excludes hidden assets and hidden holdings', () {
     final payload = buildGptDbSummaryPayload(
       assets: [
@@ -104,14 +162,25 @@ void main() {
               name: 'Visible holding',
               transactions: [
                 transaction(date: '2026.06.05', type: '매수', name: '최근 매수'),
-                transaction(date: '2026.05.20', type: '매도', name: '오래된 매도'),
+                transaction(date: '2026.05.29', type: '매도', name: '오래된 매도'),
+                transaction(
+                  date: '2026.06.04',
+                  type: '정산',
+                  name: '숨김 거래 연결',
+                  eventId: 17,
+                ),
               ],
             ),
             holding(
               name: 'Hidden holding',
               isHidden: true,
               transactions: [
-                transaction(date: '2026.06.04', type: '매수', name: '숨김 최근 매수'),
+                transaction(
+                  date: '2026.06.04',
+                  type: '매수',
+                  name: '숨김 최근 매수',
+                  eventId: 17,
+                ),
               ],
             ),
           ],

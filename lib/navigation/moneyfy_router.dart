@@ -60,7 +60,8 @@ GoRouter buildMoneyfyRouter({
       GoRoute(
         path: MoneyfyRoutePaths.assetCreate,
         name: MoneyfyRouteNames.assetCreate,
-        builder: (context, state) => const AssetFormPage(),
+        builder: (context, state) =>
+            AssetFormPage(returnCreatedId: state.extra == true),
       ),
       GoRoute(
         path: MoneyfyRoutePaths.assetBuyCreatePattern,
@@ -170,6 +171,7 @@ GoRouter buildMoneyfyRouter({
             holdingId: holdingId,
             holdingClientId: state.uri.queryParameters['holdingClientId'],
             focusHistory: state.uri.queryParameters['history'] == '1',
+            historyRange: extra is HoldingDetailRouteArgs ? extra.historyRange : null,
           );
         },
       ),

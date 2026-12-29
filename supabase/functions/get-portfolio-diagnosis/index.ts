@@ -1,5 +1,7 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 
+import { matchesDiagnosisInput } from "../_shared/diagnosis_cache.ts";
+
 const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY") ?? "";
 const OPENAI_MODEL = Deno.env.get("OPENAI_MODEL") ?? "gpt-5-mini";
 
@@ -1009,9 +1011,10 @@ async function fetchRecentDiagnosisHistory(params: {
   const { data, error } = await admin
     .from("portfolio_diagnosis_history")
     .select(
-      "model, created_at, diagnosis_json, input_tokens, output_tokens, total_tokens, reasoning_tokens, cached_input_tokens, usage_json, openai_request_id, openai_response_id",
+      "model, created_at, normalized_portfolio, diagnosis_json, input_tokens, output_tokens, total_tokens, reasoning_tokens, cached_input_tokens, usage_json, openai_request_id, openai_response_id",
     )
     .eq("user_id", params.userId)
+    .eq("analysis_source", "openai_model")
     .gte("created_at", fromIso)
     .order("created_at", { ascending: false })
     .limit(1)
@@ -1021,6 +1024,14 @@ async function fetchRecentDiagnosisHistory(params: {
     throw new Error(`Failed to fetch diagnosis history: ${error.message}`);
   }
   if (!data || typeof data !== "object") return null;
+  if (
+    !matchesDiagnosisInput(
+      data.normalized_portfolio,
+      params.normalizedPortfolio,
+    )
+  ) {
+    return null;
+  }
   if (!data.diagnosis_json || typeof data.diagnosis_json !== "object") {
     return null;
   }
@@ -1130,6 +1141,7 @@ Deno.serve(async (req) => {
             openai_response_id: historyHit.openai_response_id,
             used_fallback: false,
             cache_hit: true,
+            portfolio_matched: true,
             cache_window_hours: 48,
           },
         });

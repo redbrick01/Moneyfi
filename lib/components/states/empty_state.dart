@@ -13,7 +13,7 @@ class EmptyStateCard extends StatelessWidget {
   const EmptyStateCard({
     super.key,
     required this.title,
-    required this.description,
+    this.description,
     this.icon = AppIconName.inbox,
     this.actionLabel,
     this.onAction,
@@ -24,7 +24,7 @@ class EmptyStateCard extends StatelessWidget {
   });
 
   final String title;
-  final String description;
+  final String? description;
   final AppIconName icon;
   final String? actionLabel;
   final VoidCallback? onAction;
@@ -59,16 +59,18 @@ class EmptyStateCard extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        SizedBox(height: context.spacing.xs),
-        Text(
-          description,
-          style: context.typography.meta,
-          textAlign: TextAlign.center,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
+        if (description case final text?) ...[
+          SizedBox(height: context.spacing.xs),
+          Text(
+            text,
+            style: context.typography.meta,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
         if (actionLabel != null && onAction != null) ...[
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           AppPrimaryButton(
             label: actionLabel!,
             onPressed: onAction,
@@ -99,7 +101,7 @@ class EmptyStateCard extends StatelessWidget {
 
     return variant == EmptyStateVariant.standalone
         ? Padding(
-            padding: EdgeInsets.only(bottom: context.spacing.xl),
+            padding: EdgeInsets.only(bottom: context.spacing.sectionGap),
             child: card,
           )
         : card;

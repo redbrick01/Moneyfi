@@ -38,15 +38,15 @@ class AppDetailSection extends StatelessWidget {
               ),
               if (trailing != null) ...[
                 if (showHeaderTrailingDivider) ...[
-                  SizedBox(width: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(width: context.spacing.xs),
                   Container(width: 1, height: 24, color: dividerColor),
-                  SizedBox(width: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(width: context.spacing.xs),
                 ],
                 trailing!,
               ],
             ],
           ),
-          SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
+          SizedBox(height: context.spacing.xs),
           if (wrapBodyWithInnerPanel)
             AppInnerPanel(
               padding: EdgeInsets.all(context.cardPadding()),

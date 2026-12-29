@@ -34,7 +34,7 @@ class MetricRow extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(context.radius.rSm),
       child: Padding(
-        padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+        padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
         child: Row(
           children: [
             Expanded(child: Text(label, style: context.typography.meta)),

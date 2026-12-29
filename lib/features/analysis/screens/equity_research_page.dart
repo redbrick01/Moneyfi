@@ -314,18 +314,13 @@ class _EquityResearchPageState extends State<EquityResearchPage> {
             if (snapshot.hasError)
               const _ResearchEmptyState(
                 title: '리서치를 불러오지 못했어요',
-                message: '로그인 상태, Supabase 노출 스키마, RLS 권한을 확인해 주세요.',
+                message: '로그인 상태를 확인해 주세요.',
               )
             else if (snapshot.connectionState == ConnectionState.waiting &&
                 selectedReport == null)
               const _ResearchLoadingState()
             else if (reports.isEmpty)
-              _ResearchEmptyState(
-                title: '표시할 리포트가 없어요',
-                message: _isTickerScopedEntry
-                    ? '${_selectedTicker ?? ''} 리포트가 생성되면 여기에 표시됩니다.'
-                    : 'equity_research.research_reports에 데이터가 쌓이면 표시됩니다.',
-              )
+              const _ResearchEmptyState(title: '리포트 없음')
             else if (visibleReports.isEmpty)
               _ResearchEmptyState(
                 title: hasSearchQuery
@@ -333,11 +328,6 @@ class _EquityResearchPageState extends State<EquityResearchPage> {
                     : _isTickerScopedEntry
                     ? '${_selectedTicker ?? ''} 리포트가 없어요'
                     : '보유 종목 리포트가 없어요',
-                message: hasSearchQuery
-                    ? '티커, 회사명, 결론 키워드를 조금 넓혀 보세요.'
-                    : _isTickerScopedEntry
-                    ? '${_selectedTicker ?? ''}에 연결된 리포트가 아직 없습니다.'
-                    : '검색어를 입력하면 보유하지 않은 종목의 리포트도 확인할 수 있어요.',
               )
             else if (selectedReport != null && detail != null)
               _ResearchContent(
@@ -402,44 +392,44 @@ class _ResearchContent extends StatelessWidget {
             selectedReportId: selectedReport.id,
             onSelected: onReportSelected,
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         _ReportOverviewCard(report: selectedReport),
-        SizedBox(height: context.spacing.md),
+        SizedBox(height: context.spacing.sectionGap),
         if (detail.metrics.isNotEmpty) ...[
           _MetricCard(metrics: detail.metrics),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         if (detail.theses.isNotEmpty) ...[
           _ThesisCard(theses: detail.theses),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         if (detail.valuationViews.isNotEmpty) ...[
           _ValuationCard(
             views: detail.valuationViews,
             currentPrice: currentPrice,
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         if (detail.risks.isNotEmpty) ...[
           _RiskCard(risks: detail.risks),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         if (detail.catalysts.isNotEmpty) ...[
           _CatalystCard(catalysts: detail.catalysts),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         if (detail.scenarios.isNotEmpty) ...[
           _ScenarioCard(scenarios: detail.scenarios),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         if (detail.monitoringIndicators.isNotEmpty) ...[
           _MonitoringCard(indicators: detail.monitoringIndicators),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
         if (detail.sourceDocuments.isNotEmpty) ...[
           _SourceDocumentCard(documents: detail.sourceDocuments),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.sectionGap),
         ],
       ],
     );
@@ -509,8 +499,8 @@ class _ResearchToolbar extends StatelessWidget {
                       size: VisualSpec.icon.sizeSmall,
                     ),
                     prefixIconConstraints: BoxConstraints(
-                      minWidth: context.spacing.xl + context.spacing.sm,
-                      minHeight: context.spacing.xxl,
+                      minWidth: 44.0,
+                      minHeight: VisualSpec.icon.minTapTarget,
                     ),
                     suffixIcon: searchController.text.trim().isEmpty
                         ? null
@@ -523,12 +513,12 @@ class _ResearchToolbar extends StatelessWidget {
                             ),
                           ),
                     suffixIconConstraints: BoxConstraints(
-                      minWidth: context.spacing.xxl,
-                      minHeight: context.spacing.xxl,
+                      minWidth: VisualSpec.icon.minTapTarget,
+                      minHeight: VisualSpec.icon.minTapTarget,
                     ),
                     constraints: BoxConstraints(
-                      minHeight: context.spacing.xxl,
-                      maxHeight: context.spacing.xxl,
+                      minHeight: VisualSpec.icon.minTapTarget,
+                      maxHeight: VisualSpec.icon.minTapTarget,
                     ),
                     contentPadding: EdgeInsets.symmetric(
                       horizontal: context.spacing.sm,
@@ -633,7 +623,7 @@ class _ResearchFilterButton extends StatelessWidget {
             ),
             label: const Text('필터'),
             style: OutlinedButton.styleFrom(
-              minimumSize: Size(0, context.spacing.xxl),
+              minimumSize: Size(0, VisualSpec.icon.minTapTarget),
               padding: EdgeInsets.symmetric(horizontal: context.spacing.sm),
               foregroundColor: isActive
                   ? colorScheme.primary
@@ -654,12 +644,10 @@ class _ResearchFilterButton extends StatelessWidget {
               top: -4,
               child: Container(
                 constraints: BoxConstraints(
-                  minWidth: VisualSpec.icon.sizeBadge - context.spacing.xs / 4,
-                  minHeight: VisualSpec.icon.sizeBadge - context.spacing.xs / 4,
+                  minWidth: VisualSpec.icon.sizeBadge - 2,
+                  minHeight: VisualSpec.icon.sizeBadge - 2,
                 ),
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.spacing.xs - context.spacing.xs / 4,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: colorScheme.primary,
@@ -712,7 +700,7 @@ class _ResearchActiveFilterSummary extends StatelessWidget {
           style: TextButton.styleFrom(
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
-            minimumSize: Size(0, context.spacing.xl),
+            minimumSize: const Size(0, 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: const Text('초기화'),
@@ -804,11 +792,11 @@ class _ReportOverviewCard extends StatelessWidget {
             ),
           ),
           if (report.oneLineConclusion.isNotEmpty) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             _CalloutBlock(body: report.oneLineConclusion),
           ],
           if (report.summary.isNotEmpty) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             Text(report.summary, style: context.typography.body),
           ],
         ],
@@ -1439,7 +1427,7 @@ class _SourceDocumentRow extends StatelessWidget {
             ? null
             : () => _openUrl(context, document.url),
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+          padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1608,10 +1596,10 @@ class _ResearchLoadingState extends StatelessWidget {
 }
 
 class _ResearchEmptyState extends StatelessWidget {
-  const _ResearchEmptyState({required this.title, required this.message});
+  const _ResearchEmptyState({required this.title, this.message});
 
   final String title;
-  final String message;
+  final String? message;
 
   @override
   Widget build(BuildContext context) {

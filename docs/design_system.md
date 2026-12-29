@@ -1,6 +1,6 @@
 # Moneyfy Design System
 
-Updated: 2026-11-21
+Updated: 2026-12-18
 
 This is the entry point for Moneyfy UI policy and implementation. The Dart sources below own the runtime values. Update the relevant source, any public usage guidance in this document, and the platform metadata that consumes the changed value in the same change. Brand artwork and historical reports provide context.
 
@@ -31,23 +31,23 @@ Key principles:
 | Reusable copy | [CopySpec](../lib/design_system/spec/copy_spec.dart) | Shared labels where defined |
 | Platform assets | [Assets](../assets/README.md), [Web manifest](../web/manifest.json) | Native icons, launch assets, and installed web app metadata |
 
-[Context extensions](../lib/design_system/context_extensions.dart) expose the registered theme tokens. [The app entry point](../lib/main.dart) currently selects the light theme. `AppTheme.dark` defines separate surface and text roles for dark-theme widget coverage.
+[Context extensions](../lib/design_system/context_extensions.dart) expose the registered theme tokens. [The app entry point](../lib/main.dart) follows system appearance and text scaling. Test large amounts and calendar cells at 1.3× and 2× on narrow screens.
 
 ## Brand Palette
 
 | Token | Hex | Role |
 | --- | --- | --- |
 | Brand blue | `#3A6DFF` | Actions, links, light selection labels, web manifest, price chart, and first allocation slice |
-| Brand red | `#E93A51` | Coral for losses, withdrawals, errors, destructive actions, and chart markers |
+| Brand red | `#E93A51` | Coral for market gains, withdrawals, errors, destructive actions, and chart markers |
 | Selection surface (light) | `#EBF0FF` | Selected pills, filters, and form choices |
 | Selection surface and text (dark) | `#263861` / `#FFFFFF` | Selected pills and choices |
 | On Primary | `#FFFFFF` | Text or icon on brand-blue fills |
 | Warning fill | `#FFB800` | Bright warning surface paired with dark text |
-| Success foreground (light / dark) | `#3A6DFF` / `#3A6DFF` | Blue for positive amounts, returns, and success |
+| Success foreground (light / dark) | `#3A6DFF` / `#3A6DFF` | Blue for deposits, market losses, and success |
 | Warning foreground (light / dark) | `#9A4C06` / `#FFAA65` | Orange for warning text and icons |
 | Primary text (light / dark) | `#111111` / `#FFFFFF` | Headlines, body text, and ordinary amounts |
 | Secondary text (light / dark) | `#595959` / `#ADADAD` | Captions, labels, and metadata |
-| Border | `#DEE1E6` | Default divider and outline |
+| Border (light / dark) | `#DEE1E6` / `#424854` | Default divider and outline |
 | Soft Neutral | `#EEF0F3` | Subtle container, status container, icon plate |
 | Surface Muted | `#F7F7F7` | Low-emphasis background band |
 | Canvas | `#FFFFFF` | App background and card base |
@@ -65,9 +65,9 @@ See [brand artwork and palette references](brand/README.md) and the [pill refere
 ### Semantic State
 
 - Use success, warning, and error tokens only for state communication.
-- Success: positive returns, completed states, confirmation indicators.
+- Use the success role for deposits and completed states.
 - Warning: attention or review-needed states.
-- Error: destructive actions, validation errors, negative returns.
+- Use the error role for withdrawals, destructive actions and validation errors.
 - Semantic colors should usually appear as text, icon, border, or small accent. Avoid large filled cards unless the surface is intentionally a status container.
 
 ### Surface and Text
@@ -86,8 +86,9 @@ See [brand artwork and palette references](brand/README.md) and the [pill refere
 - Individual asset colors may be derived from deterministic seeds through `MoneyfyChartPalette.colorForAsset`.
 - Allocation shows up to six named slices in rank order. Remaining positions share the slate `#6A7A99` slice labeled 기타, and the full legend preserves individual access.
 - The ranked palette uses blue `#3A6DFF`, orange `#DB6502`, violet `#9251EA`, green `#03A14A`, magenta `#C542AF`, and teal `#04A19B`. Individual asset colors also use brand red `#E93A51`.
-- Transaction type badges use the neutral pill style. External deposits and withdrawals use the positive and negative foregrounds on the amount.
-- Calendar pivot-day labels use the primary color and bold type. Price chart markers pair buy triangles, sell squares, and dividend circles with matching shapes in the selected-date labels.
+- Weekly transaction lists use leading type badges. Tinted red buys and blue sells match the chart markers. Blue outlined deposits and red outlined withdrawals follow the direction of cash flow. Income uses amber and other types use a neutral pill. Detail screens retain neutral badges. External deposits and withdrawals use the positive and negative foregrounds on the amount.
+- Weekly transaction type badges use text only. Selected filters and sheet options show a trailing check. Multiple values in a section match any of those values. Each active section must match the transaction.
+- Calendar pivot-day labels use bold, underlined red text. A primary-colored border marks a saved snapshot. A dot below the day marks visible transactions. Price chart markers pair buy triangles, sell squares, and dividend circles with matching shapes in the selected-date labels.
 - Positive and negative performance contributions use their semantic foreground for both the dot and the signed amount.
 
 ## Typography
@@ -128,33 +129,20 @@ Typography rules:
 
 ## Spacing and Surfaces
 
+Use only 8, 16 and 24dp for layout spacing. Let the parent own the gap so adjacent children do not add their own margins.
+
 | Token | Value | Role |
 | --- | ---: | --- |
-| `xs` | 8 | Compact gaps |
-| `sm` | 12 | Small internal spacing |
-| `md` | 20 | Default card/content rhythm |
-| `lg` | 24 | Page and grouped spacing |
-| `xl` / `sectionGap` | 32 | Section separation |
-| `xxl` | 48 | Large vertical separation |
-| `xxxl` | 96 | Rare major separation |
-| `pageTop` | 24 | Page top inset |
-| `pageBottomInset` | 132 | Base inset used by `MoneyfyPage` and floating snackbars |
+| `sm` (also `xs`) | 8 | Related items, including labels and inputs, card titles and bodies, and adjacent controls |
+| `md` | 16 | Card padding and page gutters through 430dp |
+| `lg`, `sectionGap`, `pageTop` | 24 | Independent groups, page top and page gutters above 430dp |
 
-Responsive horizontal padding:
-
-| Width | Padding |
-| ---: | ---: |
-| `<= 360dp` | 14 |
-| `<= 430dp` | 16 |
-| `> 430dp` | 24 |
-
-Page padding via `AppInsets` adds system safe area, a 12dp default gap, and 72dp on pages with floating navigation. The shell uses the same navigation height.
-
-Surface rules:
-
+- Align page headings and section headings with the text inside cards. A dense card reduces vertical padding to 8dp and keeps 16dp horizontally. Draw the border without shifting the content.
+- Forms use the page gutter as the common text edge. A form section with a card splits the gutter between the outside margin and an 8dp inner inset. Keep the 24dp gap between sections in the form scaffold.
+- The floating bar labels are 홈, 비중, 거래, 분석 and 내 정보. `AppInsets` reserves the bar height (72dp at default text size), its bottom offset and an 8dp gap. The bar grows with the caption scale. Count the system safe area once. Transaction amounts move to a full-width line when they exceed their column.
+- Control sizes, touch targets, chart geometry and system insets are independent of the spacing scale.
 - Cards use `VisualSpec.surface.radiusCard` (`16`) unless a component has a documented reason.
 - Sheets and dialogs use `VisualSpec.surface.radiusSheet` (`24`).
-- Normal card padding is 16dp at widths up to 430dp and 20dp above 430dp. Dense card padding is 12dp.
 - `SectionCard` uses the base or raised theme surface. In light theme these are `#F7F7F7` and `#EEF0F3`. Overlay surfaces use white.
 - Rows should keep stable heights and avoid text overlap at 360dp and text scale 1.3.
 

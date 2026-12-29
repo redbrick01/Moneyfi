@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moneyfy/components/icons/app_icon_button.dart';
 
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/section_card.dart';
@@ -8,21 +9,77 @@ import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/widgets/moneyfy_ui.dart';
 
-class DividendInterestAnalysisPage extends StatelessWidget {
+class DividendInterestAnalysisPage extends StatefulWidget {
   const DividendInterestAnalysisPage({super.key});
+
+  @override
+  State<DividendInterestAnalysisPage> createState() => _IncomePageState();
+}
+
+class _IncomePageState extends State<DividendInterestAnalysisPage> {
+  late final _reports = AppDatabase.instance
+      .watchVisibleIncomeTransactions()
+      .asyncMap(_loadIncomeAnalysisReport);
 
   @override
   Widget build(BuildContext context) {
     return MoneyfyPage(
       title: '배당/이자 분석',
       children: [
-        FutureBuilder<_IncomeAnalysisReport>(
-          future: _loadIncomeAnalysisReport(),
+        StreamBuilder<_IncomeSummary>(
+          stream: _reports,
           builder: (context, snapshot) {
-            final report = snapshot.data ?? const _IncomeAnalysisReport.empty();
+            final summary = snapshot.data;
+            if (summary == null) {
+              return _IncomeSectionCard(
+                title: '배당/이자 총합',
+                child: snapshot.hasError
+                    ? const Text('배당과 이자 내역을 불러오지 못했어요.')
+                    : const LinearProgressIndicator(),
+              );
+            }
+            final report = summary.report;
+            if (report == null) {
+              return _IncomeSectionCard(
+                title: '배당/이자 총합',
+                subtitle: '숨긴 자산·종목·계좌 제외',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ...summary.sourceTotals.map(
+                      (amount) =>
+                          Text(amount, style: context.typography.pageTitle),
+                    ),
+                    const Text('환율 미확인 · 원화 환산과 기간별 분석을 보류했어요.'),
+                    SizedBox(height: context.spacing.sectionGap),
+                    const Text('최근 배당/이자 내역'),
+                    for (final row in summary.rows.take(30))
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(row.holdingName),
+                        subtitle: Text(
+                          "${row.date} · ${row.action == 'dividend' ? '배당' : '이자'}",
+                        ),
+                        trailing: Text(
+                          MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+                            row.amount.abs(),
+                            sourceCurrency: row.currencyCode,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }
+            if (report.transactions.isEmpty) {
+              return const _IncomeSectionCard(
+                title: '배당/이자 총합',
+                child: _EmptyIncomeText(),
+              );
+            }
             return Column(
               children: [
-                _IncomeSummaryCard(report: report),
+                _IncomeSummaryCard(report: report, summary: summary),
                 SizedBox(height: context.spacing.sectionGap),
                 _MonthlyIncomeTrendCard(months: report.months),
                 SizedBox(height: context.spacing.sectionGap),
@@ -41,7 +98,9 @@ class DividendInterestAnalysisPage extends StatelessWidget {
 }
 
 class _IncomeSummaryCard extends StatelessWidget {
-  const _IncomeSummaryCard({required this.report});
+  const _IncomeSummaryCard({required this.report, required this.summary});
+
+  final _IncomeSummary summary;
 
   final _IncomeAnalysisReport report;
 
@@ -49,19 +108,32 @@ class _IncomeSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return _IncomeSectionCard(
       title: '배당/이자 총합',
-      subtitle: report.transactions.isEmpty
-          ? '기록된 배당/이자 거래가 없습니다.'
-          : '${report.firstMonth ?? '-'} ~ ${report.lastMonth ?? '-'}',
+      help: const AppInfoButton(
+        title: '배당·이자 집계 기준',
+        message: '숨긴 자산·종목·계좌는 제외해요. 월평균은 첫 수령월부터 마지막 수령월까지 수입이 없는 달도 0원으로 포함해요.',
+      ),
+      subtitle: report.monthCount == 0
+          ? '수령일 미확인 · 월평균 계산 보류'
+          : '${report.firstMonth} ~ ${report.lastMonth} · ${report.monthCount}개월',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (summary.usd > 0) ...[
+            Text(
+              summary.sourceTotals.join(' · '),
+              style: context.typography.cardTitle,
+            ),
+            Text(
+              '전체 기간에 최신 저장 환율 적용 · 1달러 = ${_formatCurrency(summary.rate!)}',
+            ),
+          ],
           Text(
             _formatCurrency(report.totalIncome),
             style: context.typography.pageTitle.copyWith(
               color: context.colors.neutralText,
             ),
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           Row(
             children: [
               Expanded(
@@ -85,7 +157,9 @@ class _IncomeSummaryCard extends StatelessWidget {
               Expanded(
                 child: _MiniMetric(
                   label: '월평균',
-                  value: _formatCurrency(report.averageMonthlyIncome),
+                  value: report.monthCount == 0
+                      ? '-'
+                      : _formatCurrency(report.averageMonthlyIncome),
                 ),
               ),
               SizedBox(width: context.spacing.sm),
@@ -110,10 +184,34 @@ class _MonthlyIncomeTrendCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final recentMonths = months.take(12).toList(growable: false);
+    final now = DateTime.now();
+    final byMonth = {
+      for (final item in months)
+        if (_validMonth.hasMatch(item.key)) item.key: item,
+    };
+    final recentMonths = <_IncomePeriodTotal>[];
+    for (var offset = 0; offset < 12 && byMonth.isNotEmpty; offset++) {
+      final date = DateTime(now.year, now.month - offset);
+      final key = date.toIso8601String().substring(0, 7).replaceAll('-', '');
+      // Months before the first recorded income have no known coverage.
+      if (key.compareTo(byMonth.keys.last) < 0) break;
+      recentMonths.add(
+        byMonth[key] ??
+            _IncomePeriodTotal(
+              key: key,
+              label: _formatMonthLabel(key),
+              dividend: 0,
+              interest: 0,
+            ),
+      );
+    }
+    final maxTotal = recentMonths.fold<double>(
+      0,
+      (max, row) => row.total > max ? row.total : max,
+    );
     return _IncomeSectionCard(
       title: '월별 배당/이자',
-      subtitle: '최근 12개월 기준',
+      subtitle: '최근 12개월',
       child: recentMonths.isEmpty
           ? const _EmptyIncomeText()
           : Column(
@@ -124,17 +222,10 @@ class _MonthlyIncomeTrendCard extends StatelessWidget {
                     total: recentMonths[index].total,
                     dividend: recentMonths[index].dividend,
                     interest: recentMonths[index].interest,
-                    maxTotal: recentMonths
-                        .map((item) => item.total)
-                        .fold<double>(
-                          0,
-                          (max, value) => value > max ? value : max,
-                        ),
+                    maxTotal: maxTotal,
                   ),
                   if (index != recentMonths.length - 1)
-                    SizedBox(
-                      height: context.spacing.sm + context.spacing.xs / 4,
-                    ),
+                    SizedBox(height: context.spacing.xs),
                 ],
               ],
             ),
@@ -151,7 +242,6 @@ class _YearlyIncomeTotalCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return _IncomeSectionCard(
       title: '연 총합',
-      subtitle: '연도별 배당/이자 합계',
       child: years.isEmpty
           ? const _EmptyIncomeText()
           : Column(
@@ -175,7 +265,6 @@ class _IncomeSourceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return _IncomeSectionCard(
       title: '종목별 배당/이자',
-      subtitle: '수입이 큰 순서',
       child: sources.isEmpty
           ? const _EmptyIncomeText()
           : Column(
@@ -217,8 +306,10 @@ class _IncomeSectionCard extends StatelessWidget {
     required this.title,
     required this.child,
     this.subtitle,
+    this.help,
   });
 
+  final Widget? help;
   final String title;
   final String? subtitle;
   final Widget child;
@@ -227,6 +318,7 @@ class _IncomeSectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionCard(
       title: title,
+      headerTrailing: help,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -237,7 +329,7 @@ class _IncomeSectionCard extends StatelessWidget {
                 color: context.colors.neutralTextMuted,
               ),
             ),
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
           ],
           child,
         ],
@@ -329,7 +421,7 @@ class _IncomeBarRow extends StatelessWidget {
             backgroundColor: context.colors.neutralSurfaceRaised,
           ),
         ),
-        SizedBox(height: context.spacing.xs - context.spacing.xs / 4),
+        SizedBox(height: context.spacing.xs),
         Text(
           '배당 ${_formatCurrency(dividend)} · 이자 ${_formatCurrency(interest)}',
           style: theme.textTheme.bodySmall?.copyWith(
@@ -356,7 +448,7 @@ class _IncomePeriodRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(item.label, style: theme.textTheme.titleMedium),
-              SizedBox(height: context.spacing.xs / 2),
+              SizedBox(height: context.spacing.xs),
               Text(
                 '배당 ${_formatCurrency(item.dividend)} · 이자 ${_formatCurrency(item.interest)}',
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -392,7 +484,7 @@ class _IncomeSourceRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(item.name, style: theme.textTheme.titleMedium),
-              SizedBox(height: context.spacing.xs / 2),
+              SizedBox(height: context.spacing.xs),
               Text(
                 [
                   item.assetName,
@@ -435,7 +527,7 @@ class _IncomeTransactionRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(item.name, style: theme.textTheme.titleMedium),
-              SizedBox(height: context.spacing.xs / 2),
+              SizedBox(height: context.spacing.xs),
               Text(
                 '${item.date} · ${item.assetName}',
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -463,7 +555,7 @@ class _EmptyIncomeText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(
-      '배당/이자 거래를 추가하면 여기에 표시됩니다.',
+      '배당·이자 내역 없음',
       style: context.typography.body.copyWith(
         color: context.colors.neutralTextMuted,
       ),
@@ -471,10 +563,43 @@ class _EmptyIncomeText extends StatelessWidget {
   }
 }
 
-Future<_IncomeAnalysisReport> _loadIncomeAnalysisReport() async {
-  final db = AppDatabase.instance;
-  final usdKrwRate = await db.fetchLatestExchangeRate() ?? 1.0;
-  final ledgerRows = await db.fetchLedgerIncomeTransactions();
+class _IncomeSummary {
+  const _IncomeSummary(this.rows, this.usd, this.krw, this.rate, this.report);
+
+  final List<LedgerIncomeTransactionRecord> rows;
+  final double usd;
+  final double krw;
+  final double? rate;
+  final _IncomeAnalysisReport? report;
+
+  List<String> get sourceTotals => [
+    if (krw > 0) _formatCurrency(krw),
+    if (usd > 0)
+      MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+        usd,
+        sourceCurrency: 'USD',
+      ),
+  ];
+}
+
+Future<_IncomeSummary> _loadIncomeAnalysisReport(
+  List<LedgerIncomeTransactionRecord> ledgerRows,
+) async {
+  var krw = 0.0;
+  var usd = 0.0;
+  for (final row in ledgerRows) {
+    if (row.currencyCode.toUpperCase() == 'USD') {
+      usd += row.amount.abs();
+    } else {
+      krw += row.amount.abs();
+    }
+  }
+  final usdKrwRate = usd > 0
+      ? await AppDatabase.instance.fetchValuationRate()
+      : null;
+  if (usd > 0 && usdKrwRate == null) {
+    return _IncomeSummary(ledgerRows, usd, krw, null, null);
+  }
   final transactions = ledgerRows
       .map((row) {
         final type = switch (row.action) {
@@ -482,10 +607,10 @@ Future<_IncomeAnalysisReport> _loadIncomeAnalysisReport() async {
           'interest' => '이자',
           _ => row.action,
         };
-        final amountKrw = _toKrw(
+        final amountKrw = amountInKrw(
           row.amount.abs(),
           row.currencyCode,
-          row.currencyCode.toUpperCase() == 'USD' ? usdKrwRate : 1.0,
+          usdKrwRate,
         );
         if (amountKrw <= 0) return null;
         return _IncomeTransaction(
@@ -514,11 +639,17 @@ Future<_IncomeAnalysisReport> _loadIncomeAnalysisReport() async {
   );
   final sourceTotals = _buildSourceTotals(transactions);
 
-  return _IncomeAnalysisReport(
-    transactions: transactions,
-    months: monthTotals,
-    years: yearTotals,
-    sources: sourceTotals,
+  return _IncomeSummary(
+    ledgerRows,
+    usd,
+    krw,
+    usdKrwRate,
+    _IncomeAnalysisReport(
+      transactions: transactions,
+      months: monthTotals,
+      years: yearTotals,
+      sources: sourceTotals,
+    ),
   );
 }
 
@@ -576,6 +707,8 @@ List<_IncomeSourceTotal> _buildSourceTotals(
     ..sort((a, b) => b.total.compareTo(a.total));
 }
 
+final _validMonth = RegExp(r'^\d{4}(0[1-9]|1[0-2])$');
+
 class _IncomeAnalysisReport {
   const _IncomeAnalysisReport({
     required this.transactions,
@@ -583,12 +716,6 @@ class _IncomeAnalysisReport {
     required this.years,
     required this.sources,
   });
-
-  const _IncomeAnalysisReport.empty()
-    : transactions = const [],
-      months = const [],
-      years = const [],
-      sources = const [];
 
   final List<_IncomeTransaction> transactions;
   final List<_IncomePeriodTotal> months;
@@ -606,10 +733,17 @@ class _IncomeAnalysisReport {
       .where((item) => item.type == '이자')
       .fold<double>(0, (sum, item) => sum + item.amountKrw);
 
-  double get averageMonthlyIncome {
-    if (months.isEmpty) return 0;
-    return totalIncome / months.length;
+  int get monthCount {
+    if (months.isEmpty || months.any((row) => !_validMonth.hasMatch(row.key))) {
+      return 0;
+    }
+    int ordinal(String key) =>
+        int.parse(key.substring(0, 4)) * 12 + int.parse(key.substring(4, 6));
+    return ordinal(months.first.key) - ordinal(months.last.key) + 1;
   }
+
+  double get averageMonthlyIncome =>
+      monthCount == 0 ? 0 : totalIncome / monthCount;
 
   String? get firstMonth => months.isEmpty ? null : months.last.label;
 
@@ -727,10 +861,6 @@ String _formatMonthLabel(String key) {
   final year = key.substring(0, 4);
   final month = int.tryParse(key.substring(4, 6)) ?? 0;
   return '$year년 $month월';
-}
-
-double _toKrw(double amount, String currencyCode, double exchangeRate) {
-  return currencyCode.toUpperCase() == 'USD' ? amount * exchangeRate : amount;
 }
 
 String _formatCurrency(double amount) {

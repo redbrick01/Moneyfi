@@ -166,7 +166,7 @@ class MoneyfyBadge extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   leading!,
-                  SizedBox(width: context.spacing.xs / 2),
+                  SizedBox(width: context.spacing.xs),
                   Flexible(child: text),
                 ],
               ),

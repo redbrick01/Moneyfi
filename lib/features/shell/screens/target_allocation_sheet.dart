@@ -109,7 +109,7 @@ class _TargetAllocationSheetState extends State<_TargetAllocationSheet> {
               child: Column(
                 children: [
                   const AppSheetHandle(),
-                  SizedBox(height: context.spacing.md),
+                  SizedBox(height: context.spacing.xs),
                   Row(
                     children: [
                       Text('목표 비중 설정', style: context.typography.sectionTitle),

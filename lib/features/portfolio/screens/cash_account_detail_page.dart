@@ -1,13 +1,12 @@
-import 'package:moneyfy/utils/monthly_pivot.dart';
+import 'package:moneyfy/db/transaction_preview.dart';
+import 'package:moneyfy/features/transactions/screens/forms/transaction_form_page.dart';
+import 'package:moneyfy/features/portfolio/widgets/position_comparison_panel.dart';
 import 'package:flutter/material.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
-import 'package:moneyfy/components/chips/delta_chip.dart';
-import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/icons/app_icon_button.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
-import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
@@ -21,7 +20,6 @@ import 'package:moneyfy/widgets/moneyfy_ui.dart';
 import 'forms/cash_account_form_page.dart';
 import 'package:moneyfy/features/transactions/screens/forms/cash_transaction_form_page.dart';
 
-const double _kComparisonValueEpsilon = 1.0;
 
 class CashAccountDetailPage extends StatefulWidget {
   const CashAccountDetailPage({
@@ -38,11 +36,7 @@ class CashAccountDetailPage extends StatefulWidget {
 }
 
 class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
-  static const String _kSlidableGroupTag = 'cash_account_detail_slidable_group';
-  bool _isHeroDetailExpanded = false;
   late Future<HoldingItem?> _holdingFuture;
-  Future<_CashComparisonMetrics>? _comparisonMetricsFuture;
-  String? _comparisonMetricsCacheKey;
 
   @override
   void initState() {
@@ -74,20 +68,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
     if (!mounted) return;
     setState(() {
       _holdingFuture = _loadHoldingWithRetry();
-      _comparisonMetricsFuture = null;
-      _comparisonMetricsCacheKey = null;
     });
-  }
-
-  Future<_CashComparisonMetrics> _comparisonMetricsFor(HoldingItem holding) {
-    final cacheKey =
-        '${holding.id}|${holding.valuationAmount}|${holding.purchaseAmount}|${holding.quantity}|${holding.currentPrice}';
-    if (_comparisonMetricsFuture == null ||
-        _comparisonMetricsCacheKey != cacheKey) {
-      _comparisonMetricsCacheKey = cacheKey;
-      _comparisonMetricsFuture = _loadCashComparisonMetrics(holding);
-    }
-    return _comparisonMetricsFuture!;
   }
 
   Future<void> _editHolding(HoldingItem holding) async {
@@ -136,6 +117,32 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
     return null;
   }
 
+  Future<void> _openSettlementSource(TransactionItem settlement) async {
+    try {
+      final (:holding, :item) = await AppDatabase.instance.settlementSource(
+        settlement,
+      );
+      if (!mounted) return;
+      final changed = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => TransactionFormPage(
+            assetId: holding.assetId!,
+            holdingId: holding.id!,
+            holdingClientId: holding.clientId,
+            item: item,
+            defaultName: holding.name,
+          ),
+        ),
+      );
+      if (changed == true && mounted) _reloadHolding();
+    } on StateError catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
   Future<void> _openTransactionForm(
     HoldingItem holding, {
     TransactionItem? item,
@@ -179,21 +186,6 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
     if (changed == true && mounted) {
       _reloadHolding();
     }
-  }
-
-  Future<void> _deleteTransaction(TransactionItem item) async {
-    if (item.id == null && item.ledgerEventId == null) return;
-    final confirmed = await _confirmDelete(
-      title: '거래 내역 삭제',
-      message: '${item.date} ${item.type} 내역을 삭제하시겠습니까?',
-    );
-    if (confirmed != true) return;
-    await AppDatabase.instance.deleteLedgerTransactionItem(item);
-    if (SyncService.instance.canSync) {
-      await SyncService.instance.syncNow(reason: 'delete_cash_transaction');
-    }
-    if (!mounted) return;
-    _reloadHolding();
   }
 
   Future<bool?> _confirmDelete({
@@ -244,7 +236,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                 context.contentHorizontalPadding,
                 context.spacing.md,
                 context.contentHorizontalPadding,
-                context.spacing.xxxl,
+                context.spacing.sectionGap,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -259,7 +251,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                       ),
                     ],
                   ),
-                  SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(height: context.spacing.xs),
                   MoneyfySurfaceCard(
                     padding: EdgeInsets.all(context.cardPadding()),
                     child: Column(
@@ -300,10 +292,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                               icon: AppIconName.edit,
                               size: VisualSpec.icon.sizeSmall,
                             ),
-                            SizedBox(
-                              width:
-                                  context.spacing.xs + context.spacing.xs / 4,
-                            ),
+                            SizedBox(width: context.spacing.xs),
                             Container(
                               width: 1,
                               height: 24,
@@ -312,10 +301,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                                   .outlineVariant
                                   .withValues(alpha: 0.7),
                             ),
-                            SizedBox(
-                              width:
-                                  context.spacing.xs + context.spacing.xs / 4,
-                            ),
+                            SizedBox(width: context.spacing.xs),
                             AppIconButton(
                               tooltip: '현금 계좌 삭제',
                               onPressed: () => _deleteHolding(holding),
@@ -324,7 +310,7 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                             ),
                           ],
                         ),
-                        SizedBox(height: context.spacing.lg),
+                        SizedBox(height: context.spacing.xs),
                         Align(
                           alignment: Alignment.centerRight,
                           child: Text(
@@ -336,112 +322,15 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                             textAlign: TextAlign.right,
                           ),
                         ),
-                        SizedBox(height: context.spacing.md),
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onVerticalDragEnd: (details) {
-                            final velocity = details.primaryVelocity ?? 0;
-                            if (velocity > 120 && !_isHeroDetailExpanded) {
-                              setState(() {
-                                _isHeroDetailExpanded = true;
-                              });
-                            } else if (velocity < -120 &&
-                                _isHeroDetailExpanded) {
-                              setState(() {
-                                _isHeroDetailExpanded = false;
-                              });
-                            }
-                          },
-                          child: FutureBuilder<_CashComparisonMetrics>(
-                            future: _comparisonMetricsFor(holding),
-                            initialData: _CashComparisonMetrics.fromHolding(
-                              holding,
-                            ),
-                            builder: (context, comparisonSnapshot) {
-                              final metrics =
-                                  comparisonSnapshot.data ??
-                                  _CashComparisonMetrics.fromHolding(holding);
-                              return AnimatedSize(
-                                duration: context.motion.fast,
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.topCenter,
-                                child: AppInnerPanel(
-                                  padding: EdgeInsets.all(
-                                    context.cardPadding(),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      _CashHeroDeltaMetricRow(
-                                        label: '전월 대비 수익',
-                                        value: metrics.hasMonthlyComparison
-                                            ? _formatSignedCurrency(
-                                                metrics.monthlyProfit,
-                                              )
-                                            : '-',
-                                        rawValue: metrics.monthlyProfit,
-                                        percentValue: metrics.monthlyProfitRate,
-                                        showDeltaChip:
-                                            metrics.hasMonthlyComparison,
-                                      ),
-                                      AnimatedSwitcher(
-                                        duration: context.motion.fast,
-                                        switchInCurve: Curves.easeOutCubic,
-                                        switchOutCurve: Curves.easeInCubic,
-                                        transitionBuilder: (child, animation) {
-                                          return FadeTransition(
-                                            opacity: animation,
-                                            child: SizeTransition(
-                                              sizeFactor: animation,
-                                              alignment:
-                                                  AlignmentDirectional.topStart,
-                                              child: child,
-                                            ),
-                                          );
-                                        },
-                                        child: _isHeroDetailExpanded
-                                            ? Column(
-                                                key: const ValueKey(
-                                                  'cash-hero-expanded',
-                                                ),
-                                                children: [
-                                                  SizedBox(
-                                                    height: context.spacing.md,
-                                                  ),
-                                                  _CashHeroDeltaMetricRow(
-                                                    label: '전일 대비 수익',
-                                                    value:
-                                                        metrics
-                                                            .hasDailyComparison
-                                                        ? _formatSignedCurrency(
-                                                            metrics.dailyProfit,
-                                                          )
-                                                        : '-',
-                                                    rawValue:
-                                                        metrics.dailyProfit,
-                                                    percentValue:
-                                                        metrics.dailyProfitRate,
-                                                    showDeltaChip: metrics
-                                                        .hasDailyComparison,
-                                                  ),
-                                                ],
-                                              )
-                                            : const SizedBox(
-                                                key: ValueKey(
-                                                  'cash-hero-collapsed',
-                                                ),
-                                              ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
+                        SizedBox(height: context.spacing.xs),
+                        if (holding.needsExchangeRate)
+                          const Text('환율 미확인')
+                        else
+                          PositionComparisonPanel(item: holding),
                       ],
                     ),
                   ),
-                  SizedBox(height: context.spacing.md),
+                  SizedBox(height: context.spacing.sectionGap),
                   Row(
                     spacing: context.spacing.sm,
                     children: [
@@ -510,21 +399,22 @@ class _CashAccountDetailPageState extends State<CashAccountDetailPage> {
                               sourceCurrency: holding.currencyCode,
                               exchangeRate: holding.exchangeRate,
                             ),
-                        amountColor: _cashTransactionAmountColor(
+                        amountColor: transactionHistoryAmountColor(
                           context,
                           transaction,
                         ),
                         priceDetail: null,
                         showColumns: showColumns,
                         showPriceDetailColumn: false,
-                        groupTag: _kSlidableGroupTag,
+                        onOpenOriginal: transaction.ledgerAction == 'settlement'
+                            ? () => _openSettlementSource(transaction)
+                            : null,
                         onEdit: canEdit
                             ? () => _openTransactionForm(
                                 holding,
                                 item: transaction,
                               )
                             : null,
-                        onDelete: () => _deleteTransaction(transaction),
                       );
                     },
                   ),
@@ -556,7 +446,8 @@ String _ledgerLineMeta(TransactionItem item) {
   final action = item.ledgerAction;
   if (action == null || action.trim().isEmpty) return '';
   return switch (action) {
-    'settlement' => item.ledgerKind == 'income' ? '배당·이자 입금' : '매매 정산 라인',
+    'settlement' =>
+      item.ledgerKind == 'income' ? '배당·이자 입금 · 원거래 보기' : '매매 정산 라인 · 원거래 보기',
     'transfer_out' => '이체 출금 라인',
     'transfer_in' => '이체 입금 라인',
     'fx_out' => '환전 출금 라인',
@@ -587,284 +478,4 @@ class _CashCardSection extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppDetailSection(title: title, trailing: trailing, child: child);
   }
-}
-
-Color _cashTransactionAmountColor(
-  BuildContext context,
-  TransactionItem transaction,
-) {
-  return switch (TransactionFlowCategory.normalize(transaction.flowCategory)) {
-    TransactionFlowCategory.externalDeposit => context.colors.positiveOn,
-    TransactionFlowCategory.externalWithdrawal => context.colors.negativeOn,
-    _ => context.colors.neutralText,
-  };
-}
-
-class _CashHeroDeltaMetricRow extends StatelessWidget {
-  const _CashHeroDeltaMetricRow({
-    required this.label,
-    required this.value,
-    required this.rawValue,
-    required this.percentValue,
-    this.showDeltaChip = true,
-  });
-
-  final String label;
-  final String value;
-  final double rawValue;
-  final double percentValue;
-  final bool showDeltaChip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: context.typography.caption.copyWith(
-              fontSize: context.fontSizes.s16,
-              fontWeight: AppFontWeights.semibold,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Text(
-          value,
-          style: context.typography.caption.copyWith(
-            fontSize: context.fontSizes.s16,
-            fontWeight: AppFontWeights.semibold,
-            color: _cashValueStringColor(context, value),
-          ),
-        ),
-        SizedBox(width: context.spacing.xs),
-        if (showDeltaChip)
-          DeltaChip(
-            value: rawValue,
-            percent: percentValue,
-            mode: DeltaChipMode.percent,
-            vivid: true,
-          )
-        else
-          const _CashHeroDashChip(),
-      ],
-    );
-  }
-}
-
-class _CashHeroDashChip extends StatelessWidget {
-  const _CashHeroDashChip();
-
-  @override
-  Widget build(BuildContext context) {
-    return MoneyfyBadge(
-      label: '-',
-      size: MoneyfyPillSize.sm,
-      variant: MoneyfyPillVariant.outline,
-      backgroundColor: context.colors.neutralSurfaceBase,
-      textColor: context.colors.neutralText,
-    );
-  }
-}
-
-class _CashComparisonMetrics {
-  const _CashComparisonMetrics({
-    required this.valuationProfit,
-    required this.valuationProfitRate,
-    required this.monthlyProfit,
-    required this.monthlyProfitRate,
-    required this.dailyProfit,
-    required this.dailyProfitRate,
-    required this.hasMonthlyComparison,
-    required this.hasDailyComparison,
-  });
-
-  factory _CashComparisonMetrics.fromHolding(HoldingItem holding) {
-    return _CashComparisonMetrics(
-      valuationProfit: holding.profitAmount,
-      valuationProfitRate: holding.profitRate,
-      monthlyProfit: 0,
-      monthlyProfitRate: 0,
-      dailyProfit: 0,
-      dailyProfitRate: 0,
-      hasMonthlyComparison: false,
-      hasDailyComparison: false,
-    );
-  }
-
-  final double valuationProfit;
-  final double valuationProfitRate;
-  final double monthlyProfit;
-  final double monthlyProfitRate;
-  final double dailyProfit;
-  final double dailyProfitRate;
-  final bool hasMonthlyComparison;
-  final bool hasDailyComparison;
-}
-
-Color _cashValueStringColor(BuildContext context, String value) {
-  final normalized = value.trim();
-  if (normalized.isEmpty || normalized == '-') {
-    return context.colors.neutralText;
-  }
-  if (normalized.startsWith('-') || normalized.startsWith('−')) {
-    return context.colors.lossOn;
-  }
-  if (normalized.startsWith('+')) return context.colors.gainOn;
-  if (normalized.startsWith('(') && normalized.endsWith(')')) {
-    return context.colors.lossOn;
-  }
-  if (normalized.contains('-') || normalized.contains('−')) {
-    return context.colors.lossOn;
-  }
-  if (normalized.contains('+')) return context.colors.gainOn;
-  return context.colors.neutralText;
-}
-
-String _cashPreviousMonthComparisonDate(DateTime date) {
-  final previousMonth = MonthlyPivot.current.inMonth(date.year, date.month - 1);
-  final month = previousMonth.month.toString().padLeft(2, '0');
-  final day = previousMonth.day.toString().padLeft(2, '0');
-  return '${previousMonth.year}-$month-$day';
-}
-
-String _cashSnapshotDate(DateTime date) {
-  final month = date.month.toString().padLeft(2, '0');
-  final day = date.day.toString().padLeft(2, '0');
-  return '${date.year}-$month-$day';
-}
-
-String _formatSignedCurrency(double amount) {
-  return MoneyfyDisplayCurrencySettings.formatSignedAmountFromKrw(amount);
-}
-
-Future<_CashComparisonMetrics> _loadCashComparisonMetrics(
-  HoldingItem holding,
-) async {
-  final currentValue = holding.valuationAmount;
-  final valuationProfit = holding.profitAmount;
-  final valuationProfitRate = holding.profitRate;
-
-  final monthlyPrevious = await _resolveCashComparisonValue(
-    holding: holding,
-    dateCandidates: [_cashPreviousMonthComparisonDate(DateTime.now())],
-    includeRecentFallback: true,
-  );
-  final dailyPrevious = await _resolveCashComparisonValue(
-    holding: holding,
-    dateCandidates: [
-      _cashSnapshotDate(DateTime.now().subtract(const Duration(days: 1))),
-      _cashSnapshotDate(DateTime.now().subtract(const Duration(days: 2))),
-    ],
-    includeRecentFallback: false,
-  );
-
-  final hasMonthly = _isUsableComparisonValue(monthlyPrevious);
-  final hasDaily = _isUsableComparisonValue(dailyPrevious);
-  final monthlyPreviousValue = monthlyPrevious ?? 0.0;
-  final dailyPreviousValue = dailyPrevious ?? 0.0;
-  final monthlyProfit = hasMonthly ? currentValue - monthlyPreviousValue : 0.0;
-  final monthlyRate = !hasMonthly || monthlyPreviousValue == 0
-      ? 0.0
-      : (monthlyProfit / monthlyPreviousValue) * 100;
-  final dailyProfit = hasDaily ? currentValue - dailyPreviousValue : 0.0;
-  final dailyRate = !hasDaily || dailyPreviousValue == 0
-      ? 0.0
-      : (dailyProfit / dailyPreviousValue) * 100;
-
-  return _CashComparisonMetrics(
-    valuationProfit: valuationProfit,
-    valuationProfitRate: valuationProfitRate,
-    monthlyProfit: monthlyProfit,
-    monthlyProfitRate: monthlyRate,
-    dailyProfit: dailyProfit,
-    dailyProfitRate: dailyRate,
-    hasMonthlyComparison: hasMonthly,
-    hasDailyComparison: hasDaily,
-  );
-}
-
-bool _isUsableComparisonValue(double? value) {
-  return value != null &&
-      value.isFinite &&
-      value.abs() >= _kComparisonValueEpsilon;
-}
-
-Future<double?> _resolveCashComparisonValue({
-  required HoldingItem holding,
-  required List<String> dateCandidates,
-  required bool includeRecentFallback,
-}) async {
-  for (final snapshotDate in dateCandidates) {
-    final rows = await AppDatabase.instance
-        .fetchPortfolioSnapshotHoldingItemsByDates([snapshotDate]);
-    final value = _findCashSnapshotValue(rows: rows, holding: holding);
-    if (value != null) {
-      return value;
-    }
-  }
-
-  if (!includeRecentFallback) return null;
-  final snapshots = await AppDatabase.instance.fetchRecentPortfolioSnapshots(
-    maxDates: 2,
-  );
-  if (snapshots.length < 2) return null;
-  final fallbackDate = snapshots[snapshots.length - 2].snapshotDate;
-  final fallbackRows = await AppDatabase.instance
-      .fetchPortfolioSnapshotHoldingItemsByDates([fallbackDate]);
-  return _findCashSnapshotValue(rows: fallbackRows, holding: holding);
-}
-
-double? _findCashSnapshotValue({
-  required List<DailyPortfolioSnapshotHoldingItem> rows,
-  required HoldingItem holding,
-}) {
-  final holdingId = holding.id;
-  if (holdingId != null) {
-    for (final row in rows) {
-      if (row.holdingId == holdingId) {
-        return row.totalValuationAmount;
-      }
-    }
-  }
-
-  final targetAssetId = holding.assetId;
-  final targetCurrency = holding.currencyCode.trim().toLowerCase();
-  final targetName = holding.name.trim().toLowerCase();
-  final targetSymbol = holding.symbol.trim().toLowerCase();
-
-  // Prefer matching inside the same asset first to avoid cross-asset symbol collisions.
-  for (final row in rows) {
-    if (targetAssetId != null && row.assetId != targetAssetId) {
-      continue;
-    }
-    if (targetCurrency.isNotEmpty &&
-        row.currencyCode.trim().toLowerCase() != targetCurrency) {
-      continue;
-    }
-    final rowName = row.holdingName.trim().toLowerCase();
-    final rowSymbol = row.holdingSymbol.trim().toLowerCase();
-    if (rowName == targetName &&
-        (targetSymbol.isEmpty || rowSymbol == targetSymbol)) {
-      return row.totalValuationAmount;
-    }
-  }
-
-  // Legacy fallback: if snapshot row has no asset id, allow name/symbol/currency match.
-  if (targetAssetId != null) {
-    for (final row in rows) {
-      if (row.assetId != null) continue;
-      if (targetCurrency.isNotEmpty &&
-          row.currencyCode.trim().toLowerCase() != targetCurrency) {
-        continue;
-      }
-      final rowName = row.holdingName.trim().toLowerCase();
-      final rowSymbol = row.holdingSymbol.trim().toLowerCase();
-      if (rowName == targetName &&
-          (targetSymbol.isEmpty || rowSymbol == targetSymbol)) {
-        return row.totalValuationAmount;
-      }
-    }
-  }
-  return null;
 }

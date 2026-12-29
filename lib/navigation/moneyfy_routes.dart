@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/models/market_snapshot.dart';
 
@@ -218,6 +219,7 @@ class HoldingDetailRouteArgs {
     this.initialHolding,
     this.quoteReads,
     this.focusHistory = false,
+    this.historyRange,
   });
 
   final int holdingId;
@@ -225,6 +227,7 @@ class HoldingDetailRouteArgs {
   final HoldingItem? initialHolding;
   final HoldingQuoteReads? quoteReads;
   final bool focusHistory;
+  final DateTimeRange? historyRange;
 }
 
 class CashAccountDetailRouteArgs {

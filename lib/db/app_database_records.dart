@@ -160,70 +160,35 @@ class SyncSafetyIssue {
   final Object afterValue;
 }
 
-class SnapshotTransactionRecord {
+class SnapshotTransactionRecord extends TransactionItem {
   const SnapshotTransactionRecord({
-    required this.id,
-    required this.snapshotId,
-    required this.assetId,
-    required this.assetTitle,
-    required this.holdingId,
-    required this.holdingName,
-    required this.transactionId,
-    required this.date,
-    required this.type,
-    required this.name,
-    required this.amount,
-    required this.quantity,
-    required this.sortOrder,
-  });
-
-  final int id;
-  final int snapshotId;
-  final int? assetId;
-  final String assetTitle;
-  final int? holdingId;
-  final String holdingName;
-  final int? transactionId;
-  final String date;
-  final String type;
-  final String name;
-  final String amount;
-  final String quantity;
-  final int sortOrder;
-}
-
-class SnapshotCashTransactionRecord {
-  const SnapshotCashTransactionRecord({
-    required this.id,
-    required this.snapshotId,
-    required this.assetId,
-    required this.assetTitle,
-    required this.cashAccountId,
-    required this.cashAccountName,
+    required this.positionName,
     required this.currencyCode,
-    required this.transactionId,
-    required this.linkedTransactionId,
-    required this.date,
-    required this.type,
-    required this.name,
-    required this.amount,
-    required this.sortOrder,
+    required this.isCash,
+    this.assetType,
+    required super.assetTitle,
+    required super.date,
+    required super.lastModifiedAt,
+    required super.type,
+    required super.name,
+    required super.amount,
+    required super.quantity,
+    required super.ledgerEventId,
+    required super.ledgerLineId,
+    required super.ledgerAction,
+    required super.ledgerKind,
+    required super.flowCategory,
+    required super.includeInCalculations,
+    super.assetId,
+    super.holdingId,
+    super.unitPrice,
+    super.grossAmount,
   });
 
-  final int id;
-  final int snapshotId;
-  final int? assetId;
-  final String assetTitle;
-  final int? cashAccountId;
-  final String cashAccountName;
+  final String positionName;
   final String currencyCode;
-  final int? transactionId;
-  final int? linkedTransactionId;
-  final String date;
-  final String type;
-  final String name;
-  final String amount;
-  final int sortOrder;
+  final String? assetType;
+  final bool isCash;
 }
 
 class _NormalizedTransactionValues {

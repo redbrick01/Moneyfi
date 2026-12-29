@@ -7,6 +7,7 @@ import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/components/states/inline_error.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
+import 'package:moneyfy/features/auth/widgets/password_field.dart';
 import 'package:moneyfy/features/auth/services/app_data_lifecycle_service.dart';
 import 'package:moneyfy/features/sync/services/sync_service.dart';
 import 'package:moneyfy/utils/input_validators.dart';
@@ -143,9 +144,13 @@ class _SignupPageState extends State<SignupPage> {
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(title: const Text('회원가입')),
+      appBar: AppBar(
+        titleSpacing: horizontal + context.cardPadding(),
+        title: const Text('회원가입'),
+      ),
       body: SafeArea(
         child: GestureDetector(
+          excludeFromSemantics: true,
           behavior: HitTestBehavior.translucent,
           onTap: () => FocusScope.of(context).unfocus(),
           child: Stack(
@@ -157,64 +162,58 @@ class _SignupPageState extends State<SignupPage> {
                   horizontal,
                   context.spacing.md,
                   horizontal,
-                  context.spacing.xl + bottomInset,
+                  context.spacing.sectionGap + bottomInset,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(height: context.spacing.sm),
-                    SectionCard(
-                      child: Column(
-                        children: [
-                          if ((_errorMessage ?? '').trim().isNotEmpty) ...[
-                            InlineError(message: _errorMessage!),
+                    AutofillGroup(
+                      child: SectionCard(
+                        child: Column(
+                          children: [
+                            if ((_errorMessage ?? '').trim().isNotEmpty) ...[
+                              InlineError(message: _errorMessage!),
+                              SizedBox(height: context.spacing.sm),
+                            ],
+                            TextField(
+                              controller: _nameController,
+                              autofillHints: const [AutofillHints.name],
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: '이름',
+                                hintText: '이름을 입력하세요',
+                              ),
+                            ),
                             SizedBox(height: context.spacing.sm),
+                            TextField(
+                              controller: _emailController,
+                              autofillHints: const [AutofillHints.email],
+                              keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
+                              autocorrect: false,
+                              decoration: const InputDecoration(
+                                labelText: '이메일',
+                                hintText: 'name@example.com',
+                              ),
+                            ),
+                            SizedBox(height: context.spacing.sm),
+                            PasswordField(
+                              controller: _passwordController,
+                              newPassword: true,
+                            ),
+                            SizedBox(height: context.spacing.sm),
+                            PasswordField(
+                              controller: _confirmPasswordController,
+                              newPassword: true,
+                              confirmation: true,
+                              onSubmitted: (_) =>
+                                  _isSubmitting ? null : _handleSignup(),
+                            ),
                           ],
-                          TextField(
-                            controller: _nameController,
-                            textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(
-                              labelText: '이름',
-                              hintText: '이름을 입력하세요',
-                            ),
-                          ),
-                          SizedBox(height: context.spacing.sm),
-                          TextField(
-                            controller: _emailController,
-                            keyboardType: TextInputType.emailAddress,
-                            textInputAction: TextInputAction.next,
-                            autocorrect: false,
-                            decoration: const InputDecoration(
-                              labelText: '이메일',
-                              hintText: 'name@example.com',
-                            ),
-                          ),
-                          SizedBox(height: context.spacing.sm),
-                          TextField(
-                            controller: _passwordController,
-                            obscureText: true,
-                            textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(
-                              labelText: '비밀번호',
-                              hintText: '비밀번호를 입력하세요',
-                            ),
-                          ),
-                          SizedBox(height: context.spacing.sm),
-                          TextField(
-                            controller: _confirmPasswordController,
-                            obscureText: true,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: (_) =>
-                                _isSubmitting ? null : _handleSignup(),
-                            decoration: const InputDecoration(
-                              labelText: '비밀번호 확인',
-                              hintText: '비밀번호를 다시 입력하세요',
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                    SizedBox(height: context.spacing.md),
+                    SizedBox(height: context.spacing.sectionGap),
                     AppPrimaryButton(
                       label: '회원가입',
                       onPressed: _isSubmitting

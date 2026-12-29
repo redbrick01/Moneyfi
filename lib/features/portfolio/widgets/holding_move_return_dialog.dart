@@ -57,7 +57,7 @@ Future<bool> showHoldingMoveReturn(
                   Text(
                     '${plan.donor.name}\n${name(plan.fromAsset)} → ${name(plan.toAsset)}',
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   if (plan.fixedQuantity)
                     Text('이동 수량 ${formatPlainQuantity(quantity)}')
                   else
@@ -77,13 +77,13 @@ Future<bool> showHoldingMoveReturn(
                       validator: (_) => invalid(quantity),
                     ),
                   if (valid) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                     Text('이동 원가 ${krw(movedKrw)}'),
                     if (plan.donor.currencyCode == 'USD')
                       Text(
                         '달러 원가 ${MoneyfyDisplayCurrencySettings.formatAmountFromSource(plan.sourceFor(quantity), sourceCurrency: 'USD', exchangeRate: 1)}',
                       ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                     Text(summary(name(plan.fromAsset), fromQty, fromCost)),
                     const SizedBox(height: 8),
                     Text(summary(name(plan.toAsset), toQty, toCost)),

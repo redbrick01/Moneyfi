@@ -28,7 +28,7 @@ class RebalanceRow extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: context.spacing.md,
-        vertical: context.spacing.sm + context.spacing.xs / 2,
+        vertical: context.spacing.md,
       ),
       child: Row(
         crossAxisAlignment: singleLine
@@ -72,7 +72,7 @@ class RebalanceRow extends StatelessWidget {
                     children: [
                       Text(title, style: theme.textTheme.bodyMedium),
                       if (helper != null) ...[
-                        SizedBox(height: context.spacing.xs / 2),
+                        SizedBox(height: context.spacing.xs),
                         Text(
                           helper!,
                           style: theme.textTheme.bodyMedium?.copyWith(

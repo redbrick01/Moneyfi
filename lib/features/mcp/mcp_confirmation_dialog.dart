@@ -24,7 +24,7 @@ Future<bool> confirmMcpTransaction(
           if (preview['proposed'] case final Map transaction)
             _TransactionDetails('변경 후', transaction),
           if ((preview['balance_changes'] as List).isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             const Text('예상 잔액 및 수량'),
             for (final change in preview['balance_changes'] as List)
               Text(

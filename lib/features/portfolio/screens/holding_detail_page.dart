@@ -1,16 +1,13 @@
 import 'package:moneyfy/widgets/app_refresh_indicator.dart';
-import 'package:moneyfy/utils/monthly_pivot.dart';
+import 'package:moneyfy/features/portfolio/widgets/position_comparison_panel.dart';
 import 'package:moneyfy/features/portfolio/services/market_instrument_search.dart'
     show MarketSearchResult;
 import 'package:flutter/material.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
-import 'package:moneyfy/components/chips/delta_chip.dart';
-import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/icons/app_icon_button.dart';
 import 'package:moneyfy/components/panels/app_detail_section.dart';
-import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
 import 'package:moneyfy/features/portfolio/widgets/holding_move_return_dialog.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
@@ -36,7 +33,6 @@ import 'forms/holding_form_page.dart';
 import 'forms/holding_move_form_page.dart';
 import 'package:moneyfy/features/transactions/screens/forms/transaction_form_page.dart';
 
-const double _kComparisonValueEpsilon = 1.0;
 
 class HoldingDetailPage extends StatefulWidget {
   const HoldingDetailPage({
@@ -46,6 +42,7 @@ class HoldingDetailPage extends StatefulWidget {
     this.initialHolding,
     this.initialReads,
     this.focusHistory = false,
+    this.historyRange,
   }) : instrument = null,
        preferredAssetId = null;
 
@@ -58,6 +55,7 @@ class HoldingDetailPage extends StatefulWidget {
        instrument = result,
        holdingId = null,
        holdingClientId = null,
+       historyRange = null,
        focusHistory = false;
 
   final int? preferredAssetId;
@@ -67,18 +65,17 @@ class HoldingDetailPage extends StatefulWidget {
   final int? holdingId;
   final String? holdingClientId;
   final bool focusHistory;
+  final DateTimeRange? historyRange;
 
   @override
   State<HoldingDetailPage> createState() => _HoldingDetailPageState();
 }
 
 class _HoldingDetailPageState extends State<HoldingDetailPage> {
-  static const String _kSlidableGroupTag = 'holding_detail_slidable_group';
   Future<CompanyNewsSummaryItem?>? _companyNewsFuture;
   String? _companyNewsSymbol;
   Future<EquityResearchReportSummary?>? _equityResearchFuture;
   String? _equityResearchSymbol;
-  bool _isHeroDetailExpanded = false;
   HoldingItem? _purchasedHolding;
   late Future<HoldingItem?> _holdingFuture;
   Future<HoldingMarketSnapshot>? _marketSnapshotFuture;
@@ -87,8 +84,6 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
   bool _marketSnapshotPending = false;
   bool _fundDetailsPending = false;
   int _priceHistoryRefreshVersion = 0;
-  Future<_HoldingComparisonMetrics>? _comparisonMetricsFuture;
-  String? _comparisonMetricsCacheKey;
   int? _coinSearchAssetId;
   Future<AssetItem?>? _coinSearchAsset;
   int _missingHoldingRetryCount = 0;
@@ -191,8 +186,6 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
       }
       _holdingFuture = _loadHoldingWithRetry();
       _resetMarketRequests();
-      _comparisonMetricsFuture = null;
-      _comparisonMetricsCacheKey = null;
       _coinSearchAssetId = null;
       _coinSearchAsset = null;
     });
@@ -330,17 +323,6 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
     await WidgetsBinding.instance.endOfFrame;
   }
 
-  Future<_HoldingComparisonMetrics> _comparisonMetricsFor(HoldingItem holding) {
-    final cacheKey =
-        '${holding.id}|${holding.valuationAmount}|${holding.purchaseAmount}|${holding.quantity}|${holding.currentPrice}';
-    if (_comparisonMetricsFuture == null ||
-        _comparisonMetricsCacheKey != cacheKey) {
-      _comparisonMetricsCacheKey = cacheKey;
-      _comparisonMetricsFuture = _loadHoldingComparisonMetrics(holding);
-    }
-    return _comparisonMetricsFuture!;
-  }
-
   Future<void> _editHolding(HoldingItem holding) async {
     final assetId = holding.assetId;
     if (assetId == null) return;
@@ -467,30 +449,6 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
     }
   }
 
-  Future<void> _deleteTransaction(TransactionItem item) async {
-    if (item.id == null && item.ledgerEventId == null) return;
-    final confirmed = await _confirmDelete(
-      title: '거래 내역 삭제',
-      message: '${item.date} ${item.type} 내역을 삭제하시겠습니까?',
-    );
-    if (confirmed != true) return;
-    try {
-      await AppDatabase.instance.deleteLedgerTransactionItem(item);
-    } on StateError catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
-      }
-      return;
-    }
-    if (SyncService.instance.canSync) {
-      await SyncService.instance.syncNow(reason: 'delete_transaction');
-    }
-    if (!mounted) return;
-    _reloadHolding();
-  }
-
   Future<bool?> _confirmDelete({
     required String title,
     required String message,
@@ -517,9 +475,22 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
     );
   }
 
+  bool _showEntireHistory = false;
+
   Widget _holdingHistory(HoldingItem holding) {
+    final range = widget.focusHistory && !_showEntireHistory
+        ? widget.historyRange
+        : null;
+    final transactions = range == null
+        ? holding.transactions
+        : holding.transactions.where((item) {
+            final day = TransactionItem.parseDay(item.date);
+            return day != null &&
+                !day.isBefore(range.start) &&
+                !day.isAfter(range.end);
+          }).toList();
     return PortfolioTransactionHistoryCard(
-      transactions: holding.transactions,
+      transactions: transactions,
       onAdd: () => _openTransactionForm(holding),
       rowBuilder: (context, transaction, showColumns) => _TransactionRow(
         key: ValueKey(
@@ -531,7 +502,6 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
         transaction: transaction,
         showColumns: showColumns,
         onEdit: () => _openTransactionForm(holding, item: transaction),
-        onDelete: () => _deleteTransaction(transaction),
         onReverse: transaction.canReverseMove ? () async {
           if (await showHoldingMoveReturn(context, transaction)) _reloadHolding();
         } : null,
@@ -570,7 +540,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text('보유 정보를 불러오지 못했습니다.'),
-                  SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(height: context.spacing.xs),
                   TextButton(
                     onPressed: () => _reloadHolding(resetMissingRetry: true),
                     child: const Text('다시 시도'),
@@ -591,7 +561,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text('보유 정보를 찾을 수 없습니다.'),
-                  SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(height: context.spacing.xs),
                   TextButton(
                     onPressed: () => _reloadHolding(resetMissingRetry: true),
                     child: const Text('다시 시도'),
@@ -613,10 +583,29 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                       onPressed: () => Navigator.of(context).maybePop(),
                       icon: AppIconName.back,
                     ),
-                    SizedBox(height: context.spacing.md),
+                    SizedBox(height: context.spacing.xs),
                     Text(holding.name, style: context.typography.sectionTitle),
                     if (holding.assetTitle case final title?) Text(title),
-                    SizedBox(height: context.spacing.md),
+                    SizedBox(height: context.spacing.xs),
+                    if (widget.historyRange case final range?)
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            _showEntireHistory
+                                ? '전체 기간'
+                                : '${range.start.toIso8601String().substring(0, 10)} ~ ${range.end.toIso8601String().substring(0, 10)}',
+                          ),
+                          TextButton(
+                            onPressed: () => setState(
+                              () => _showEntireHistory = !_showEntireHistory,
+                            ),
+                            child: Text(
+                              _showEntireHistory ? '분석 기간만 보기' : '전체 거래 보기',
+                            ),
+                          ),
+                        ],
+                      ),
                     _holdingHistory(holding),
                   ],
                 ),
@@ -700,9 +689,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                             ],
                           ],
                         ),
-                        SizedBox(
-                          height: context.spacing.xs + context.spacing.xs / 4,
-                        ),
+                        SizedBox(height: context.spacing.xs),
                         if (marketOnly)
                           _MarketQuoteHero(
                             instrument: widget.instrument!,
@@ -756,11 +743,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                       icon: AppIconName.edit,
                                       size: VisualSpec.icon.sizeSmall,
                                     ),
-                                    SizedBox(
-                                      width:
-                                          context.spacing.xs +
-                                          context.spacing.xs / 4,
-                                    ),
+                                    SizedBox(width: context.spacing.xs),
                                     Container(
                                       width: 1,
                                       height: 24,
@@ -769,11 +752,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                           .outlineVariant
                                           .withValues(alpha: 0.7),
                                     ),
-                                    SizedBox(
-                                      width:
-                                          context.spacing.xs +
-                                          context.spacing.xs / 4,
-                                    ),
+                                    SizedBox(width: context.spacing.xs),
                                     AppIconButton(
                                       tooltip: '보유 종목 삭제',
                                       onPressed: () =>
@@ -783,7 +762,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                     ),
                                   ],
                                 ),
-                                SizedBox(height: context.spacing.lg),
+                                SizedBox(height: context.spacing.xs),
                                 Align(
                                   alignment: Alignment.centerRight,
                                   child: Text(
@@ -796,148 +775,16 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                     textAlign: TextAlign.right,
                                   ),
                                 ),
-                                SizedBox(height: context.spacing.md),
-                                GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onVerticalDragEnd: (details) {
-                                    final velocity =
-                                        details.primaryVelocity ?? 0;
-                                    if (velocity > 120 &&
-                                        !_isHeroDetailExpanded) {
-                                      setState(() {
-                                        _isHeroDetailExpanded = true;
-                                      });
-                                    } else if (velocity < -120 &&
-                                        _isHeroDetailExpanded) {
-                                      setState(() {
-                                        _isHeroDetailExpanded = false;
-                                      });
-                                    }
-                                  },
-                                  child: FutureBuilder<_HoldingComparisonMetrics>(
-                                    future: _comparisonMetricsFor(
-                                      displayHolding,
-                                    ),
-                                    initialData:
-                                        _HoldingComparisonMetrics.fromHolding(
-                                          displayHolding,
-                                        ),
-                                    builder: (context, comparisonSnapshot) {
-                                      final metrics =
-                                          comparisonSnapshot.data ??
-                                          _HoldingComparisonMetrics.fromHolding(
-                                            displayHolding,
-                                          );
-                                      return AnimatedSize(
-                                        duration: context.motion.fast,
-                                        curve: Curves.easeOutCubic,
-                                        alignment: Alignment.topCenter,
-                                        child: AppInnerPanel(
-                                          padding: EdgeInsets.all(
-                                            context.cardPadding(),
-                                          ),
-                                          child: Column(
-                                            children: [
-                                              _HoldingHeroDeltaMetricRow(
-                                                label: '평가 손익',
-                                                value: _formatSignedCurrency(
-                                                  metrics.valuationProfit,
-                                                ),
-                                                rawValue:
-                                                    metrics.valuationProfit,
-                                                percentValue:
-                                                    metrics.valuationProfitRate,
-                                                showDeltaChip: true,
-                                              ),
-                                              AnimatedSwitcher(
-                                                duration: context.motion.fast,
-                                                switchInCurve:
-                                                    Curves.easeOutCubic,
-                                                switchOutCurve:
-                                                    Curves.easeInCubic,
-                                                transitionBuilder:
-                                                    (child, animation) {
-                                                      return FadeTransition(
-                                                        opacity: animation,
-                                                        child: SizeTransition(
-                                                          sizeFactor: animation,
-                                                          alignment:
-                                                              AlignmentDirectional
-                                                                  .topStart,
-                                                          child: child,
-                                                        ),
-                                                      );
-                                                    },
-                                                child: _isHeroDetailExpanded
-                                                    ? Column(
-                                                        key: const ValueKey(
-                                                          'holding-hero-expanded',
-                                                        ),
-                                                        children: [
-                                                          SizedBox(
-                                                            height: context
-                                                                .spacing
-                                                                .md,
-                                                          ),
-                                                          _HoldingHeroDeltaMetricRow(
-                                                            label: '전월 대비 수익',
-                                                            value:
-                                                                metrics
-                                                                    .hasMonthlyComparison
-                                                                ? _formatSignedCurrency(
-                                                                    metrics
-                                                                        .monthlyProfit,
-                                                                  )
-                                                                : '-',
-                                                            rawValue: metrics
-                                                                .monthlyProfit,
-                                                            percentValue: metrics
-                                                                .monthlyProfitRate,
-                                                            showDeltaChip: metrics
-                                                                .hasMonthlyComparison,
-                                                          ),
-                                                          SizedBox(
-                                                            height: context
-                                                                .spacing
-                                                                .md,
-                                                          ),
-                                                          _HoldingHeroDeltaMetricRow(
-                                                            label: '전일 대비 수익',
-                                                            value:
-                                                                metrics
-                                                                    .hasDailyComparison
-                                                                ? _formatSignedCurrency(
-                                                                    metrics
-                                                                        .dailyProfit,
-                                                                  )
-                                                                : '-',
-                                                            rawValue: metrics
-                                                                .dailyProfit,
-                                                            percentValue: metrics
-                                                                .dailyProfitRate,
-                                                            showDeltaChip: metrics
-                                                                .hasDailyComparison,
-                                                          ),
-                                                        ],
-                                                      )
-                                                    : const SizedBox(
-                                                        key: ValueKey(
-                                                          'holding-hero-collapsed',
-                                                        ),
-                                                      ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
+                                SizedBox(height: context.spacing.xs),
+                                if (displayHolding.needsExchangeRate)
+                                  const Text('환율 미확인')
+                                else
+                                  PositionComparisonPanel(item: displayHolding),
                               ],
                             ),
                           ),
                         if (assetType == '코인') ...[
-                          SizedBox(height: context.spacing.md),
+                          SizedBox(height: context.spacing.sectionGap),
                           FutureBuilder<AssetItem?>(
                             future: _coinSearchAsset,
                             builder: (context, assetSnapshot) =>
@@ -1003,9 +850,9 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                           ],
                         ],
                         if (MarketDataService.instance.supportsPriceHistory(
-                              displayHolding,
-                            )) ...[
-                          SizedBox(height: context.spacing.md),
+                          displayHolding,
+                        )) ...[
+                          SizedBox(height: context.spacing.sectionGap),
                           HoldingPriceHistoryCard(
                             holding: displayHolding,
                             marketData: MarketDataService.instance,
@@ -1032,7 +879,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                               }
                               return Padding(
                                 padding: EdgeInsets.only(
-                                  top: context.spacing.md,
+                                  top: context.spacing.sectionGap,
                                 ),
                                 child: CompanyNewsSummaryCard(
                                   title: '종목 뉴스',
@@ -1054,7 +901,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                               }
                               return Padding(
                                 padding: EdgeInsets.only(
-                                  top: context.spacing.md,
+                                  top: context.spacing.sectionGap,
                                 ),
                                 child: EquityResearchReportCard(
                                   title: '최신 리서치',
@@ -1064,9 +911,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                             },
                           ),
                         ],
-                        SizedBox(
-                          height: context.spacing.md + context.spacing.xs / 2,
-                        ),
+                        SizedBox(height: context.spacing.sectionGap),
                         FutureBuilder<FundMarketDetails?>(
                           future: _fundDetailsFuture,
                           builder: (context, fundSnapshot) {
@@ -1138,9 +983,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                                   if (section.items.isNotEmpty)
                                                     SizedBox(
                                                       height:
-                                                          context.spacing.sm +
-                                                          context.spacing.xs /
-                                                              4,
+                                                          context.spacing.xs,
                                                     ),
                                                 ],
                                                 if (section.items.isNotEmpty)
@@ -1150,7 +993,9 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                                               ],
                                             ),
                                     ),
-                                    SizedBox(height: context.spacing.md),
+                                    SizedBox(
+                                      height: context.spacing.sectionGap,
+                                    ),
                                   ],
                               ],
                             );
@@ -1158,7 +1003,7 @@ class _HoldingDetailPageState extends State<HoldingDetailPage> {
                         ),
                         if (!marketOnly) ...[
                           _holdingHistory(displayHolding),
-                          SizedBox(height: context.spacing.md),
+                          SizedBox(height: context.spacing.sectionGap),
                           _CardSection(
                             title: '메모',
                             trailing: AppIconButton(
@@ -1268,7 +1113,7 @@ class _MarketQuoteHero extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 identity,
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.xs),
                 quote,
               ],
             );
@@ -1281,22 +1126,6 @@ class _MarketQuoteHero extends StatelessWidget {
 
 bool _isCashLikeHolding(HoldingItem holding) {
   return holding.isCashLike;
-}
-
-String _previousMonthComparisonDate(DateTime date) {
-  final comparisonDate = MonthlyPivot.current.periodStart(
-    date,
-    includeToday: false,
-  );
-  final month = comparisonDate.month.toString().padLeft(2, '0');
-  final day = comparisonDate.day.toString().padLeft(2, '0');
-  return '${comparisonDate.year}-$month-$day';
-}
-
-String _snapshotDate(DateTime date) {
-  final month = date.month.toString().padLeft(2, '0');
-  final day = date.day.toString().padLeft(2, '0');
-  return '${date.year}-$month-$day';
 }
 
 class _CardSection extends StatelessWidget {
@@ -1372,298 +1201,6 @@ IconData _holdingIconForType(String? assetType) {
   }
 }
 
-class _HoldingHeroDeltaMetricRow extends StatelessWidget {
-  const _HoldingHeroDeltaMetricRow({
-    required this.label,
-    required this.value,
-    required this.rawValue,
-    required this.percentValue,
-    this.showDeltaChip = true,
-  });
-
-  final String label;
-  final String value;
-  final double rawValue;
-  final double percentValue;
-  final bool showDeltaChip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: context.typography.caption.copyWith(
-              fontSize: context.fontSizes.s16,
-              fontWeight: AppFontWeights.semibold,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Flexible(
-          flex: 2,
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: context.spacing.xs,
-              children: [
-                Text(
-                  value,
-                  style: context.typography.caption.copyWith(
-                    fontSize: context.fontSizes.s16,
-                    fontWeight: AppFontWeights.semibold,
-                    color: _holdingValueStringColor(context, value),
-                  ),
-                ),
-
-                if (showDeltaChip)
-                  DeltaChip(
-                    value: rawValue,
-                    percent: percentValue,
-                    mode: DeltaChipMode.percent,
-                    vivid: true,
-                  )
-                else
-                  const _HoldingHeroDashChip(),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _HoldingHeroDashChip extends StatelessWidget {
-  const _HoldingHeroDashChip();
-
-  @override
-  Widget build(BuildContext context) {
-    return MoneyfyBadge(
-      label: '-',
-      size: MoneyfyPillSize.sm,
-      variant: MoneyfyPillVariant.outline,
-      backgroundColor: context.colors.neutralSurfaceBase,
-      textColor: context.colors.neutralText,
-    );
-  }
-}
-
-class _HoldingComparisonMetrics {
-  const _HoldingComparisonMetrics({
-    required this.valuationProfit,
-    required this.valuationProfitRate,
-    required this.monthlyProfit,
-    required this.monthlyProfitRate,
-    required this.dailyProfit,
-    required this.dailyProfitRate,
-    required this.hasMonthlyComparison,
-    required this.hasDailyComparison,
-  });
-
-  factory _HoldingComparisonMetrics.fromHolding(HoldingItem holding) {
-    return _HoldingComparisonMetrics(
-      valuationProfit: holding.profitAmount,
-      valuationProfitRate: holding.profitRate,
-      monthlyProfit: 0,
-      monthlyProfitRate: 0,
-      dailyProfit: 0,
-      dailyProfitRate: 0,
-      hasMonthlyComparison: false,
-      hasDailyComparison: false,
-    );
-  }
-
-  final double valuationProfit;
-  final double valuationProfitRate;
-  final double monthlyProfit;
-  final double monthlyProfitRate;
-  final double dailyProfit;
-  final double dailyProfitRate;
-  final bool hasMonthlyComparison;
-  final bool hasDailyComparison;
-}
-
-Future<_HoldingComparisonMetrics> _loadHoldingComparisonMetrics(
-  HoldingItem holding,
-) async {
-  final currentValue = holding.valuationAmount;
-  final valuationProfit = holding.profitAmount;
-  final valuationProfitRate = holding.profitRate;
-
-  final monthlyPrevious = await _resolveHoldingComparisonValue(
-    holding: holding,
-    dateCandidates: [_previousMonthComparisonDate(DateTime.now())],
-    includeRecentFallback: true,
-  );
-  final dailyPrevious = await _resolveHoldingComparisonValue(
-    holding: holding,
-    dateCandidates: [
-      _snapshotDate(DateTime.now().subtract(const Duration(days: 1))),
-      _snapshotDate(DateTime.now().subtract(const Duration(days: 2))),
-    ],
-    includeRecentFallback: true,
-  );
-
-  final hasMonthly = _isUsableComparisonValue(monthlyPrevious);
-  final hasDaily = _isUsableComparisonValue(dailyPrevious);
-  final monthlyPreviousValue = monthlyPrevious ?? 0.0;
-  final dailyPreviousValue = dailyPrevious ?? 0.0;
-  final monthlyProfit = hasMonthly ? currentValue - monthlyPreviousValue : 0.0;
-  final monthlyRate = !hasMonthly || monthlyPreviousValue == 0
-      ? 0.0
-      : (monthlyProfit / monthlyPreviousValue) * 100;
-  final dailyProfit = hasDaily ? currentValue - dailyPreviousValue : 0.0;
-  final dailyRate = !hasDaily || dailyPreviousValue == 0
-      ? 0.0
-      : (dailyProfit / dailyPreviousValue) * 100;
-
-  return _HoldingComparisonMetrics(
-    valuationProfit: valuationProfit,
-    valuationProfitRate: valuationProfitRate,
-    monthlyProfit: monthlyProfit,
-    monthlyProfitRate: monthlyRate,
-    dailyProfit: dailyProfit,
-    dailyProfitRate: dailyRate,
-    hasMonthlyComparison: hasMonthly,
-    hasDailyComparison: hasDaily,
-  );
-}
-
-bool _isUsableComparisonValue(double? value) {
-  return value != null &&
-      value.isFinite &&
-      value.abs() >= _kComparisonValueEpsilon;
-}
-
-Future<double?> _resolveHoldingComparisonValue({
-  required HoldingItem holding,
-  required List<String> dateCandidates,
-  required bool includeRecentFallback,
-}) async {
-  for (final snapshotDate in dateCandidates) {
-    final rows = await AppDatabase.instance
-        .fetchPortfolioSnapshotHoldingItemsByDates([snapshotDate]);
-    final value = _findHoldingSnapshotValue(rows: rows, holding: holding);
-    if (value != null) {
-      return value;
-    }
-  }
-
-  if (!includeRecentFallback) return null;
-  final snapshots = await AppDatabase.instance.fetchRecentPortfolioSnapshots(
-    maxDates: 12,
-  );
-  if (snapshots.isEmpty) return null;
-
-  final todaySnapshotDate = _snapshotDate(DateTime.now());
-  final blockedDates = <String>{...dateCandidates, todaySnapshotDate};
-
-  for (final snapshot in snapshots.reversed) {
-    final fallbackDate = snapshot.snapshotDate;
-    if (blockedDates.contains(fallbackDate)) continue;
-    final fallbackRows = await AppDatabase.instance
-        .fetchPortfolioSnapshotHoldingItemsByDates([fallbackDate]);
-    final value = _findHoldingSnapshotValue(
-      rows: fallbackRows,
-      holding: holding,
-    );
-    if (value != null) {
-      return value;
-    }
-  }
-  return null;
-}
-
-double? _findHoldingSnapshotValue({
-  required List<DailyPortfolioSnapshotHoldingItem> rows,
-  required HoldingItem holding,
-}) {
-  final holdingId = holding.id;
-  if (holdingId != null) {
-    for (final row in rows) {
-      if (row.holdingId == holdingId) {
-        return row.totalValuationAmount;
-      }
-    }
-  }
-
-  final targetAssetId = holding.assetId;
-  final targetAssetTitle = (holding.assetTitle ?? '').trim().toLowerCase();
-  final targetCurrency = holding.currencyCode.trim().toLowerCase();
-  final targetName = holding.name.trim().toLowerCase();
-  final targetSymbol = holding.symbol.trim().toLowerCase();
-
-  bool rowMatchesNameAndSymbol(DailyPortfolioSnapshotHoldingItem row) {
-    final rowName = row.holdingName.trim().toLowerCase();
-    final rowSymbol = row.holdingSymbol.trim().toLowerCase();
-    if (rowName != targetName) return false;
-    if (targetSymbol.isNotEmpty && rowSymbol != targetSymbol) return false;
-    return true;
-  }
-
-  bool rowMatchesCurrency(DailyPortfolioSnapshotHoldingItem row) {
-    if (targetCurrency.isEmpty) return true;
-    final rowCurrency = row.currencyCode.trim().toLowerCase();
-    if (rowCurrency.isEmpty) return true;
-    return rowCurrency == targetCurrency;
-  }
-
-  // Prefer matching inside the same asset first to avoid cross-asset symbol collisions.
-  for (final row in rows) {
-    if (targetAssetId != null && row.assetId != targetAssetId) {
-      continue;
-    }
-    if (!rowMatchesCurrency(row)) continue;
-    if (rowMatchesNameAndSymbol(row)) {
-      return row.totalValuationAmount;
-    }
-  }
-
-  // Legacy fallback: if snapshot row has no asset id, allow name/symbol/currency match.
-  if (targetAssetId != null) {
-    for (final row in rows) {
-      if (row.assetId != null) continue;
-      final rowAssetTitle = row.assetTitle.trim().toLowerCase();
-      if (targetAssetTitle.isNotEmpty &&
-          rowAssetTitle.isNotEmpty &&
-          rowAssetTitle != targetAssetTitle) {
-        continue;
-      }
-      if (!rowMatchesCurrency(row)) continue;
-      if (rowMatchesNameAndSymbol(row)) {
-        return row.totalValuationAmount;
-      }
-    }
-  }
-
-  // Fallback for migrated/synced data where assetId changed across snapshots.
-  for (final row in rows) {
-    final rowAssetTitle = row.assetTitle.trim().toLowerCase();
-    if (targetAssetTitle.isNotEmpty &&
-        rowAssetTitle.isNotEmpty &&
-        rowAssetTitle != targetAssetTitle) {
-      continue;
-    }
-    if (!rowMatchesCurrency(row)) continue;
-    if (rowMatchesNameAndSymbol(row)) {
-      return row.totalValuationAmount;
-    }
-  }
-
-  // Last resort: title also changed, keep name/symbol/currency only.
-  for (final row in rows) {
-    if (!rowMatchesCurrency(row)) continue;
-    if (rowMatchesNameAndSymbol(row)) {
-      return row.totalValuationAmount;
-    }
-  }
-  return null;
-}
-
 class _MetricTileData {
   const _MetricTileData({required this.label, required this.value});
 
@@ -1714,7 +1251,9 @@ List<_HoldingDetailSection> _buildHoldingDetailSections({
       ),
       _MetricTileData(
         label: '수익',
-        value: _formatSignedCurrency(holding.profitAmount),
+        value: holding.needsExchangeRate
+            ? '-'
+            : _formatSignedCurrency(holding.profitAmount),
       ),
       _MetricTileData(label: '수익률', value: holding.change),
     ],
@@ -1776,7 +1315,9 @@ List<_HoldingDetailSection> _buildHoldingDetailSections({
             _MetricTileData(label: '매수금액', value: holding.purchaseMetricValue),
             _MetricTileData(
               label: '수익',
-              value: _formatSignedCurrency(holding.profitAmount),
+              value: holding.needsExchangeRate
+                  ? '-'
+                  : _formatSignedCurrency(holding.profitAmount),
             ),
             _MetricTileData(label: '수익률', value: holding.change),
           ],
@@ -1823,7 +1364,9 @@ List<_HoldingDetailSection> _buildHoldingDetailSections({
             _MetricTileData(label: '매수금액', value: holding.purchaseMetricValue),
             _MetricTileData(
               label: '수익',
-              value: _formatSignedCurrency(holding.profitAmount),
+              value: holding.needsExchangeRate
+                  ? '-'
+                  : _formatSignedCurrency(holding.profitAmount),
             ),
             _MetricTileData(label: '수익률', value: holding.change),
           ],
@@ -2024,7 +1567,7 @@ class WeekRangeBar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(height: context.spacing.xs / 2),
+          SizedBox(height: context.spacing.xs),
           LayoutBuilder(
             builder: (context, constraints) {
               const endpointSize = 10.0;
@@ -2091,7 +1634,7 @@ class WeekRangeBar extends StatelessWidget {
                         child: Container(
                           padding: EdgeInsets.symmetric(
                             horizontal: context.spacing.xs,
-                            vertical: context.spacing.xs / 2,
+                            vertical: context.spacing.xs,
                           ),
                           decoration: BoxDecoration(
                             color: theme.colorScheme.primary,
@@ -2130,7 +1673,7 @@ class WeekRangeBar extends StatelessWidget {
               );
             },
           ),
-          SizedBox(height: context.spacing.xs / 2),
+          SizedBox(height: context.spacing.xs),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -2194,7 +1737,7 @@ class _FundComponentRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(item.name, style: theme.textTheme.titleMedium),
-              const SizedBox(height: 4),
+              const SizedBox(height: 8),
               Text(
                 item.code,
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -2215,14 +1758,14 @@ class _FundComponentRow extends StatelessWidget {
                 fontWeight: AppFontWeights.semibold,
               ),
             ),
-            SizedBox(height: context.spacing.xs / 2),
+            SizedBox(height: context.spacing.xs),
             Text(
               item.changeRate,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: _holdingValueStringColor(context, item.changeRate),
               ),
             ),
-            SizedBox(height: context.spacing.xs / 2),
+            SizedBox(height: context.spacing.xs),
             Text(
               item.valuationAmount,
               style: theme.textTheme.bodyMedium?.copyWith(
@@ -2248,7 +1791,7 @@ class _MetricTile extends StatelessWidget {
 
     return Container(
       constraints: const BoxConstraints(minHeight: 92),
-      padding: EdgeInsets.all(context.spacing.sm + context.spacing.xs / 4),
+      padding: EdgeInsets.all(context.spacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2281,7 +1824,6 @@ class _TransactionRow extends StatelessWidget {
     required this.transaction,
     required this.showColumns,
     required this.onEdit,
-    required this.onDelete,
     this.onReverse,
   });
 
@@ -2289,7 +1831,6 @@ class _TransactionRow extends StatelessWidget {
   final TransactionItem transaction;
   final bool showColumns;
   final VoidCallback onEdit;
-  final Future<void> Function() onDelete;
   final VoidCallback? onReverse;
 
   @override
@@ -2318,7 +1859,7 @@ class _TransactionRow extends StatelessWidget {
       amountText: transaction.isHoldingMove
           ? '—'
           : formatAmount(transaction.displayTotalAmount),
-      amountColor: _holdingTransactionAmountColor(context, transaction),
+      amountColor: transactionHistoryAmountColor(context, transaction),
       priceDetail: transactionHistoryPriceDetail(
         transaction,
         assetType: holding.assetType ?? holding.assetTitle,
@@ -2326,7 +1867,6 @@ class _TransactionRow extends StatelessWidget {
       ),
       isTrade: isTransactionHistoryTrade(transaction),
       showColumns: showColumns,
-      groupTag: _HoldingDetailPageState._kSlidableGroupTag,
       onEdit: canEdit ? onEdit : null,
       onReverse: onReverse,
       onOpenOriginal: transaction.relatedMoveClientId == null ? null :
@@ -2342,20 +1882,8 @@ class _TransactionRow extends StatelessWidget {
               ),
             )
           : null,
-      onDelete: transaction.isHoldingMove ? null : onDelete,
     );
   }
-}
-
-Color _holdingTransactionAmountColor(
-  BuildContext context,
-  TransactionItem transaction,
-) {
-  return switch (TransactionFlowCategory.normalize(transaction.flowCategory)) {
-    TransactionFlowCategory.externalDeposit => context.colors.positiveOn,
-    TransactionFlowCategory.externalWithdrawal => context.colors.negativeOn,
-    _ => context.colors.neutralText,
-  };
 }
 
 Color _holdingValueStringColor(BuildContext context, String value) {

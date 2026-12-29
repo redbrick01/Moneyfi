@@ -43,7 +43,7 @@ class _BrandSpec {
   final Color darkSurfaceHighest = const Color(0xFF16181C);
   final Color darkTextPrimary = const Color(0xFFFFFFFF);
   final Color darkTextSecondary = const Color(0xFFADADAD);
-  final Color darkOutlineVariant = const Color(0xFF16181C);
+  final Color darkOutlineVariant = const Color(0xFF424854);
 
   // Brand containers
   final Color lightPrimaryContainer = const Color(0xFFEBF0FF);
@@ -185,21 +185,20 @@ class _SurfaceSpec {
   final double elevationBase = 0;
   final double elevationHero = 1;
   final double shadowBlurMax = 10;
-  final double paddingCard = 20;
-  final double paddingDense = 12;
-  final double sectionGap = 32;
+  final double paddingCard = 16;
+  final double paddingDense = 8;
+  final double sectionGap = 24;
   final double rowHeight = 56;
   final double rowHeightDense = 64;
   final EdgeInsets swipeActionPadding = const EdgeInsets.symmetric(
     horizontal: 8,
-    vertical: 6,
+    vertical: 8,
   );
   final double dividerThickness = 1;
   final double dividerInset = 16;
   final double modalBarrierAlpha = 0.62;
   final Color transparent = const Color(0x00000000);
   double get radiusSheetDialog => radiusSheet;
-  double get paddingCardDense => paddingDense;
 
   Color get lightBg => VisualSpec.brand.lightBg;
   Color get darkBg => VisualSpec.brand.darkBg;
@@ -226,15 +225,16 @@ class _SurfaceSpec {
 class _ChartSpec {
   const _ChartSpec();
 
+  final double minPlotHeight = 192;
   final double chartRadius = 12;
-  final double chartPadding = 12;
+  final double chartPadding = 8;
   final double legendRowHeight = 44;
   final double legendDot = 8;
   final double legendDotRadius = 4;
   final double legendGap = 8;
   final double tooltipRadius = 12;
-  final double tooltipPaddingH = 12;
-  final double tooltipPaddingV = 10;
+  final double tooltipPaddingH = 8;
+  final double tooltipPaddingV = 8;
   final double tooltipBorder = 1;
   final int animFastMs = 150;
   final Curve animCurve = Curves.easeOut;
@@ -258,7 +258,7 @@ class _ChartSpec {
   final double crosshairAlphaLight = 0.18;
   final double crosshairAlphaDark = 0.26;
   final double selectionHeaderHeight = 44;
-  final double selectionHeaderPadding = 12;
+  final double selectionHeaderPadding = 8;
 
   List<Color> get palette => VisualSpec.brand.chartPalette;
 
@@ -276,8 +276,8 @@ class _PillSpec {
   final double heightSm = 28;
   final double heightMd = 32;
   final double heightLg = 36;
-  final double paddingHSm = 12;
-  final double paddingHMd = 14;
+  final double paddingHSm = 8;
+  final double paddingHMd = 8;
   final double paddingHLg = 16;
   final double borderWidth = 1;
 }

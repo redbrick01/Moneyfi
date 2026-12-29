@@ -542,7 +542,7 @@ void main() {
       expect(dailyRequests, hasLength(requestsBefore + 1));
       expect(find.text('10년'), findsOneWidget);
       expect(find.text(r'$150.25'), findsOneWidget);
-      expect(find.textContaining('10년 중 제공 구간'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2}$')), findsOneWidget);
       await tester.tapAt(
         tester.getTopLeft(chart) + Offset(2, tester.getSize(chart).height / 2),
       );

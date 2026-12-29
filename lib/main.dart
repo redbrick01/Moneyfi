@@ -109,10 +109,8 @@ class MoneyfyApp extends StatelessWidget {
       title: 'MONEYFY',
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.light,
+      themeMode: ThemeMode.system,
       scrollBehavior: const _MoneyfyScrollBehavior(),
-      builder: (context, child) =>
-          _scaledTextApp(context: context, child: child),
       routerConfig: moneyfyRouter,
     );
   }
@@ -129,12 +127,4 @@ class _MoneyfyScrollBehavior extends MaterialScrollBehavior {
     PointerDeviceKind.invertedStylus,
     PointerDeviceKind.trackpad,
   };
-}
-
-Widget _scaledTextApp({required BuildContext context, required Widget? child}) {
-  final mediaQuery = MediaQuery.of(context);
-  return MediaQuery(
-    data: mediaQuery.copyWith(textScaler: const TextScaler.linear(0.94)),
-    child: child ?? const SizedBox.shrink(),
-  );
 }

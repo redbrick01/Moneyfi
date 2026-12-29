@@ -37,6 +37,46 @@ const _ledgerHistoryOrder =
   tl.id DESC
 ''';
 
+const _investmentHistoryFilter = '''
+tl.action IN (
+  'buy',
+  'sell',
+  'dividend',
+  'interest',
+  'fee',
+  'tax',
+  'holding_move_in',
+  'holding_split_out',
+  'holding_split_in',
+  'holding_merge_out',
+  'holding_merge_in',
+  'holding_reversal_out',
+  'holding_reversal_in',
+  'holding_return_out',
+  'holding_return_in',
+  'adjustment'
+)
+AND NOT (tl.action IN ('holding_reversal_out', 'holding_return_out')
+  AND te.source = 'history_display')
+''';
+const _cashHistoryFilter = '''
+tl.action IN (
+  'opening_cash',
+  'settlement',
+  'deposit',
+  'withdrawal',
+  'transfer_out',
+  'transfer_in',
+  'fx_out',
+  'fx_in',
+  'dividend',
+  'interest',
+  'fee',
+  'tax',
+  'adjustment'
+)
+''';
+
 enum CoreApplyStage { check, owner, pending, changed, write, snapshots, holdings, cash, commit }
 
 @DriftDatabase(
@@ -328,8 +368,6 @@ class AppDatabase extends _$AppDatabase {
           await _tableExists('assets')) {
         await transaction(_normalizeLedgerTransactionNames);
       }
-
-      await _ensureSeedExchangeRateIfEmpty();
     },
   );
 
@@ -1458,8 +1496,35 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<List<LedgerIncomeTransactionRecord>>
-  fetchLedgerIncomeTransactions() async {
-    final rows = await customSelect(
+  fetchLedgerIncomeTransactions() => _incomeTransactions(visibleOnly: false).get();
+
+  Stream<List<LedgerIncomeTransactionRecord>> watchVisibleIncomeTransactions() {
+    final changes = tableUpdates(TableUpdateQuery.onAllTables([
+      transactionEvents,
+      transactionLines,
+      holdings,
+      cashAccounts,
+      assets,
+      exchangeRates,
+    ]));
+    // Subscribe before the first read so edits during that read aren't lost.
+    return Stream<void>.multi((controller) {
+      final subscription = changes.listen(
+        (_) => controller.add(null),
+        onDone: controller.close,
+        onError: controller.addError,
+      );
+      controller.onCancel = subscription.cancel;
+      controller.add(null);
+    }).asyncMap((_) => _incomeTransactions(visibleOnly: true).get());
+  }
+
+  Selectable<LedgerIncomeTransactionRecord> _incomeTransactions({
+    required bool visibleOnly,
+  }) {
+    const visibility = 'AND COALESCE(a.hidden, 0) = 0 '
+        'AND COALESCE(h.hidden, 0) = 0 AND COALESCE(ca.hidden, 0) = 0';
+    return customSelect(
       '''
         SELECT
           te.occurred_at AS date,
@@ -1488,6 +1553,7 @@ class AppDatabase extends _$AppDatabase {
           ON a.id = COALESCE(tl.asset_id, h.asset_id, ca.asset_id)
         WHERE tl.deleted_at IS NULL
           AND tl.action IN ('dividend', 'interest')
+          ${visibleOnly ? visibility : ''}
         ORDER BY $_ledgerHistoryOrder
       ''',
       readsFrom: {
@@ -1497,21 +1563,15 @@ class AppDatabase extends _$AppDatabase {
         cashAccounts,
         assets,
       },
-    ).get();
-
-    return rows
-        .map(
-          (row) => LedgerIncomeTransactionRecord(
-            date: row.read<String>('date'),
-            action: row.read<String>('action'),
-            assetName: row.read<String>('asset_name'),
-            holdingName: row.read<String>('holding_name'),
-            symbol: row.read<String>('symbol'),
-            currencyCode: row.read<String>('currency_code'),
-            amount: row.read<double>('amount'),
-          ),
-        )
-        .toList(growable: false);
+    ).map((row) => LedgerIncomeTransactionRecord(
+      date: row.read<String>('date'),
+      action: row.read<String>('action'),
+      assetName: row.read<String>('asset_name'),
+      holdingName: row.read<String>('holding_name'),
+      symbol: row.read<String>('symbol'),
+      currencyCode: row.read<String>('currency_code'),
+      amount: row.read<double>('amount'),
+    ));
   }
 
   Future<List<LedgerPerformanceEventRecord>> fetchLedgerPerformanceEvents({
@@ -2670,26 +2730,7 @@ class AppDatabase extends _$AppDatabase {
           AND te.source != 'snapshot_restore'
           AND tl.holding_id IS NOT NULL
           ${holdingId == null ? '' : 'AND tl.holding_id = ?'}
-          AND tl.action IN (
-            'buy',
-            'sell',
-            'dividend',
-            'interest',
-            'fee',
-            'tax',
-            'holding_move_in',
-            'holding_split_out',
-            'holding_split_in',
-            'holding_merge_out',
-            'holding_merge_in',
-            'holding_reversal_out',
-            'holding_reversal_in',
-            'holding_return_out',
-            'holding_return_in',
-            'adjustment'
-          )
-          AND NOT (tl.action IN ('holding_reversal_out', 'holding_return_out')
-            AND te.source = 'history_display')
+          AND $_investmentHistoryFilter
         ORDER BY te.sort_order ASC, te.id ASC, tl.sort_order ASC, tl.id ASC
       ''',
       variables: [if (holdingId != null) Variable.withInt(holdingId)],
@@ -2795,21 +2836,7 @@ class AppDatabase extends _$AppDatabase {
           AND te.deleted_at IS NULL
           AND te.source != 'snapshot_restore'
           AND tl.cash_account_id IS NOT NULL
-          AND tl.action IN (
-            'opening_cash',
-            'settlement',
-            'deposit',
-            'withdrawal',
-            'transfer_out',
-            'transfer_in',
-            'fx_out',
-            'fx_in',
-            'dividend',
-            'interest',
-            'fee',
-            'tax',
-            'adjustment'
-          )
+          AND $_cashHistoryFilter
         ORDER BY te.sort_order ASC, te.id ASC, tl.sort_order ASC, tl.id ASC
       ''',
       readsFrom: {transactionEvents, transactionLines, cashAccounts},
@@ -2898,8 +2925,10 @@ class AppDatabase extends _$AppDatabase {
     required String ownerId,
     required bool Function() canApply,
     String? clientId,
+    Set<String>? matchedClientIds,
   }) async {
-    return transaction(() async {
+    final accepted = <String>{};
+    final count = await transaction(() async {
       if (await localDataOwner() != ownerId || !canApply()) return 0;
       final remoteByClientId = {
         for (final price in prices)
@@ -2932,6 +2961,7 @@ class AppDatabase extends _$AppDatabase {
           continue;
         }
         matched++;
+        accepted.add(holding.clientId!);
         if (previous == updatedAt && holding.currentPrice == price) continue;
         await (update(
           holdings,
@@ -2947,12 +2977,14 @@ class AppDatabase extends _$AppDatabase {
       if (!canApply()) throw StateError('Account changed during price refresh');
       return matched;
     });
+    matchedClientIds?.addAll(accepted);
+    return count;
   }
 
   HoldingItem _investmentHoldingItem(
     Holding holdingRow,
     Asset assetRow, {
-    double usdKrwRate = 1,
+    double? usdKrwRate,
     List<TransactionItem> transactions = const [],
   }) {
     return HoldingItem(
@@ -2978,7 +3010,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<List<AssetItem>> fetchAssets({bool includeClosed = false}) async {
-    final usdKrwRate = await fetchLatestExchangeRate() ?? 1.0;
+    final usdKrwRate = await fetchValuationRate();
     final assetRows =
         await (select(assets)
               ..where(
@@ -3033,7 +3065,7 @@ class AppDatabase extends _$AppDatabase {
             final balance = row.balance;
             final currencyCode = row.currencyCode;
             final cashPurchaseUnitPrice = currencyCode == 'USD'
-                ? usdKrwRate
+                ? usdKrwRate ?? 0.0
                 : 1.0;
 
             return HoldingItem(
@@ -3067,17 +3099,23 @@ class AppDatabase extends _$AppDatabase {
       final visibleAssetHoldings = assetHoldings
           .where((holding) => !holding.isHidden)
           .toList(growable: false);
-      final valuationAmount = visibleAssetHoldings.fold<double>(
-        0,
-        (sum, holding) => sum + holding.valuationAmount,
-      );
-      final purchaseAmount = visibleAssetHoldings.fold<double>(
-        0,
-        (sum, holding) => sum + holding.purchaseAmount,
-      );
-      final profitRate = purchaseAmount == 0
+      final missingRate = visibleAssetHoldings.any((h) => h.needsExchangeRate);
+      final valuationAmount = missingRate
+          ? null
+          : visibleAssetHoldings.fold<double>(
+              0, (sum, holding) => sum + holding.valuationAmount,
+            );
+      final purchaseAmount = missingRate
+          ? null
+          : visibleAssetHoldings.fold<double>(
+              0, (sum, holding) => sum + holding.purchaseAmount,
+            );
+      final profitRate = valuationAmount == null || purchaseAmount == null
+          ? null
+          : purchaseAmount == 0
           ? 0.0
           : ((valuationAmount - purchaseAmount) / purchaseAmount) * 100;
+      final change = profitRate == null ? '-' : _formatPercent(profitRate);
 
       return AssetItem(
         id: assetRow.id,
@@ -3091,12 +3129,14 @@ class AppDatabase extends _$AppDatabase {
         currencyCode: assetRow.currencyCode,
         value: visibleAssetHoldings.isEmpty
             ? assetRow.value
+            : valuationAmount == null
+            ? '환율 미확인'
             : MoneyfyDisplayCurrencySettings.formatAmountFromKrw(
                 valuationAmount,
               ),
         change: visibleAssetHoldings.isEmpty
             ? assetRow.change
-            : _formatPercent(profitRate),
+            : change,
         icon: AssetGroupIcon.fromCodePoint(assetRow.iconCodePoint).icon,
         quantityLabel: assetRow.quantityLabel,
         quantityValue: visibleAssetHoldings.isEmpty
@@ -3105,7 +3145,7 @@ class AppDatabase extends _$AppDatabase {
         averageLabel: assetRow.averageLabel,
         averageValue: visibleAssetHoldings.isEmpty
             ? assetRow.averageValue
-            : _formatPercent(profitRate),
+            : change,
         note: assetRow.note,
         holdings: assetHoldings,
         transactions: assetTransactions,
@@ -3207,7 +3247,7 @@ class AppDatabase extends _$AppDatabase {
       return _investmentHoldingItem(
         holding,
         row.readTable(assets),
-        usdKrwRate: holding.currencyCode == 'USD' ? await fetchLatestExchangeRate() ?? 1 : 1,
+        usdKrwRate: holding.currencyCode == 'USD' ? await fetchValuationRate() : 1,
         transactions: transactions[holdingId] ?? const [],
       );
     }
@@ -6917,7 +6957,7 @@ class AppDatabase extends _$AppDatabase {
     final rows = await _fetchExternalCashFlowRows(from: from, to: to);
     final result = <String>{};
     for (final row in rows) {
-      if (row.currencyCode == 'KRW' || (row.fxRate ?? 0) > 0) continue;
+      if (row.currencyCode == 'KRW' || isUsableUsdKrwRate(row.fxRate)) continue;
       result.add(row.returnDate);
     }
     return result;
@@ -6982,12 +7022,14 @@ class AppDatabase extends _$AppDatabase {
     required String date,
   }) async {
     if (currencyCode == 'KRW') return amount;
-    final resolvedFxRate = (fxRate != null && fxRate > 0)
+    final historical = isUsableUsdKrwRate(fxRate)
         ? fxRate
-        : await _fetchExchangeRateOnOrBefore(date) ??
-              await fetchLatestExchangeRate() ??
-              1.0;
-    return amount * resolvedFxRate;
+        : await _fetchExchangeRateOnOrBefore(date);
+    return amountInKrw(
+      amount,
+      currencyCode,
+      isUsableUsdKrwRate(historical) ? historical : await fetchValuationRate(),
+    );
   }
 
   Future<double?> _fetchExchangeRateOnOrBefore(
@@ -6999,7 +7041,7 @@ class AppDatabase extends _$AppDatabase {
       '''
         SELECT rate
         FROM exchange_rates
-        WHERE currency_pair = ?
+        WHERE currency_pair = ? AND source != 'seed'
           AND REPLACE(SUBSTR(recorded_at, 1, 10), '.', '-') <= ?
         ORDER BY recorded_at DESC
         LIMIT 1
@@ -7264,27 +7306,8 @@ class AppDatabase extends _$AppDatabase {
         .toList(growable: false);
   }
 
-  Future<List<SnapshotTransactionRecord>> fetchTransactionsForDate(
-    String snapshotDate,
-  ) async {
-    final rows = await customSelect(
-      '''
-        SELECT
-          tl.id AS id,
-          te.id AS event_id,
-          te.legacy_source_id AS legacy_source_id,
-          COALESCE(tl.asset_id, h.asset_id) AS asset_id,
-          CASE WHEN a.alias IS NULL OR a.alias = '' THEN a.title ELSE a.alias END AS asset_title,
-          tl.holding_id AS holding_id,
-          COALESCE(h.name, '') AS holding_name,
-          te.occurred_at AS date,
-          tl.action AS action,
-          te.title AS name,
-          tl.unit_price AS unit_price,
-          tl.gross_amount AS gross_amount,
-          ABS(tl.quantity_delta) AS quantity,
-          te.sort_order AS event_sort_order,
-          tl.sort_order AS line_sort_order
+  // The calendar marks a day only when detail can display a ledger line.
+  static const _snapshotInvestmentRows = '''
         FROM transaction_lines tl
         INNER JOIN transaction_events te ON te.id = tl.event_id
         LEFT JOIN holdings h ON h.id = tl.holding_id
@@ -7293,77 +7316,13 @@ class AppDatabase extends _$AppDatabase {
           AND te.deleted_at IS NULL
           AND te.source != 'snapshot_restore'
           AND tl.holding_id IS NOT NULL
-          AND tl.action IN (
-            'opening_quantity',
-            'buy',
-            'sell',
-            'dividend',
-            'interest',
-            'fee',
-            'tax',
-            'adjustment'
-          )
-        ORDER BY $_ledgerHistoryOrder
-      ''',
-      readsFrom: {transactionEvents, transactionLines, holdings, assets},
-    ).get();
+          AND ((tl.action = 'opening_quantity' AND te.occurred_at != '1900-01-01')
+               OR ($_investmentHistoryFilter))
+          AND (a.closed_at IS NOT NULL OR
+               (COALESCE(a.hidden, 0) = 0 AND COALESCE(h.hidden, 0) = 0))
+  ''';
 
-    return rows
-        .where(
-          (row) =>
-              _normalizeStoredDateKey(row.read<String>('date')) == snapshotDate,
-        )
-        .map((row) {
-          final assetId = row.read<int?>('asset_id');
-          final action = row.read<String>('action');
-          return SnapshotTransactionRecord(
-            id: row.read<int>('id'),
-            snapshotId: 0,
-            assetId: assetId,
-            assetTitle: row.read<String?>('asset_title') ?? '',
-            holdingId: row.read<int?>('holding_id'),
-            holdingName: row.read<String>('holding_name'),
-            transactionId:
-                row.read<int?>('legacy_source_id') ?? row.read<int>('event_id'),
-            date: row.read<String>('date'),
-            type: _ledgerInvestmentActionLabel(action),
-            name: row.read<String>('name'),
-            amount: _formatPlainNumber(
-              _ledgerInvestmentDisplayAmount(
-                action: action,
-                unitPrice: row.read<double>('unit_price'),
-                grossAmount: row.read<double>('gross_amount'),
-              ),
-            ),
-            quantity: formatPlainQuantity(row.read<double>('quantity')),
-            sortOrder: row.read<int>('event_sort_order'),
-          );
-        })
-        .whereType<SnapshotTransactionRecord>()
-        .toList(growable: false);
-  }
-
-  Future<List<SnapshotCashTransactionRecord>> fetchCashTransactionsForDate(
-    String snapshotDate,
-  ) async {
-    final rows = await customSelect(
-      '''
-        SELECT
-          tl.id AS id,
-          te.id AS event_id,
-          te.kind AS ledger_kind,
-          te.legacy_source_id AS legacy_source_id,
-          COALESCE(tl.asset_id, ca.asset_id) AS asset_id,
-          CASE WHEN a.alias IS NULL OR a.alias = '' THEN a.title ELSE a.alias END AS asset_title,
-          tl.cash_account_id AS cash_account_id,
-          ca.name AS cash_account_name,
-          tl.currency_code AS currency_code,
-          te.occurred_at AS date,
-          tl.action AS action,
-          te.title AS name,
-          tl.cash_delta AS cash_delta,
-          te.sort_order AS event_sort_order,
-          tl.sort_order AS line_sort_order
+  static const _snapshotCashRows = '''
         FROM transaction_lines tl
         INNER JOIN transaction_events te ON te.id = tl.event_id
         LEFT JOIN cash_accounts ca ON ca.id = tl.cash_account_id
@@ -7372,60 +7331,120 @@ class AppDatabase extends _$AppDatabase {
           AND te.deleted_at IS NULL
           AND te.source != 'snapshot_restore'
           AND tl.cash_account_id IS NOT NULL
-          AND tl.action IN (
-            'opening_cash',
-            'settlement',
-            'deposit',
-            'withdrawal',
-            'transfer_out',
-            'transfer_in',
-            'fx_out',
-            'fx_in',
-            'dividend',
-            'interest',
-            'fee',
-            'tax',
-            'adjustment'
-          )
+          AND $_cashHistoryFilter
+          AND (a.closed_at IS NOT NULL OR
+               (COALESCE(a.hidden, 0) = 0 AND COALESCE(ca.hidden, 0) = 0))
+  ''';
+
+  Future<List<SnapshotTransactionRecord>> fetchTransactionsForDate(
+    String snapshotDate,
+  ) => _snapshotTransactions(snapshotDate, cash: false);
+
+  Future<List<SnapshotTransactionRecord>> fetchCashTransactionsForDate(
+    String snapshotDate,
+  ) => _snapshotTransactions(snapshotDate, cash: true);
+
+  Future<List<SnapshotTransactionRecord>> _snapshotTransactions(
+    String snapshotDate, {
+    required bool cash,
+  }) async {
+    final dateKey = _normalizeStoredDateKey(snapshotDate);
+    final position = cash
+        ? 'ca.name AS position_name, ca.asset_id AS parent_id, '
+              '-tl.cash_account_id AS holding_id, NULL AS asset_type'
+        : 'h.name AS position_name, h.asset_id AS parent_id, '
+              'tl.holding_id AS holding_id, '
+              'COALESCE(h.instrument_asset_type, a.asset_type) AS asset_type';
+    final rows = await customSelect(
+      '''
+        SELECT
+          $position,
+          tl.id AS line_id,
+          te.id AS event_id,
+          te.kind AS ledger_kind,
+          te.source,
+          te.flow_category,
+          te.last_modified_at,
+          tl.asset_id,
+          COALESCE(NULLIF(a.alias, ''), a.title) AS asset_title,
+          te.occurred_at AS date,
+          te.title AS name,
+          tl.action,
+          tl.currency_code,
+          tl.unit_price,
+          tl.gross_amount,
+          tl.quantity_delta,
+          tl.cash_delta
+        ${cash ? _snapshotCashRows : _snapshotInvestmentRows}
         ORDER BY $_ledgerHistoryOrder
       ''',
-      readsFrom: {transactionEvents, transactionLines, cashAccounts, assets},
+      readsFrom: {
+        transactionEvents,
+        transactionLines,
+        holdings,
+        cashAccounts,
+        assets,
+      },
     ).get();
 
-    return rows
-        .where(
-          (row) =>
-              _normalizeStoredDateKey(row.read<String>('date')) == snapshotDate,
-        )
-        .map((row) {
-          final cashDelta = row.read<double>('cash_delta');
-          return SnapshotCashTransactionRecord(
-            id: row.read<int>('id'),
-            snapshotId: 0,
-            assetId: row.read<int?>('asset_id'),
-            assetTitle: row.read<String?>('asset_title') ?? '',
-            cashAccountId: row.read<int?>('cash_account_id'),
-            cashAccountName: row.read<String?>('cash_account_name') ?? '',
-            currencyCode: row.read<String>('currency_code'),
-            transactionId:
-                row.read<int?>('legacy_source_id') ?? row.read<int>('event_id'),
-            linkedTransactionId: row.read<int>('event_id'),
-            date: row.read<String>('date'),
-            type:
-                row.read<String>('ledger_kind') == 'income' &&
-                    row.read<String>('action') == 'settlement'
-                ? '수입 입금'
-                : _ledgerCashActionLabel(
-                    action: row.read<String>('action'),
-                    cashDelta: cashDelta,
-                  ),
-            name: row.read<String>('name'),
-            amount: _formatPlainNumber(cashDelta),
-            sortOrder: row.read<int>('event_sort_order'),
+    return [
+      for (final row in rows)
+        if (_normalizeStoredDateKey(row.read<String>('date')) == dateKey)
+          _snapshotTransaction(row, cash: cash),
+    ];
+  }
+
+  SnapshotTransactionRecord _snapshotTransaction(
+    QueryRow row, {
+    required bool cash,
+  }) {
+    final action = row.read<String>('action');
+    final kind = row.read<String>('ledger_kind');
+    final quantity = row.read<double>('quantity_delta');
+    final cashDelta = row.read<double>('cash_delta');
+    final unitPrice = row.read<double>('unit_price');
+    final gross = row.read<double>('gross_amount');
+    final recordOnly = row.read<String>('source') == 'record_only';
+    final type = !cash
+        ? _ledgerInvestmentActionLabel(action)
+        : kind == 'income' && action == 'settlement'
+        ? '수입 입금'
+        : _ledgerCashActionLabel(action: action, cashDelta: cashDelta);
+    final amount = cash
+        ? (recordOnly ? gross : cashDelta)
+        : _ledgerInvestmentDisplayAmount(
+            action: action,
+            unitPrice: unitPrice,
+            grossAmount: gross,
           );
-        })
-        .whereType<SnapshotCashTransactionRecord>()
-        .toList(growable: false);
+    return SnapshotTransactionRecord(
+      ledgerEventId: row.read<int>('event_id'),
+      ledgerLineId: row.read<int>('line_id'),
+      ledgerAction: action,
+      ledgerKind: kind,
+      flowCategory: row.read<String>('flow_category'),
+      includeInCalculations: !recordOnly,
+      assetId:
+          row.readNullable<int>('asset_id') ?? row.readNullable<int>('parent_id'),
+      assetTitle: row.readNullable<String>('asset_title'),
+      assetType: row.readNullable<String>('asset_type'),
+      holdingId: row.readNullable<int>('holding_id'),
+      positionName: row.readNullable<String>('position_name') ?? '',
+      currencyCode: row.read<String>('currency_code'),
+      isCash: cash,
+      date: row.read<String>('date'),
+      lastModifiedAt: row.readNullable<String>('last_modified_at'),
+      type: type,
+      name: row.read<String>('name'),
+      amount: _formatPlainNumber(amount),
+      unitPrice: cash ? null : unitPrice,
+      grossAmount: cash ? amount : gross,
+      quantity: cash
+          ? ''
+          : formatPlainQuantity(
+              action.startsWith('holding_') ? quantity : quantity.abs(),
+            ),
+    );
   }
 
   Future<List<DailyPortfolioSnapshotHoldingItem>>
@@ -7780,22 +7799,23 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<Set<String>> fetchTransactionDates() async {
-    final rows =
-        await (selectOnly(transactionEvents)
-              ..addColumns([transactionEvents.occurredAt])
-              ..where(
-                transactionEvents.deletedAt.isNull() &
-                    transactionEvents.source.equals('snapshot_restore').not(),
-              ))
-            .get();
-
+    final rows = await customSelect(
+      '''
+        SELECT te.occurred_at AS date $_snapshotInvestmentRows
+        UNION
+        SELECT te.occurred_at AS date $_snapshotCashRows
+      ''',
+      readsFrom: {
+        transactionEvents,
+        transactionLines,
+        assets,
+        holdings,
+        cashAccounts,
+      },
+    ).get();
     return {
-      ...rows
-          .map((row) => row.read(transactionEvents.occurredAt))
-          .whereType<String>()
-          .where((value) => value.isNotEmpty)
-          .map(_normalizeStoredDateKey),
-    };
+      for (final row in rows) _normalizeStoredDateKey(row.read<String>('date')),
+    }..remove('');
   }
 
   Future<void> _ensureCashTables() async {
@@ -8105,17 +8125,39 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
+  Selectable<ExchangeRate> _latestRateQuery(String pair) =>
+      select(exchangeRates)
+        ..where((table) => table.currencyPair.equals(pair))
+        ..orderBy([
+          (table) => OrderingTerm.desc(table.recordedAt),
+          (table) => OrderingTerm.desc(table.id),
+        ])
+        ..limit(1);
+
   Future<double?> fetchLatestExchangeRate({
     String currencyPair = 'USD/KRW',
   }) async {
-    final row =
-        await (select(exchangeRates)
-              ..where((table) => table.currencyPair.equals(currencyPair))
-              ..orderBy([(table) => OrderingTerm.desc(table.recordedAt)])
-              ..limit(1))
-            .getSingleOrNull();
-    return row?.rate;
+    if (currencyPair == 'USD/KRW') return fetchValuationRate();
+    return (await _latestRateQuery(currencyPair).getSingleOrNull())?.rate;
   }
+
+  Future<double?> fetchValuationRate({DateTime? asOf}) async {
+    final row = await _latestRateQuery('USD/KRW').getSingleOrNull();
+    if (row == null || row.source == 'seed' || !isUsableUsdKrwRate(row.rate)) {
+      return null;
+    }
+    final recorded = DateTime.tryParse(row.recordedAt);
+    final now = asOf ?? DateTime.now();
+    if (recorded == null ||
+        recorded.isAfter(now) ||
+        now.difference(recorded) > const Duration(days: 7)) {
+      return null;
+    }
+    return row.rate;
+  }
+
+  Stream<void> get exchangeRateChanges =>
+      tableUpdates(TableUpdateQuery.onTable(exchangeRates)).map((_) {});
 
   Future<void> saveExchangeRate({
     required String currencyPair,
@@ -8505,6 +8547,7 @@ class AppDatabase extends _$AppDatabase {
   Future<void> savePortfolioDiagnosisCache({
     required String payloadKey,
     required Map<String, dynamic> diagnosis,
+    DateTime? generatedAt,
     String? model,
   }) async {
     await _ensurePortfolioDiagnosisCacheTable();
@@ -8517,7 +8560,12 @@ class AppDatabase extends _$AppDatabase {
         model = excluded.model,
         cached_at = excluded.cached_at
       ''',
-      [payloadKey, jsonEncode(diagnosis), model, _syncTimestamp()],
+      [
+        payloadKey,
+        jsonEncode(diagnosis),
+        model,
+        generatedAt?.toUtc().toIso8601String() ?? _syncTimestamp(),
+      ],
     );
   }
 
@@ -9069,6 +9117,7 @@ class AppDatabase extends _$AppDatabase {
     bool enforceOwnerMatch = false,
     String? expectedOwnerId,
     bool requireOwnerlessMatch = false,
+    String? expectedOwnerlessReviewBackup,
     bool Function()? canApply,
     void Function(CoreApplyStage)? onStage,
   }) async {
@@ -9166,6 +9215,11 @@ class AppDatabase extends _$AppDatabase {
       if (requireCleanLocal && await hasPendingSyncChanges()) {
         onStage?.call(CoreApplyStage.pending);
         throw StateError('미동기화 로컬 변경이 있어 서버 데이터로 교체할 수 없습니다.');
+      }
+      if (expectedOwnerlessReviewBackup != null &&
+          await exportReviewBackup(null) != expectedOwnerlessReviewBackup) {
+        onStage?.call(CoreApplyStage.changed);
+        throw StateError('미리보기 이후 투자 일지가 변경됐습니다.');
       }
       final preserveOwnerlessReviews =
           expectedOwnerId == null &&
@@ -9831,24 +9885,6 @@ class AppDatabase extends _$AppDatabase {
     await _ensureLedgerTables();
   }
 
-  Future<void> _ensureSeedExchangeRateIfEmpty() async {
-    if (!await _tableExists('exchange_rates')) return;
-
-    final row = await customSelect(
-      'SELECT COUNT(*) AS count FROM exchange_rates',
-    ).getSingle();
-    final count = row.read<int>('count');
-    if (count > 0) return;
-
-    await into(exchangeRates).insert(
-      ExchangeRatesCompanion.insert(
-        currencyPair: 'USD/KRW',
-        rate: 1501.24,
-        recordedAt: '2025-03-20T09:00:00',
-        source: const Value('seed'),
-      ),
-    );
-  }
 }
 
 LazyDatabase _openConnection() {

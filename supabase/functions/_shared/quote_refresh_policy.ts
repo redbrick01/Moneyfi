@@ -35,6 +35,7 @@ export function deferHeartbeat(
 ) {
   if (plan?.kind === "close" || current !== price || !last) return false;
   const elapsed = Date.parse(at) - Date.parse(last);
-  // Allow one minute of jitter on the third five-minute cron tick.
-  return elapsed >= 0 && elapsed < 14 * 60_000;
+  // Keep an hourly confirmation for unchanged prices. Allow one minute of
+  // scheduling jitter so the twelfth five-minute tick can persist it.
+  return elapsed >= 0 && elapsed < 59 * 60_000;
 }

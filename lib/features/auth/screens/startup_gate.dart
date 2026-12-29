@@ -17,7 +17,9 @@ class StartupGate extends StatefulWidget {
 class _StartupGateState extends State<StartupGate> {
   // A deep link may build the tab and its detail page in the same frame.
   static Future<void>? _pending;
-  late final Future<void> _startup =
+  late Future<void> _startup = _start();
+
+  static Future<void> _start() =>
       _pending ??= _initialize().whenComplete(() => _pending = null);
 
   static Future<void> _initialize() async {
@@ -50,10 +52,12 @@ class _StartupGateState extends State<StartupGate> {
     return FutureBuilder<void>(
       future: _startup,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return StartupErrorPage(error: snapshot.error.toString());
-        }
         if (snapshot.connectionState == ConnectionState.done) {
+          if (snapshot.hasError) {
+            return StartupErrorPage(
+              onRetry: () => setState(() => _startup = _start()),
+            );
+          }
           return widget.child;
         }
         return const StartupSplashPage();
@@ -88,11 +92,11 @@ class StartupSplashPage extends StatelessWidget {
                 ),
                 textAlign: TextAlign.center,
               ),
-              SizedBox(height: context.spacing.xl),
+              SizedBox(height: context.spacing.sectionGap),
               SizedBox(
-                width: context.spacing.xxxl,
+                width: 96,
                 child: LinearProgressIndicator(
-                  minHeight: context.spacing.xs / 2,
+                  minHeight: 4,
                   color: colors.primary,
                   backgroundColor: colors.neutralSurfaceRaised,
                   borderRadius: BorderRadius.circular(context.radius.rPill),
@@ -160,31 +164,23 @@ class _StartupWordmark extends StatelessWidget {
 }
 
 class StartupErrorPage extends StatelessWidget {
-  const StartupErrorPage({super.key, required this.error});
+  const StartupErrorPage({super.key, required this.onRetry});
 
-  final String error;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
       body: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.all(context.spacing.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(height: context.spacing.xxxl),
-              Text('앱 시작 오류', style: context.typography.pageTitle),
-              SizedBox(height: context.spacing.md),
-              Text(
-                '초기화 중 문제가 발생했습니다. 아래 메시지를 확인하세요.',
-                style: context.typography.body,
-              ),
-              SizedBox(height: context.spacing.lg),
-              SelectableText(error, style: context.typography.meta),
-            ],
-          ),
+        child: ListView(
+          padding: EdgeInsets.all(context.spacing.sectionGap),
+          children: [
+            Text('앱을 시작하지 못했어요', style: context.typography.pageTitle),
+            SizedBox(height: context.spacing.xs),
+            Text('데이터 확인 실패', style: context.typography.body),
+            SizedBox(height: context.spacing.lg),
+            FilledButton(onPressed: onRetry, child: const Text('다시 시도')),
+          ],
         ),
       ),
     );

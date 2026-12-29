@@ -4541,6 +4541,75 @@ void main() {
     expect(await db.fetchTransactionDates(), {'2026-05-21'});
   });
 
+  test('calendar and snapshot detail agree on holding moves', () async {
+    final source = await createAsset('주식');
+    final destination = await createAsset('기타');
+    final holding = await db.createHolding(
+      assetId: source,
+      currencyCode: 'KRW',
+      exchangeCode: '',
+      name: '이동 종목',
+      symbol: 'MOVE',
+      quantity: 3,
+      averagePrice: 100,
+      currentPrice: 120,
+      note: '',
+    );
+    await db.moveHolding(
+      holdingId: holding,
+      sourceAssetId: source,
+      destinationAssetId: destination,
+    );
+    final date = (await db.fetchTransactionDates()).single;
+    final rows = await db.fetchTransactionsForDate(date);
+    expect(rows.map((row) => row.type), ['이동']);
+    expect(rows.single.assetId, destination);
+    expect(rows.single.isHoldingMove, isTrue);
+    await db.updateHoldingHidden(holding, true);
+    expect(await db.fetchTransactionDates(), isEmpty);
+    expect(await db.fetchTransactionsForDate(date), isEmpty);
+
+    await db.updateHoldingHidden(holding, false);
+    await db.moveHolding(
+      holdingId: holding,
+      sourceAssetId: destination,
+      destinationAssetId: source,
+      quantity: 1,
+    );
+    expect(await db.fetchTransactionDates(), {date});
+    final moved = await db.fetchTransactionsForDate(date);
+    expect(moved.map((row) => row.quantity), unorderedEquals(['0', '-1', '1']));
+  });
+
+  test('calendar omits hidden cash and events without live lines', () async {
+    final asset = await createAsset('현금');
+    final account = await db.createCashAccount(
+      assetId: asset,
+      currencyCode: 'KRW',
+      name: '현금',
+      note: '',
+      balance: 0,
+    );
+    await db.createTransaction(
+      assetId: asset,
+      holdingId: account,
+      date: '2026.05.21',
+      type: '입금',
+      name: '입금',
+      amount: '100',
+      quantity: '',
+    );
+    await db.updateHoldingHidden(account, true);
+    expect(await db.fetchTransactionDates(), isEmpty);
+    expect(await db.fetchCashTransactionsForDate('2026-05-21'), isEmpty);
+    await db.updateHoldingHidden(account, false);
+    expect(await db.fetchTransactionDates(), {'2026-05-21'});
+    await db.customStatement(
+      "UPDATE transaction_lines SET deleted_at = '2026-05-22'",
+    );
+    expect(await db.fetchTransactionDates(), isEmpty);
+  });
+
   test('snapshot transaction lists are read from ledger events', () async {
     final assetId = await createAsset('주식');
     final holdingId = await db.createHolding(

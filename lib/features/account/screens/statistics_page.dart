@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/components/states/empty_state.dart';
-import 'package:moneyfy/components/states/inline_error.dart';
 import 'package:moneyfy/components/states/retry_row.dart';
 import 'package:moneyfy/components/states/skeletons.dart';
 import 'package:moneyfy/design_system/spec.dart';
@@ -80,15 +79,7 @@ class _StatisticsPageState extends State<_StatisticsContent> {
             title: '자산 추이·통계',
             onRefresh: _refreshPage,
             children: [
-              const InlineError(
-                message: '통계 데이터를 불러오지 못했어요.',
-                detail: '네트워크 상태를 확인한 뒤 다시 시도해 주세요.',
-              ),
-              SizedBox(height: context.spacing.sm),
-              RetryRow(
-                message: '네트워크 상태를 확인한 뒤 다시 시도해 주세요.',
-                onRetry: _refreshPage,
-              ),
+              RetryRow(message: '통계 조회 실패', onRetry: _refreshPage),
             ],
           );
         }
@@ -147,9 +138,7 @@ class _StatisticsLoadingBody extends StatelessWidget {
 }
 
 Future<_StatisticsSnapshotBundle> _loadStatisticsSnapshotBundle() async {
-  final allSnapshots = await AppDatabase.instance.fetchRecentPortfolioSnapshots(
-    maxDates: 240,
-  );
+  final allSnapshots = await AppDatabase.instance.fetchAllPortfolioSnapshots();
   final recentSnapshots = selectMonthlyClosingSnapshots(allSnapshots);
 
   List<DailyPortfolioSnapshotItem> recentItems = const [];
@@ -214,17 +203,7 @@ class _MonthEndSnapshotsSectionState extends State<_MonthEndSnapshotsSection> {
     if (widget.sectionError != null) {
       return SectionCard(
         title: '월말 스냅샷',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const InlineError(
-              message: '월말 스냅샷을 불러오지 못했어요.',
-              detail: '다시 시도해 주세요.',
-            ),
-            SizedBox(height: context.spacing.sm),
-            RetryRow(message: '다시 시도해 주세요.', onRetry: widget.onRetry),
-          ],
-        ),
+        child: RetryRow(message: '월말 기록 조회 실패', onRetry: widget.onRetry),
       );
     }
 
@@ -268,17 +247,7 @@ class _YearAnalysisEntrySection extends StatelessWidget {
   Widget build(BuildContext context) {
     if (sectionError != null) {
       return SectionCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const InlineError(
-              message: '연도 분석 데이터를 불러오지 못했어요.',
-              detail: '다시 시도해 주세요.',
-            ),
-            SizedBox(height: context.spacing.sm),
-            RetryRow(message: '다시 시도해 주세요.', onRetry: onRetry),
-          ],
-        ),
+        child: RetryRow(message: '연도 분석 조회 실패', onRetry: onRetry),
       );
     }
 
@@ -307,8 +276,8 @@ class _YearAnalysisEntrySection extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: context.spacing.xl + context.spacing.xs,
-                height: context.spacing.xl + context.spacing.xs,
+                width: 40.0,
+                height: 40.0,
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(context.radius.rMd),
@@ -324,11 +293,8 @@ class _YearAnalysisEntrySection extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('연도별 자산 분석', style: context.typography.cardTitle),
-                    SizedBox(height: context.spacing.xs / 2),
-                    Text(
-                      enabled ? '스냅샷 기록을 연도 단위로 비교해요.' : '분석할 스냅샷 데이터가 아직 없어요.',
-                      style: context.typography.meta,
-                    ),
+                    if (!enabled)
+                      Text('스냅샷 없음', style: context.typography.meta),
                   ],
                 ),
               ),

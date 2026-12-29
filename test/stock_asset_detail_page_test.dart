@@ -87,20 +87,20 @@ void main() {
       expect(tester.getTopLeft(toggle).dy, tester.getBottomLeft(divider).dy);
       expect(
         tester.getBottomLeft(hero).dy - tester.getBottomLeft(toggle).dy,
-        inInclusiveRange(4, 6),
+        8,
       );
-      expect(find.text('전일 대비 증감'), findsNothing);
+      expect(find.text('어제 대비'), findsNothing);
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(tester.widget<AppExpandIconButton>(toggle).expanded, isTrue);
-      expect(find.text('전월 대비 증감'), findsOneWidget);
-      expect(find.text('전일 대비 증감'), findsOneWidget);
+      expect(find.text('비교할 기록 없음'), findsOneWidget);
+      expect(find.text('어제 대비'), findsNothing);
 
       await tester.fling(hero, const Offset(0, -60), 500);
       await tester.pumpAndSettle();
       expect(tester.widget<AppExpandIconButton>(toggle).expanded, isFalse);
-      expect(find.text('전일 대비 증감'), findsNothing);
+      expect(find.text('어제 대비'), findsNothing);
 
       final sortButton = find.byTooltip('정렬');
       final addButton = find.byTooltip('종목 추가');

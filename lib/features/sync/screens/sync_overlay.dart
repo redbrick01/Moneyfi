@@ -123,7 +123,7 @@ class SyncOverlay extends StatelessWidget {
                                         title,
                                         style: context.typography.cardTitle,
                                       ),
-                                      SizedBox(height: context.spacing.xs / 2),
+                                      SizedBox(height: context.spacing.xs),
                                       Text(
                                         description,
                                         style: context.typography.meta,
@@ -133,7 +133,7 @@ class SyncOverlay extends StatelessWidget {
                                 ),
                               ],
                             ),
-                            SizedBox(height: context.spacing.md),
+                            SizedBox(height: context.spacing.xs),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(
                                 context.radius.rPill,
@@ -145,14 +145,14 @@ class SyncOverlay extends StatelessWidget {
                                     colorScheme.surfaceContainerHighest,
                               ),
                             ),
-                            SizedBox(height: context.spacing.md),
+                            SizedBox(height: context.spacing.xs),
                             for (var i = 0; i < steps.length; i++) ...[
                               _SyncStepRow(item: steps[i]),
                               if (i != steps.length - 1)
                                 SizedBox(height: context.spacing.xs),
                             ],
                             if ((errorMessage ?? '').trim().isNotEmpty) ...[
-                              SizedBox(height: context.spacing.md),
+                              SizedBox(height: context.spacing.xs),
                               InlineError(
                                 message: errorMessage!,
                                 detail: (errorDetail ?? '').trim().isNotEmpty
@@ -165,7 +165,7 @@ class SyncOverlay extends StatelessWidget {
                                   style: context.typography.meta,
                                 ),
                             ],
-                            SizedBox(height: context.spacing.md),
+                            SizedBox(height: context.spacing.xs),
                             Row(
                               children: [
                                 if (isRunning)
@@ -317,7 +317,7 @@ class _SyncStepRow extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(item.title, style: context.typography.cardTitle),
-                SizedBox(height: context.spacing.xs / 2),
+                SizedBox(height: context.spacing.xs),
                 Text(
                   item.meta?.trim().isNotEmpty == true
                       ? item.meta!

@@ -60,7 +60,7 @@ class MetricHeader extends StatelessWidget {
           Align(alignment: Alignment.centerRight, child: toggle!),
         ],
         if (secondary.isNotEmpty) ...[
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           ...secondary.take(2),
         ],
         if (footerMeta != null) ...[

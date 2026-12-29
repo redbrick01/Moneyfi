@@ -5,14 +5,66 @@ import 'package:moneyfy/design_system/context_extensions.dart';
 import '../chips/moneyfy_pill.dart';
 import '../icons/app_icon.dart';
 
+/// The fill and the target tick share the same 0–100% scale. The enclosing
+/// row supplies the equivalent numbers for assistive technologies.
+class AllocationTrack extends StatelessWidget {
+  const AllocationTrack({
+    super.key,
+    required this.ratio,
+    required this.color,
+    this.target,
+  });
+
+  final double ratio;
+  final Color color;
+  final double? target;
+
+  @override
+  Widget build(BuildContext context) {
+    const thickness = 4.0;
+    return ExcludeSemantics(
+      child: SizedBox(
+        height: target == null ? thickness : 12,
+        width: double.infinity,
+        child: Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(context.radius.rPill),
+              child: Container(
+                height: thickness,
+                color: context.colors.neutralOutline,
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  heightFactor: 1,
+                  widthFactor: (ratio / 100).clamp(0.0, 1.0),
+                  child: ColoredBox(color: color),
+                ),
+              ),
+            ),
+            if (target case final value?)
+              Align(
+                alignment: Alignment((value / 50 - 1).clamp(-1.0, 1.0), 0),
+                child: Container(
+                  width: thickness / 2,
+                  color: context.colors.neutralText,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class AllocationLegendRow extends StatelessWidget {
   const AllocationLegendRow({
     super.key,
     required this.color,
     required this.icon,
     required this.title,
-    required this.ratioText,
-    this.amountText,
+    required this.ratio,
+    required this.amountText,
     this.isSelected = false,
     this.onTap,
   });
@@ -20,8 +72,8 @@ class AllocationLegendRow extends StatelessWidget {
   final Color color;
   final IconData icon;
   final String title;
-  final String ratioText;
-  final String? amountText;
+  final double ratio;
+  final String amountText;
   final bool isSelected;
   final VoidCallback? onTap;
 
@@ -34,7 +86,7 @@ class AllocationLegendRow extends StatelessWidget {
     final borderColor = isSelected
         ? context.colors.primary.withValues(alpha: 0.24)
         : colorScheme.outlineVariant.withValues(alpha: 0.20);
-    return AnimatedContainer(
+    final row = AnimatedContainer(
       duration: Duration(milliseconds: VisualSpec.chart.animFastMs),
       curve: VisualSpec.chart.animCurve,
       decoration: BoxDecoration(
@@ -86,7 +138,7 @@ class AllocationLegendRow extends StatelessWidget {
                 ),
                 child: AppIcon.raw(
                   icon,
-                  size: context.spacing.sm + 2,
+                  size: 14,
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -110,17 +162,16 @@ class AllocationLegendRow extends StatelessWidget {
                   spacing: context.spacing.xs,
                   runSpacing: context.spacing.xs,
                   children: [
-                    if (amountText case final amount?)
-                      Text(
-                        amount,
-                        textAlign: TextAlign.end,
-                        style: context.typography.meta.copyWith(
-                          fontWeight: AppFontWeights.semibold,
-                          color: colorScheme.onSurface,
-                        ),
+                    Text(
+                      amountText,
+                      textAlign: TextAlign.end,
+                      style: context.typography.meta.copyWith(
+                        fontWeight: AppFontWeights.semibold,
+                        color: colorScheme.onSurface,
                       ),
+                    ),
                     MoneyfyBadge(
-                      label: ratioText,
+                      label: '${ratio.toStringAsFixed(1)}%',
                       size: MoneyfyPillSize.sm,
                       variant: MoneyfyPillVariant.outline,
                       backgroundColor: colorScheme.surface,
@@ -130,18 +181,11 @@ class AllocationLegendRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isSelected) ...[
-                SizedBox(width: context.spacing.xs),
-                AppIcon(
-                  AppIconName.checkCircle,
-                  size: context.spacing.md,
-                  color: context.colors.primary,
-                ),
-              ],
             ],
           ),
         ),
       ),
     );
+    return Semantics(button: true, selected: isSelected, child: row);
   }
 }

@@ -1,5 +1,6 @@
 import 'package:moneyfy/widgets/app_refresh_indicator.dart';
 import 'package:moneyfy/utils/monthly_pivot.dart';
+import '../widgets/portfolio_comparison_panel.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -8,9 +9,9 @@ import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/icons/app_icon_button.dart';
 import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/chips/delta_chip.dart';
-import 'package:moneyfy/components/rows/transaction_row.dart';
+import 'package:moneyfy/components/rows/transaction_history_row.dart';
 import 'package:moneyfy/components/separators/app_divider.dart';
-import 'package:moneyfy/components/transaction_history_list.dart';
+import 'package:moneyfy/features/portfolio/widgets/portfolio_transaction_history_card.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/db/app_database.dart';
@@ -20,22 +21,26 @@ import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/widgets/moneyfy_ui.dart';
 
 class SnapshotDetailPage extends StatefulWidget {
-  const SnapshotDetailPage({super.key, required this.snapshot});
+  SnapshotDetailPage({super.key, required DailyPortfolioSnapshot snapshot})
+    : snapshotDate = snapshot.snapshotDate;
 
-  final DailyPortfolioSnapshot snapshot;
+  const SnapshotDetailPage.forDate(this.snapshotDate, {super.key});
+
+  final String snapshotDate;
 
   @override
   State<SnapshotDetailPage> createState() => _SnapshotDetailPageState();
 }
 
 class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
-  late DailyPortfolioSnapshot _currentSnapshot;
+  late String _currentDate;
+  bool _hasSnapshot = false;
   List<SnapshotDisplayItem>? _currentItems;
   bool _loadFailed = false;
   List<SnapshotTransactionRecord> _currentTransactions = const [];
-  List<SnapshotCashTransactionRecord> _currentCashTransactions = const [];
   String _note = '';
   DailyPortfolioSnapshot? _previousSnapshot;
+  bool _missingRate = false;
   double? _previousDayTotalValue;
   Map<String, SnapshotDisplayItem> _previousItemByAssetKey = const {};
   final Set<String> _expandedAssetKeys = <String>{};
@@ -47,29 +52,30 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
   @override
   void initState() {
     super.initState();
-    _currentSnapshot = widget.snapshot;
+    _currentDate = widget.snapshotDate;
     _loadPageData();
   }
 
   Future<void> _loadPageData() async {
-    final snapshot = _currentSnapshot;
+    final date = _currentDate;
     try {
-      final pageData = await _loadSnapshotAuxiliaryData(snapshot);
-      if (!mounted || _currentSnapshot != snapshot) return;
+      final pageData = await _loadSnapshotAuxiliaryData(date);
+      if (!mounted || _currentDate != date) return;
       setState(() {
         _applyPageData(pageData);
         _loadFailed = false;
       });
     } catch (_) {
-      if (!mounted || _currentSnapshot != snapshot) return;
+      if (!mounted || _currentDate != date) return;
       setState(() => _loadFailed = true);
     }
   }
 
   void _applyPageData(_SnapshotAuxiliaryData pageData) {
+    _hasSnapshot = pageData.hasSnapshot;
+    _missingRate = pageData.missingRate;
     _currentItems = pageData.currentItems;
     _currentTransactions = pageData.currentTransactions;
-    _currentCashTransactions = pageData.currentCashTransactions;
     _note = pageData.note;
     _previousSnapshot = pageData.previousSnapshot;
     _previousDayTotalValue = pageData.previousDayTotalValue;
@@ -77,14 +83,25 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
   }
 
   Future<_SnapshotAuxiliaryData> _loadSnapshotAuxiliaryData(
-    DailyPortfolioSnapshot snapshot,
+    String snapshotDate,
   ) async {
     final db = AppDatabase.instance;
-    final snapshotDate = snapshot.snapshotDate;
+    final (currentSnapshot, transactions, cashTransactions) = await (
+      db.fetchPortfolioSnapshotByDate(snapshotDate),
+      db.fetchTransactionsForDate(snapshotDate),
+      db.fetchCashTransactionsForDate(snapshotDate),
+    ).wait;
+    // Transactions can precede the first capture or fall on a missed day.
+    if (currentSnapshot == null) {
+      return _SnapshotAuxiliaryData(
+        hasSnapshot: false,
+        currentTransactions: [...transactions, ...cashTransactions],
+      );
+    }
+
     final visibility = SnapshotVisibility(
       await db.fetchAssets(includeClosed: true),
     );
-    final currentSnapshot = await db.fetchPortfolioSnapshotByDate(snapshotDate);
     final comparisonDate = _comparisonSnapshotDate(snapshotDate);
     final previousDayDate = _previousDaySnapshotDate(snapshotDate);
     final previousSnapshot = await db.fetchPortfolioSnapshotByDate(
@@ -99,32 +116,32 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
       if (previousDaySnapshot != null) previousDaySnapshot.snapshotDate,
     }.toList();
 
-    final itemsFuture = db.fetchPortfolioSnapshotItemsByDates(dates);
-    final holdingsFuture = db.fetchPortfolioSnapshotHoldingItemsByDates(dates);
-    final cashFuture = db.fetchPortfolioSnapshotCashAccountsByDates(dates);
-    final noteFuture = db.fetchSnapshotNote(snapshotDate);
-    final transactionsFuture = db.fetchTransactionsForDate(snapshotDate);
-    final cashTransactionsFuture = db.fetchCashTransactionsForDate(
-      snapshotDate,
-    );
-    final (
-      items,
-      holdings,
-      cash,
-      note,
-      transactions,
-      cashTransactions,
-    ) = await (
-      itemsFuture,
-      holdingsFuture,
-      cashFuture,
-      noteFuture,
-      transactionsFuture,
-      cashTransactionsFuture,
+    final (items, holdings, cash, note) = await (
+      db.fetchPortfolioSnapshotItemsByDates(dates),
+      db.fetchPortfolioSnapshotHoldingItemsByDates(dates),
+      db.fetchPortfolioSnapshotCashAccountsByDates(dates),
+      db.fetchSnapshotNote(snapshotDate),
     ).wait;
 
+    // An old capture can contain a placeholder rate. Never reprice it at today's rate.
+    bool missingRate(DailyPortfolioSnapshot? data) =>
+        data != null &&
+        !isUsableUsdKrwRate(data.exchangeRate) &&
+        (holdings.any(
+              (h) =>
+                  h.snapshotId == data.id &&
+                  h.currencyCode.toUpperCase() == 'USD' &&
+                  h.quantity != 0,
+            ) ||
+            cash.any(
+              (c) =>
+                  c.snapshotId == data.id &&
+                  c.currencyCode.toUpperCase() == 'USD' &&
+                  c.balance != 0,
+            ));
+
     List<SnapshotDisplayItem> itemsFor(DailyPortfolioSnapshot? dateSnapshot) {
-      if (dateSnapshot == null) return const [];
+      if (dateSnapshot == null || missingRate(dateSnapshot)) return const [];
       final id = dateSnapshot.id;
       return visibility.buildItems(
         snapshot: dateSnapshot,
@@ -144,24 +161,20 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
             for (final item in itemsFor(previousDaySnapshot))
               item.assetKey: item,
           };
-    final previousDayTotalValue = previousDaySnapshot == null
+    final previousDayTotalValue =
+        previousDaySnapshot == null || missingRate(previousDaySnapshot)
         ? null
-        : currentItems.fold<double>(
+        : previousDayItems.values.fold<double>(
             0,
-            (sum, item) =>
-                sum +
-                (previousDayItems[item.assetKey]?.totalValuationAmount ?? 0),
+            (sum, item) => sum + item.totalValuationAmount,
           );
     return _SnapshotAuxiliaryData(
+      hasSnapshot: true,
+      missingRate: missingRate(currentSnapshot),
       currentItems: currentItems,
-      currentTransactions: transactions
-          .where(visibility.includesTransaction)
-          .toList(),
-      currentCashTransactions: cashTransactions
-          .where(visibility.includesCashTransaction)
-          .toList(),
+      currentTransactions: [...transactions, ...cashTransactions],
       note: note,
-      previousSnapshot: previousSnapshot,
+      previousSnapshot: missingRate(previousSnapshot) ? null : previousSnapshot,
       previousDayTotalValue: previousDayTotalValue,
       previousItemByAssetKey: previousItems,
     );
@@ -179,19 +192,19 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
     try {
       final targetSnapshot = goPrevious
           ? await AppDatabase.instance.fetchPreviousPortfolioSnapshot(
-              _currentSnapshot.snapshotDate,
+              _currentDate,
             )
-          : await AppDatabase.instance.fetchNextPortfolioSnapshot(
-              _currentSnapshot.snapshotDate,
-            );
+          : await AppDatabase.instance.fetchNextPortfolioSnapshot(_currentDate);
       if (!mounted || targetSnapshot == null) return;
 
-      final pageData = await _loadSnapshotAuxiliaryData(targetSnapshot);
+      final pageData = await _loadSnapshotAuxiliaryData(
+        targetSnapshot.snapshotDate,
+      );
       if (!mounted) return;
 
       setState(() {
         _transitionDirection = goPrevious ? -1 : 1;
-        _currentSnapshot = targetSnapshot;
+        _currentDate = targetSnapshot.snapshotDate;
         _applyPageData(pageData);
         _loadFailed = false;
         _expandedAssetKeys.clear();
@@ -232,7 +245,7 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
 
     final note = controller.text.trim();
     await AppDatabase.instance.saveSnapshotNote(
-      snapshotDate: _currentSnapshot.snapshotDate,
+      snapshotDate: _currentDate,
       note: note,
     );
     if (!mounted) return;
@@ -243,15 +256,12 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final currentSnapshot = _currentSnapshot;
+    final date = _currentDate;
+    final title = _formatSnapshotDate(date);
     final visibleItems = _currentItems;
     if (_loadFailed || visibleItems == null) {
       return Scaffold(
-        appBar: AppBar(
-          title: Text(
-            '${_formatSnapshotDate(currentSnapshot.snapshotDate)} 스냅샷',
-          ),
-        ),
+        appBar: AppBar(title: Text(title)),
         body: Center(
           child: _loadFailed
               ? TextButton(
@@ -259,7 +269,7 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
                     setState(() => _loadFailed = false);
                     _loadPageData();
                   },
-                  child: const Text('스냅샷을 불러오지 못했어요. 다시 시도'),
+                  child: const Text('기록을 불러오지 못했어요. 다시 시도'),
                 )
               : const CircularProgressIndicator(),
         ),
@@ -274,18 +284,11 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
       0,
       (sum, item) => sum + item.totalPurchaseAmount,
     );
-    final filteredPreviousTotalValue = visibleItems.fold<double>(
-      0,
-      (sum, item) =>
-          sum +
-          (previousVisibleItemByAssetKey[item.assetKey]?.totalValuationAmount ??
-              0),
-    );
+    final filteredPreviousTotalValue = previousVisibleItemByAssetKey.values
+        .fold<double>(0, (sum, item) => sum + item.totalValuationAmount);
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
-      appBar: AppBar(
-        title: Text('${_formatSnapshotDate(currentSnapshot.snapshotDate)} 스냅샷'),
-      ),
+      appBar: AppBar(title: Text(_hasSnapshot ? '$title 스냅샷' : '$title 거래 내역')),
       body: SafeArea(
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
@@ -326,15 +329,14 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
                 context.contentHorizontalPadding,
                 context.spacing.md,
                 context.contentHorizontalPadding,
-                context.spacing.xxxl,
+                context.spacing.sectionGap,
               ),
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 260),
                 switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeOutCubic,
                 transitionBuilder: (child, animation) {
-                  final isIncoming =
-                      child.key == ValueKey(currentSnapshot.snapshotDate);
+                  final isIncoming = child.key == ValueKey(date);
                   final move = _transitionDirection * 0.12;
                   final offsetAnimation = isIncoming
                       // Incoming page enters from the opposite side.
@@ -373,69 +375,78 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
                   );
                 },
                 child: Column(
-                  key: ValueKey(currentSnapshot.snapshotDate),
+                  key: ValueKey(date),
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _SummaryCard(
-                      currentTotalValue: filteredTotalValue,
-                      currentTotalPurchase: filteredTotalPurchase,
-                      previousTotalValue: _previousSnapshot == null
-                          ? null
-                          : filteredPreviousTotalValue,
-                      previousDayTotalValue: _previousDayTotalValue,
-                    ),
-                    SizedBox(height: context.spacing.sectionGap),
-                    MoneyfySectionCard(
-                      title: '자산군별 구성',
-                      headerBottomSpacing: 18,
-                      child: visibleItems.isEmpty
-                          ? Text(
-                              '표시할 스냅샷 항목이 없습니다.',
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    color: context.colors.neutralTextMuted,
-                                  ),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                for (final item in visibleItems) ...[
-                                  _ExpandableSnapshotItemRow(
-                                    item: item,
-                                    previousItem:
-                                        previousVisibleItemByAssetKey[item
-                                            .assetKey],
-                                    totalValue: filteredTotalValue,
-                                    isExpanded: _expandedAssetKeys.contains(
-                                      item.assetKey,
+                    if (_hasSnapshot && _missingRate)
+                      const Text('환율 미확인 · 저장 당시 환율이 없어 원화 평가액과 증감을 표시할 수 없어요.')
+                    else if (_hasSnapshot) ...[
+                      _SummaryCard(
+                        snapshotDate: date,
+                        monthlyDate: _previousSnapshot?.snapshotDate,
+                        currentTotalValue: filteredTotalValue,
+                        currentTotalPurchase: filteredTotalPurchase,
+                        previousTotalValue: _previousSnapshot == null
+                            ? null
+                            : filteredPreviousTotalValue,
+                        previousDayTotalValue: _previousDayTotalValue,
+                      ),
+                      SizedBox(height: context.spacing.sectionGap),
+                      MoneyfySectionCard(
+                        title: '자산군별 구성',
+                        headerBottomSpacing: 8,
+                        child: visibleItems.isEmpty
+                            ? Text(
+                                '표시할 스냅샷 항목이 없습니다.',
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(
+                                      color: context.colors.neutralTextMuted,
                                     ),
-                                    onTap: () {
-                                      final key = item.assetKey;
-                                      setState(() {
-                                        if (_expandedAssetKeys.contains(key)) {
-                                          _expandedAssetKeys.remove(key);
-                                        } else {
-                                          _expandedAssetKeys.add(key);
-                                        }
-                                      });
-                                    },
-                                  ),
-                                  if (item != visibleItems.last) ...[
-                                    const SizedBox(height: 14),
-                                    AppDivider(),
-                                    const SizedBox(height: 14),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (final item in visibleItems) ...[
+                                    _ExpandableSnapshotItemRow(
+                                      item: item,
+                                      previousItem:
+                                          previousVisibleItemByAssetKey[item
+                                              .assetKey],
+                                      totalValue: filteredTotalValue,
+                                      isExpanded: _expandedAssetKeys.contains(
+                                        item.assetKey,
+                                      ),
+                                      onTap: () {
+                                        final key = item.assetKey;
+                                        setState(() {
+                                          if (_expandedAssetKeys.contains(
+                                            key,
+                                          )) {
+                                            _expandedAssetKeys.remove(key);
+                                          } else {
+                                            _expandedAssetKeys.add(key);
+                                          }
+                                        });
+                                      },
+                                    ),
+                                    if (item != visibleItems.last) ...[
+                                      const SizedBox(height: 8),
+                                      AppDivider(),
+                                      const SizedBox(height: 8),
+                                    ],
                                   ],
                                 ],
-                              ],
-                            ),
-                    ),
-                    const SizedBox(height: 16),
+                              ),
+                      ),
+                      const SizedBox(height: 24),
+                    ],
                     _SnapshotTransactionsCard(
-                      assetTransactions: _currentTransactions,
-                      cashTransactions: _currentCashTransactions,
+                      transactions: _currentTransactions,
                     ),
-                    const SizedBox(height: 16),
-                    _SnapshotNoteCard(note: _note, onEdit: _editNote),
+                    if (_hasSnapshot) ...[
+                      const SizedBox(height: 24),
+                      _SnapshotNoteCard(note: _note, onEdit: _editNote),
+                    ],
                   ],
                 ),
               ),
@@ -449,18 +460,20 @@ class _SnapshotDetailPageState extends State<SnapshotDetailPage> {
 
 class _SnapshotAuxiliaryData {
   const _SnapshotAuxiliaryData({
-    required this.currentItems,
+    required this.hasSnapshot,
+    this.missingRate = false,
+    this.currentItems = const [],
     required this.currentTransactions,
-    required this.currentCashTransactions,
-    required this.note,
-    required this.previousSnapshot,
-    required this.previousDayTotalValue,
-    required this.previousItemByAssetKey,
+    this.note = '',
+    this.previousSnapshot,
+    this.previousDayTotalValue,
+    this.previousItemByAssetKey = const {},
   });
 
+  final bool hasSnapshot;
+  final bool missingRate;
   final List<SnapshotDisplayItem> currentItems;
   final List<SnapshotTransactionRecord> currentTransactions;
-  final List<SnapshotCashTransactionRecord> currentCashTransactions;
   final String note;
   final DailyPortfolioSnapshot? previousSnapshot;
   final double? previousDayTotalValue;
@@ -479,7 +492,7 @@ class _SnapshotEmbeddedCashAccountRow extends StatelessWidget {
       tone: AppInnerPanelTone.raised,
       padding: EdgeInsets.symmetric(
         horizontal: context.spacing.sm,
-        vertical: 10,
+        vertical: context.spacing.xs,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -500,7 +513,7 @@ class _SnapshotEmbeddedCashAccountRow extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
             account.currencyCode,
             style: theme.textTheme.bodySmall?.copyWith(
@@ -535,99 +548,50 @@ class _SnapshotSectionLabel extends StatelessWidget {
 }
 
 class _SnapshotTransactionsCard extends StatelessWidget {
-  const _SnapshotTransactionsCard({
-    required this.assetTransactions,
-    required this.cashTransactions,
-  });
+  const _SnapshotTransactionsCard({required this.transactions});
 
-  final List<SnapshotTransactionRecord> assetTransactions;
-  final List<SnapshotCashTransactionRecord> cashTransactions;
+  final List<SnapshotTransactionRecord> transactions;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return MoneyfySectionCard(
-      title: '거래 스냅샷',
-      headerBottomSpacing: 18,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (assetTransactions.isEmpty && cashTransactions.isEmpty)
-            Text(
-              '해당 날짜의 거래 스냅샷이 없습니다.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: context.colors.neutralTextMuted,
-              ),
-            )
-          else ...[
-            if (assetTransactions.isNotEmpty) ...[
-              Text('자산 거래', style: theme.textTheme.titleSmall),
-              SizedBox(height: context.spacing.sm),
-              TransactionHistoryList(
-                itemCount: assetTransactions.length,
-                separator: AppDivider(),
-                itemBuilder: (context, index) => _SnapshotAssetTransactionRow(
-                  transaction: assetTransactions[index],
+    final showPrices = transactions.any((row) => !row.isCash);
+    return PortfolioTransactionHistoryCard<SnapshotTransactionRecord>(
+      transactions: transactions,
+      showPriceDetailColumn: showPrices,
+      rowBuilder: (context, transaction, showColumns) {
+        String formatAmount(double amount) =>
+            _formatSnapshotMoney(amount, transaction.currencyCode);
+        final isMove = transaction.isHoldingMove;
+        final quantity = transaction.quantity;
+        final position = transaction.positionName.trim();
+        final description = [
+          position.isEmpty ? transaction.name : position,
+          if (transaction.ledgerAction == 'settlement') '결제',
+          if (isMove) transaction.assetTitle ?? '',
+          if (isMove && quantity != '0')
+            "수량 ${quantity.startsWith('-') ? '' : '+'}$quantity",
+          if (!transaction.includeInCalculations) '기록전용',
+        ].where((label) => label.isNotEmpty).join(' · ');
+        return TransactionHistoryRow(
+          date: transaction.date,
+          typeLabel: transaction.type,
+          description: description,
+          amountText: isMove
+              ? '—'
+              : formatAmount(transaction.displayTotalAmount),
+          amountColor: transactionHistoryAmountColor(context, transaction),
+          priceDetail: transaction.isCash || isMove
+              ? null
+              : transactionHistoryPriceDetail(
+                  transaction,
+                  assetType: transaction.assetType,
+                  formatAmount: formatAmount,
                 ),
-              ),
-            ],
-            if (assetTransactions.isNotEmpty &&
-                cashTransactions.isNotEmpty) ...[
-              const SizedBox(height: 18),
-              AppDivider(),
-              const SizedBox(height: 18),
-            ],
-            if (cashTransactions.isNotEmpty) ...[
-              Text('현금 거래', style: theme.textTheme.titleSmall),
-              SizedBox(height: context.spacing.sm),
-              TransactionHistoryList(
-                itemCount: cashTransactions.length,
-                separator: AppDivider(),
-                itemBuilder: (context, index) => _SnapshotCashTransactionRow(
-                  transaction: cashTransactions[index],
-                ),
-              ),
-            ],
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _SnapshotAssetTransactionRow extends StatelessWidget {
-  const _SnapshotAssetTransactionRow({required this.transaction});
-
-  final SnapshotTransactionRecord transaction;
-
-  @override
-  Widget build(BuildContext context) {
-    return TransactionRow(
-      typeLabel: transaction.type,
-      title: transaction.holdingName,
-      subtitle: '',
-      showSubtitle: false,
-      amountText: transaction.amount,
-    );
-  }
-}
-
-class _SnapshotCashTransactionRow extends StatelessWidget {
-  const _SnapshotCashTransactionRow({required this.transaction});
-
-  final SnapshotCashTransactionRecord transaction;
-
-  @override
-  Widget build(BuildContext context) {
-    return TransactionRow(
-      typeLabel: transaction.type,
-      title: transaction.cashAccountName,
-      subtitle: '',
-      showSubtitle: false,
-      amountText: _formatSnapshotMoney(
-        double.tryParse(transaction.amount) ?? 0,
-        transaction.currencyCode,
-      ),
+          showColumns: showColumns,
+          showPriceDetailColumn: showPrices,
+          isTrade: isTransactionHistoryTrade(transaction),
+        );
+      },
     );
   }
 }
@@ -672,12 +636,16 @@ class _SnapshotNoteCard extends StatelessWidget {
 
 class _SummaryCard extends StatelessWidget {
   const _SummaryCard({
+    required this.snapshotDate,
+    required this.monthlyDate,
     required this.currentTotalValue,
     required this.currentTotalPurchase,
     required this.previousTotalValue,
     required this.previousDayTotalValue,
   });
 
+  final String snapshotDate;
+  final String? monthlyDate;
   final double currentTotalValue;
   final double currentTotalPurchase;
   final double? previousTotalValue;
@@ -692,19 +660,19 @@ class _SummaryCard extends StatelessWidget {
             currentValue: currentTotalValue,
             previousValue: currentTotalPurchase,
           );
-    final previousMonthProfitAmount = previousTotalValue == null
+    final previousMonthChangeAmount = previousTotalValue == null
         ? null
         : currentTotalValue - previousTotalValue!;
-    final previousMonthProfitRate = previousTotalValue == null
+    final previousMonthChangeRate = previousTotalValue == null
         ? null
         : _calculateChangeRate(
             currentValue: currentTotalValue,
             previousValue: previousTotalValue!,
           );
-    final previousDayProfitAmount = previousDayTotalValue == null
+    final previousDayChangeAmount = previousDayTotalValue == null
         ? null
         : currentTotalValue - previousDayTotalValue!;
-    final previousDayProfitRate = previousDayTotalValue == null
+    final previousDayChangeRate = previousDayTotalValue == null
         ? null
         : _calculateChangeRate(
             currentValue: currentTotalValue,
@@ -715,114 +683,32 @@ class _SummaryCard extends StatelessWidget {
       chips: const [],
       primaryText: _formatCurrency(currentTotalValue),
       secondaryRows: [
-        _SnapshotSummaryRow(
-          label: '평가 손익',
-          valueWidget: _ProfitValueWidget(
+        PortfolioComparisonPanel(
+          label: '스냅샷 상세',
+          infoTitle: '자산 증감 기준',
+          info: const ['총자산 증감에는 입출금이 포함돼요.'],
+          updatedAt: null,
+          valuation: (
+            currency: 'KRW',
             amount: evaluationProfitAmount,
-            rate: evaluationProfitRate,
+            percent: evaluationProfitRate,
+          ),
+          monthlyDate: monthlyDate,
+          monthly: (
+            currency: 'KRW',
+            amount: previousMonthChangeAmount,
+            percent: previousMonthChangeRate,
+          ),
+          dailyDate: previousDayTotalValue == null
+              ? null
+              : _previousDaySnapshotDate(snapshotDate),
+          daily: (
+            currency: 'KRW',
+            amount: previousDayChangeAmount,
+            percent: previousDayChangeRate,
           ),
         ),
-        _SnapshotSummaryRow(
-          label: '전월 대비 수익',
-          valueWidget: _ProfitValueWidget(
-            amount: previousMonthProfitAmount,
-            rate: previousMonthProfitRate,
-          ),
-        ),
-        if (previousDayProfitAmount != null)
-          _SnapshotSummaryRow(
-            label: '전일 대비 수익',
-            valueWidget: _ProfitValueWidget(
-              amount: previousDayProfitAmount,
-              rate: previousDayProfitRate,
-            ),
-          ),
       ],
-    );
-  }
-}
-
-class _SnapshotSummaryRow extends StatelessWidget {
-  const _SnapshotSummaryRow({required this.label, required this.valueWidget});
-
-  final String label;
-  final Widget valueWidget;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 92,
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.clip,
-              softWrap: false,
-              style: context.typography.meta,
-            ),
-          ),
-          SizedBox(width: context.spacing.sm),
-          Expanded(child: valueWidget),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProfitValueWidget extends StatelessWidget {
-  const _ProfitValueWidget({required this.amount, required this.rate});
-
-  final double? amount;
-  final double? rate;
-
-  @override
-  Widget build(BuildContext context) {
-    if (amount == null) {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: Text(
-          '-',
-          textAlign: TextAlign.right,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            color: context.colors.neutralTextMuted,
-          ),
-        ),
-      );
-    }
-
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        mainAxisSize: MainAxisSize.max,
-        children: [
-          Flexible(
-            child: Text(
-              _formatSignedCurrency(amount!),
-              maxLines: 1,
-              overflow: TextOverflow.clip,
-              softWrap: false,
-              textAlign: TextAlign.right,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: _changeColor(context, amount!),
-                fontWeight: AppFontWeights.semibold,
-              ),
-            ),
-          ),
-          if (rate != null) ...[
-            SizedBox(width: context.spacing.xs),
-            DeltaChip(
-              value: amount!,
-              percent: rate,
-              mode: DeltaChipMode.percent,
-              vivid: true,
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
@@ -844,10 +730,10 @@ class _SnapshotItemRow extends StatelessWidget {
     final weight = totalValue == 0
         ? 0.0
         : (item.totalValuationAmount / totalValue) * 100;
-    final previousProfitAmount = previousItem == null
+    final previousChangeAmount = previousItem == null
         ? null
         : item.totalValuationAmount - previousItem!.totalValuationAmount;
-    final previousProfitRate = previousItem == null
+    final previousChangeRate = previousItem == null
         ? null
         : _calculateChangeRate(
             currentValue: item.totalValuationAmount,
@@ -889,26 +775,26 @@ class _SnapshotItemRow extends StatelessWidget {
                 fontWeight: AppFontWeights.semibold,
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 8),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  previousProfitAmount == null
+                  previousChangeAmount == null
                       ? '-'
-                      : _formatSignedCurrency(previousProfitAmount),
+                      : _formatSignedCurrency(previousChangeAmount),
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: previousProfitAmount == null
+                    color: previousChangeAmount == null
                         ? context.colors.neutralTextMuted
-                        : _changeColor(context, previousProfitAmount),
+                        : _changeColor(context, previousChangeAmount),
                     fontWeight: AppFontWeights.semibold,
                   ),
                 ),
-                if (previousProfitRate != null) ...[
+                if (previousChangeRate != null) ...[
                   SizedBox(width: context.spacing.xs),
                   DeltaChip(
-                    value: previousProfitAmount ?? previousProfitRate,
-                    percent: previousProfitRate,
+                    value: previousChangeAmount ?? previousChangeRate,
+                    percent: previousChangeRate,
                     mode: DeltaChipMode.percent,
                     vivid: true,
                   ),
@@ -947,7 +833,7 @@ class _ExpandableSnapshotItemRow extends StatelessWidget {
       borderRadius: BorderRadius.circular(VisualSpec.surface.radiusCard),
       onTap: holdings.isEmpty && cashAccounts.isEmpty ? null : onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
         child: Column(
           children: [
             Row(
@@ -975,20 +861,20 @@ class _ExpandableSnapshotItemRow extends StatelessWidget {
                             for (final holding in holdings) ...[
                               _SnapshotHoldingRow(holding: holding),
                               if (holding != holdings.last)
-                                const SizedBox(height: 10),
+                                const SizedBox(height: 8),
                             ],
                           ],
                           if (cashAccounts.isNotEmpty) ...[
                             if (!renderCashAccountsAsPrimaryList) ...[
                               if (holdings.isNotEmpty)
-                                const SizedBox(height: 14),
+                                const SizedBox(height: 8),
                               const _SnapshotSectionLabel(title: '현금 계좌'),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 8),
                             ],
                             for (final account in cashAccounts) ...[
                               _SnapshotEmbeddedCashAccountRow(account: account),
                               if (account != cashAccounts.last)
-                                const SizedBox(height: 10),
+                                const SizedBox(height: 8),
                             ],
                           ],
                         ],
@@ -1016,7 +902,7 @@ class _SnapshotHoldingRow extends StatelessWidget {
       tone: AppInnerPanelTone.raised,
       padding: EdgeInsets.symmetric(
         horizontal: context.spacing.sm,
-        vertical: 10,
+        vertical: context.spacing.xs,
       ),
       child: Row(
         children: [
@@ -1030,17 +916,17 @@ class _SnapshotHoldingRow extends StatelessWidget {
                     fontWeight: AppFontWeights.semibold,
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: context.spacing.xs,
-                  runSpacing: 6,
+                  runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (holding.holdingSymbol.isNotEmpty)
                       Container(
                         padding: EdgeInsets.symmetric(
                           horizontal: context.spacing.xs,
-                          vertical: 3,
+                          vertical: context.spacing.xs,
                         ),
                         decoration: BoxDecoration(
                           color: context.surfaces.surfaceRaised,
@@ -1080,7 +966,7 @@ class _SnapshotHoldingRow extends StatelessWidget {
                   fontWeight: AppFontWeights.semibold,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 8),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1114,11 +1000,11 @@ Color _changeColor(BuildContext context, double value) {
   return context.colors.neutralTextMuted;
 }
 
-double _calculateChangeRate({
+double? _calculateChangeRate({
   required double currentValue,
   required double previousValue,
 }) {
-  if (previousValue == 0) return 0;
+  if (previousValue == 0) return null;
   return ((currentValue - previousValue) / previousValue) * 100;
 }
 

@@ -3,90 +3,36 @@ import 'package:flutter/material.dart';
 import 'spec.dart';
 
 class AppSpacing extends ThemeExtension<AppSpacing> {
-  const AppSpacing({
-    required this.xs,
-    required this.sm,
-    required this.md,
-    required this.lg,
-    required this.xl,
-    required this.xxl,
-    required this.xxxl,
-    required this.pageTop,
-    required this.pageBottomInset,
-  });
+  const AppSpacing({required this.sm, required this.md, required this.lg});
 
   AppSpacing.standard()
-    : xs = 8,
-      sm = 12,
-      md = 20,
-      lg = 24,
-      xl = VisualSpec.surface.sectionGap,
-      xxl = 48,
-      xxxl = 96,
-      pageTop = 24,
-      pageBottomInset = 132;
+    : sm = VisualSpec.surface.paddingDense,
+      md = VisualSpec.surface.paddingCard,
+      lg = VisualSpec.surface.sectionGap;
 
-  final double xs;
   final double sm;
   final double md;
   final double lg;
-  final double xl;
-  final double xxl;
-  final double xxxl;
-  final double pageTop;
-  final double pageBottomInset;
 
-  double responsiveHorizontal(double widthDp) {
-    if (widthDp <= 360) return 14;
-    if (widthDp <= 430) return 16;
-    return lg;
-  }
+  double get xs => sm;
+  double get pageTop => lg;
+  double get sectionGap => lg;
 
-  double get sectionGap => xl;
-  double cardPadding({bool dense = false, double? widthDp}) {
-    if (dense) return VisualSpec.surface.paddingCardDense;
-    if (widthDp != null && widthDp <= 430) return 16;
-    return VisualSpec.surface.paddingCard;
-  }
+  double responsiveHorizontal(double widthDp) => widthDp > 430 ? lg : md;
+  double cardPadding({bool dense = false}) => dense ? sm : md;
 
   @override
-  AppSpacing copyWith({
-    double? xs,
-    double? sm,
-    double? md,
-    double? lg,
-    double? xl,
-    double? xxl,
-    double? xxxl,
-    double? pageTop,
-    double? pageBottomInset,
-  }) {
-    return AppSpacing(
-      xs: xs ?? this.xs,
-      sm: sm ?? this.sm,
-      md: md ?? this.md,
-      lg: lg ?? this.lg,
-      xl: xl ?? this.xl,
-      xxl: xxl ?? this.xxl,
-      xxxl: xxxl ?? this.xxxl,
-      pageTop: pageTop ?? this.pageTop,
-      pageBottomInset: pageBottomInset ?? this.pageBottomInset,
-    );
+  AppSpacing copyWith({double? sm, double? md, double? lg}) {
+    return AppSpacing(sm: sm ?? this.sm, md: md ?? this.md, lg: lg ?? this.lg);
   }
 
   @override
   AppSpacing lerp(ThemeExtension<AppSpacing>? other, double t) {
     if (other is! AppSpacing) return this;
     return AppSpacing(
-      xs: lerpDouble(xs, other.xs, t),
       sm: lerpDouble(sm, other.sm, t),
       md: lerpDouble(md, other.md, t),
       lg: lerpDouble(lg, other.lg, t),
-      xl: lerpDouble(xl, other.xl, t),
-      xxl: lerpDouble(xxl, other.xxl, t),
-      xxxl: lerpDouble(xxxl, other.xxxl, t),
-      pageTop: lerpDouble(pageTop, other.pageTop, t),
-      pageBottomInset: lerpDouble(pageBottomInset, other.pageBottomInset, t),
     );
   }
 }

@@ -84,11 +84,14 @@ class AppPageScaffold extends StatelessWidget {
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Header(
-          title: title,
-          titleWidget: titleWidget,
-          subtitle: subtitle,
-          actions: actions,
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: context.cardPadding()),
+          child: _Header(
+            title: title,
+            titleWidget: titleWidget,
+            subtitle: subtitle,
+            actions: actions,
+          ),
         ),
         SizedBox(height: context.spacing.sectionGap),
         body,
@@ -126,7 +129,7 @@ class AppPageScaffold extends StatelessWidget {
 
   Widget _buildFormPage(BuildContext context) {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    final bottomActionHeight = context.spacing.xxxl + context.spacing.xl;
+    final bottomActionHeight = VisualSpec.icon.minTapTarget;
 
     final contentPadding =
         paddingOverride ??
@@ -134,15 +137,17 @@ class AppPageScaffold extends StatelessWidget {
           context,
           hasFloatingNav: false,
           top: context.spacing.md,
-          bottomAdditional:
-              bottomActionHeight + context.spacing.xl + bottomInset,
         );
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(
+        titleSpacing: context.contentHorizontalPadding,
+        title: Text(title),
+      ),
       body: SafeArea(
         child: GestureDetector(
+          excludeFromSemantics: true,
           behavior: HitTestBehavior.translucent,
           onTap: () => FocusScope.of(context).unfocus(),
           child: SingleChildScrollView(

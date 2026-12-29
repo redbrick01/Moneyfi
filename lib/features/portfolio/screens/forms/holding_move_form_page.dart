@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
 import 'package:moneyfy/components/forms/form_design.dart';
-import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
@@ -181,55 +180,49 @@ class _HoldingMoveFormPageState extends State<HoldingMoveFormPage> {
         children: [
           MoneyfyFormSection(
             title: '이동 종목',
-            child: SectionCard(
-              dense: true,
-              child: destinations.isEmpty
-                  ? sourceSummary
-                  : MoneyfyFlowRow(
-                      source: (summary: sourceSummary, equation: null),
-                      target: (
-                        summary: AbsorbPointer(
-                          absorbing: _saving,
-                          child: MoneyfySelectionField<int>(
-                            label: '이동할 자산군',
-                            value: destination?.id,
-                            options: [
-                              for (final group in destinations)
-                                MoneyfySelectionOption(
-                                  value: group.id!,
-                                  title: group.displayName,
-                                  subtitle: group.assetType,
-                                ),
-                            ],
-                            trigger: Semantics(
-                              label: '이동할 자산군',
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.expand_more_rounded,
-                                    size: 16,
-                                  ),
-                                  Flexible(
-                                    child: MoneyfyAssetTitle(
-                                      name:
-                                          destination?.displayName ?? '자산군 선택',
-                                      textAlign: TextAlign.right,
-                                    ),
-                                  ),
-                                ],
+            inCard: true,
+            child: destinations.isEmpty
+                ? sourceSummary
+                : MoneyfyFlowRow(
+                    source: (summary: sourceSummary, equation: null),
+                    target: (
+                      summary: AbsorbPointer(
+                        absorbing: _saving,
+                        child: MoneyfySelectionField<int>(
+                          label: '이동할 자산군',
+                          value: destination?.id,
+                          options: [
+                            for (final group in destinations)
+                              MoneyfySelectionOption(
+                                value: group.id!,
+                                title: group.displayName,
+                                subtitle: group.assetType,
                               ),
+                          ],
+                          trigger: Semantics(
+                            label: '이동할 자산군',
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.expand_more_rounded, size: 16),
+                                Flexible(
+                                  child: MoneyfyAssetTitle(
+                                    name: destination?.displayName ?? '자산군 선택',
+                                    textAlign: TextAlign.right,
+                                  ),
+                                ),
+                              ],
                             ),
-                            onChanged: (id) => setState(() {
-                              _destinationId = id;
-                              _notice = null;
-                            }),
                           ),
+                          onChanged: (id) => setState(() {
+                            _destinationId = id;
+                            _notice = null;
+                          }),
                         ),
-                        equation: null,
                       ),
+                      equation: null,
                     ),
-            ),
+                  ),
           ),
           if (_destinations == null)
             const Center(child: CircularProgressIndicator())
@@ -263,6 +256,7 @@ class _HoldingMoveFormPageState extends State<HoldingMoveFormPage> {
           if (target != null && quantityError == null)
             MoneyfyFormSection(
               title: '기존 보유분에 합치기',
+              inCard: true,
               child: _mergePreview(target),
             ),
         ],
@@ -282,19 +276,17 @@ class _HoldingMoveFormPageState extends State<HoldingMoveFormPage> {
         ((target.averagePriceSource ?? 0) * target.quantity +
             (_source.averagePriceSource ?? 0) * _quantity) /
         mergedQuantity;
-    return SectionCard(
-      dense: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('합친 뒤 수량 ${_formatQuantity(mergedQuantity)}'),
-          Text('가중평균단가 $averagePriceText'),
-          if (_source.currencyCode == 'USD')
-            Text(
-              '달러 평균단가 ${MoneyfyDisplayCurrencySettings.formatAmountFromSource(averagePriceSource, sourceCurrency: _source.currencyCode, exchangeRate: _source.exchangeRate)}',
-            ),
-        ],
-      ),
+    return Column(
+      spacing: context.spacing.xs,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('합친 뒤 수량 ${_formatQuantity(mergedQuantity)}'),
+        Text('가중평균단가 $averagePriceText'),
+        if (_source.currencyCode == 'USD')
+          Text(
+            '달러 평균단가 ${MoneyfyDisplayCurrencySettings.formatAmountFromSource(averagePriceSource, sourceCurrency: _source.currencyCode, exchangeRate: _source.exchangeRate)}',
+          ),
+      ],
     );
   }
 }

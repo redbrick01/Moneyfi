@@ -1,3 +1,4 @@
+import 'package:moneyfy/features/transactions/screens/transaction_change_dialog.dart';
 import 'package:moneyfy/navigation/moneyfy_navigation.dart';
 import 'package:moneyfy/components/forms/market_search_field.dart';
 import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
@@ -10,12 +11,11 @@ import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
 
-import 'package:moneyfy/features/sync/services/sync_service.dart';
+import 'package:moneyfy/features/transactions/screens/transaction_sync_feedback.dart';
 import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/utils/input_validators.dart';
 import 'package:moneyfy/utils/number_formatters.dart';
 import 'package:moneyfy/components/forms/form_design.dart';
-import 'package:moneyfy/components/section_card.dart';
 
 const _transactionTypes = ['매수', '매도', '배당', '이자'];
 const _incomeTransactionTypes = {'배당', '이자'};
@@ -521,48 +521,52 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
         if (currentHoldingId == null) {
           throw StateError('보유 종목 정보를 찾을 수 없습니다.');
         }
-        await AppDatabase.instance.updateTransactionItem(
-          TransactionItem(
-            id: item.id,
-            clientId: item.clientId,
-            assetId: currentAssetId,
-            holdingId: currentHoldingId,
-            date: dateValidation.value!,
-            type: transactionType,
-            name: transactionName,
-            amount: amountText,
-            quantity: quantityText,
-            unitPrice: item.unitPrice,
-            quantityValue: item.quantityValue,
-            grossAmount: item.grossAmount,
-            cashFlowAmount: item.cashFlowAmount,
-            realizedProfitAmount:
-                manualRealizedProfitAmount ?? item.realizedProfitAmount,
-            realizedProfitSource: manualRealizedProfitAmount == null
-                ? 'auto'
-                : 'manual',
-            fxRate: tradeFxRate,
-            counterpartyHoldingId: -(incomeAccountId ?? 0),
-            ledgerEventId: item.ledgerEventId,
-            ledgerLineId: item.ledgerLineId,
-            ledgerKind: item.ledgerKind,
-            ledgerAction: item.ledgerAction,
-            legacySourceTable: item.legacySourceTable,
-            legacySourceId: item.legacySourceId,
-            includeInCalculations: includeInCalculations,
-            flowCategory: item.flowCategory,
-          ),
+        final replacement = TransactionItem(
+          id: item.id,
+          clientId: item.clientId,
+          assetId: currentAssetId,
+          holdingId: currentHoldingId,
+          date: dateValidation.value!,
+          type: transactionType,
+          name: transactionName,
+          amount: amountText,
+          quantity: quantityText,
+          unitPrice: item.unitPrice,
+          quantityValue: item.quantityValue,
+          grossAmount: item.grossAmount,
+          cashFlowAmount: item.cashFlowAmount,
+          realizedProfitAmount:
+              manualRealizedProfitAmount ?? item.realizedProfitAmount,
+          realizedProfitSource: manualRealizedProfitAmount == null
+              ? 'auto'
+              : 'manual',
+          fxRate: tradeFxRate,
+          counterpartyHoldingId: -(incomeAccountId ?? 0),
+          ledgerEventId: item.ledgerEventId,
+          ledgerLineId: item.ledgerLineId,
+          ledgerKind: item.ledgerKind,
+          ledgerAction: item.ledgerAction,
+          legacySourceTable: item.legacySourceTable,
+          legacySourceId: item.legacySourceId,
+          includeInCalculations: includeInCalculations,
+          flowCategory: item.flowCategory,
         );
+        if (!mounted ||
+            !await reviewTransactionChange(
+              context,
+              item,
+              replacement: replacement,
+            )) {
+          return;
+        }
       }
 
       final savedHolding = fixed
           ? await AppDatabase.instance.fetchHoldingById(savedHoldingId!)
           : null;
-      if (SyncService.instance.canSync) {
-        await SyncService.instance.syncNow(reason: 'transaction_form_save');
-      }
-
+      final syncMessage = await syncSavedTransaction('transaction_form_save');
       if (!mounted) return;
+      if (syncMessage != null) showTransactionSyncNotice(context, syncMessage);
       if (fixed) {
         Navigator.of(context).pop(savedHolding);
       } else {
@@ -572,9 +576,12 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
       if (mounted) _showInputErrors({quantityController: error.message});
     } catch (error) {
       if (!mounted) return;
+      final message = error is StateError
+          ? error.message
+          : '저장 실패 · 거래 내역 확인 필요';
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('저장에 실패했습니다: $error')));
+      ).showSnackBar(SnackBar(content: Text(message)));
     } finally {
       if (mounted) {
         setState(() {
@@ -1227,6 +1234,25 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
     return FutureBuilder<List<AssetItem>>(
       future: _assetsFuture,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('거래 입력')),
+            body: SafeArea(
+              child: ListView(
+                padding: EdgeInsets.all(context.spacing.lg),
+                children: [
+                  const Text('자산 조회 실패'),
+                  SizedBox(height: context.spacing.xs),
+                  FilledButton(
+                    onPressed: () =>
+                        setState(() => _assetsFuture = _loadAssets()),
+                    child: const Text('다시 불러오기'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
         final assets = snapshot.data ?? const <AssetItem>[];
         final currentHolding = _currentHolding(assets);
         final assetType =
@@ -1502,6 +1528,9 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
               ? '$transactionType 기록 저장'
               : '저장',
           isSaving: isSaving,
+          onDelete: widget.item == null
+              ? null
+              : () => deleteTransactionFromForm(context, widget.item!),
           onSave: () =>
               _save(transactionType, currentHolding, incomeAccount?.value),
           actionEnabled:
@@ -1545,9 +1574,7 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
                           });
                         },
                       ),
-                      SizedBox(
-                        height: context.spacing.sm + context.spacing.xs / 4,
-                      ),
+                      SizedBox(height: context.spacing.xs),
                     ],
                     _CalculationToggle(
                       value: includeInCalculations,
@@ -1564,173 +1591,150 @@ class _TransactionFormPageState extends State<TransactionFormPage> {
             if (fixed != null)
               MoneyfyFormSection(
                 title: '거래 종목',
-                child: SectionCard(
-                  dense: true,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (accountFlow != null)
-                        accountFlow
-                      else ...[
-                        MoneyfyAssetTitle(
-                          name: fixed.name,
-                          assetName: assetName,
-                        ),
-                        Text(
-                          fixed.symbolAndMarket,
-                          style: context.typography.meta,
-                        ),
-                      ],
-                      if (widget.holdingId == null &&
-                          widget.assetId == null &&
-                          snapshot.connectionState == ConnectionState.done) ...[
-                        SizedBox(height: context.spacing.sm),
-                        if (marketAssetOptions.isEmpty)
-                          TextButton(
-                            onPressed: () async {
-                              if (await context.openAssetCreate() == true &&
-                                  mounted) {
-                                setState(
-                                  () => _assetsFuture = AppDatabase.instance
-                                      .fetchAssetsForTrading(),
-                                );
-                              }
-                            },
-                            child: Text('${fixed.assetType} 자산군 추가'),
-                          )
-                        else
-                          MoneyfySelectionField<int>(
-                            label: '거래할 자산군',
-                            options: marketAssetOptions,
-                            value: fixedAsset?.id,
-                            placeholder: '자산군 선택',
-                            onChanged: (value) =>
-                                setState(() => selectedMarketAssetId = value),
-                          ),
-                      ],
-                      if (accountFlow == null && holdingQuantityPreview != null)
-                        Padding(
-                          padding: EdgeInsets.only(top: context.spacing.sm),
-                          child: holdingQuantityPreview,
+                inCard: true,
+                child: Column(
+                  spacing: context.spacing.xs,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (accountFlow != null)
+                      accountFlow
+                    else ...[
+                      MoneyfyAssetTitle(name: fixed.name, assetName: assetName),
+                      Text(
+                        fixed.symbolAndMarket,
+                        style: context.typography.meta,
+                      ),
+                    ],
+                    if (widget.holdingId == null &&
+                        widget.assetId == null &&
+                        snapshot.connectionState == ConnectionState.done) ...[
+                      if (marketAssetOptions.isEmpty)
+                        TextButton(
+                          onPressed: () async {
+                            if (await context.openAssetCreate() == true &&
+                                mounted) {
+                              setState(
+                                () => _assetsFuture = AppDatabase.instance
+                                    .fetchAssetsForTrading(),
+                              );
+                            }
+                          },
+                          child: Text('${fixed.assetType} 자산군 추가'),
+                        )
+                      else
+                        MoneyfySelectionField<int>(
+                          label: '거래할 자산군',
+                          options: marketAssetOptions,
+                          value: fixedAsset?.id,
+                          placeholder: '자산군 선택',
+                          onChanged: (value) =>
+                              setState(() => selectedMarketAssetId = value),
                         ),
                     ],
-                  ),
+                    if (accountFlow == null && holdingQuantityPreview != null)
+                      holdingQuantityPreview,
+                  ],
                 ),
               )
             else
               MoneyfyFormSection(
                 title: canSelectInstrument ? '대상 보유' : '거래 종목',
-                child: SectionCard(
-                  dense: true,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (canSelectInstrument) ...[
+                inCard: true,
+                child: Column(
+                  spacing: context.spacing.xs,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (marketResult == null)
+                      accountFlow ??
+                          (canSelectInstrument
+                              ? holdingField()
+                              : instrumentSummary),
+                    if (includeInCalculations &&
+                        isIncome &&
+                        !showsIncomeDeposit)
+                      if (isDividend)
                         Text(
-                          widget.assetBuyMode
-                              ? '매수할 기존 종목을 선택하거나 새 종목을 검색해 주세요.'
-                              : '매수, 매도, 배당, 이자를 기록할 보유 종목을 선택해 주세요.',
+                          incomeAccount?.title ?? '입금 계좌 없음',
                           style: context.typography.meta,
+                        )
+                      else
+                        incomeField(),
+                    if (widget.item == null && canSelectInstrument) ...[
+                      MarketSearchField<MarketSearchResult>(
+                        label: '새 종목 검색',
+                        controller: searchController,
+                        message: searchMessage,
+                        localSearch: (query) => searchMarketLocally(
+                          assets,
+                          _searchableAssetTypes(assets),
+                          query,
                         ),
-                        SizedBox(height: context.spacing.sm),
-                      ],
-                      if (marketResult == null)
-                        accountFlow ??
-                            (canSelectInstrument
-                                ? holdingField()
-                                : instrumentSummary),
-                      if (includeInCalculations &&
-                          isIncome &&
-                          !showsIncomeDeposit)
-                        if (isDividend)
-                          Text(
-                            incomeAccount?.title ?? '입금 계좌 없음',
-                            style: context.typography.meta,
-                          )
-                        else
-                          incomeField(),
-                      if (widget.item == null && canSelectInstrument) ...[
-                        if (_selectedMarketResult == null)
-                          SizedBox(height: context.spacing.sm),
-                        MarketSearchField<MarketSearchResult>(
-                          label: '새 종목 검색',
-                          controller: searchController,
-                          message: searchMessage,
-                          localSearch: (query) => searchMarketLocally(
+                        verify: (query, local) async {
+                          final types = _searchableAssetTypes(assets);
+                          final primary = _assetForMarketSearch(
                             assets,
-                            _searchableAssetTypes(assets),
-                            query,
-                          ),
-                          verify: (query, local) async {
-                            final types = _searchableAssetTypes(assets);
-                            final primary = _assetForMarketSearch(
-                              assets,
-                            )?.assetType;
-                            if (primary == null || types.isEmpty) return local;
-                            final result = await verifyMarketSymbol(
-                              primaryAssetType: primary,
-                              searchableAssetTypes: types,
-                              query: query,
-                              localResults: local,
-                            );
-                            return result == null
-                                ? local
-                                : mergeMarketResults(result, local);
-                          },
-                          itemBuilder: (_, item) =>
-                              _SearchResultTile(result: item, onTap: null),
-                          selected: marketResult == null
-                              ? null
-                              : accountFlow == null
-                              ? _SelectedTransactionMarketResultView(
-                                  result: marketResult,
-                                  assetName: assetName,
-                                )
-                              : Padding(
-                                  padding: EdgeInsets.only(
-                                    top: context.spacing.sm,
-                                  ),
-                                  child: accountFlow,
+                          )?.assetType;
+                          if (primary == null || types.isEmpty) return local;
+                          final result = await verifyMarketSymbol(
+                            primaryAssetType: primary,
+                            searchableAssetTypes: types,
+                            query: query,
+                            localResults: local,
+                          );
+                          return result == null
+                              ? local
+                              : mergeMarketResults(result, local);
+                        },
+                        itemBuilder: (_, item) =>
+                            _SearchResultTile(result: item, onTap: null),
+                        selected: marketResult == null
+                            ? null
+                            : accountFlow == null
+                            ? _SelectedTransactionMarketResultView(
+                                result: marketResult,
+                                assetName: assetName,
+                              )
+                            : Padding(
+                                padding: EdgeInsets.only(
+                                  top: context.spacing.sm,
                                 ),
-                          onEdited: () {
-                            if (_selectedMarketResult == null) return;
+                                child: accountFlow,
+                              ),
+                        onEdited: () {
+                          if (_selectedMarketResult == null) return;
+                          setState(() {
+                            _selectedMarketResult = null;
+                            searchMessage = null;
+                            selectedMarketAssetId = null;
+                          });
+                        },
+                        onSelected: (result) =>
+                            _selectMarketResult(assets, result),
+                      ),
+                      if (_selectedMarketResult != null &&
+                          !widget.assetBuyMode) ...[
+                        MoneyfySelectionField<int>(
+                          label: '자산군',
+                          options: marketAssetOptions,
+                          value: selectedMarketAssetId,
+                          placeholder: '자산군 선택',
+                          onChanged: (value) {
                             setState(() {
-                              _selectedMarketResult = null;
-                              searchMessage = null;
-                              selectedMarketAssetId = null;
+                              selectedMarketAssetId = value;
                             });
                           },
-                          onSelected: (result) =>
-                              _selectMarketResult(assets, result),
                         ),
-                        if (_selectedMarketResult != null &&
-                            !widget.assetBuyMode) ...[
-                          SizedBox(height: context.spacing.sm),
-                          MoneyfySelectionField<int>(
-                            label: '자산군',
-                            options: marketAssetOptions,
-                            value: selectedMarketAssetId,
-                            placeholder: '자산군 선택',
-                            onChanged: (value) {
-                              setState(() {
-                                selectedMarketAssetId = value;
-                              });
-                            },
-                          ),
-                        ],
                       ],
-                      if (accountFlow == null && holdingQuantityPreview != null)
-                        Padding(
-                          padding: EdgeInsets.only(top: context.spacing.sm),
-                          child: holdingQuantityPreview,
-                        ),
                     ],
-                  ),
+                    if (accountFlow == null && holdingQuantityPreview != null)
+                      holdingQuantityPreview,
+                  ],
                 ),
               ),
             MoneyfyFormSection(
               title: '거래 내용',
               child: Column(
+                spacing: context.spacing.xs,
                 children: [
                   _inputField(dateController, '날짜'),
                   _inputField(
@@ -1818,9 +1822,7 @@ class _CalculationToggle extends StatelessWidget {
         '포트폴리오 계산에 반영',
         style: Theme.of(context).textTheme.titleMedium,
       ),
-      subtitle: Text(
-        value ? '보유 수량, 평단, 현금 흐름에 반영됩니다.' : '거래 내역에만 기록되고 현재 포트폴리오는 변하지 않습니다.',
-      ),
+      subtitle: Text(value ? '수량·평단·현금 반영' : '기록 전용 · 보유량과 잔액 유지'),
     );
   }
 }
@@ -1836,33 +1838,28 @@ class _RealizedProfitInput extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: context.spacing.sm + context.spacing.xs / 4,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (manualField == null)
-                Text(
-                  '실현손익 자동 계산',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.colors.neutralTextMuted,
-                    fontWeight: AppFontWeights.semibold,
-                  ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (manualField == null)
+              Text(
+                '실현손익 자동 계산',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.colors.neutralTextMuted,
+                  fontWeight: AppFontWeights.semibold,
                 ),
-              TextButton(
-                onPressed: () => onModeChanged(manualField == null),
-                child: Text(manualField == null ? '직접 입력' : '자동 계산으로 되돌리기'),
               ),
-            ],
-          ),
-          ?manualField,
-        ],
-      ),
+            TextButton(
+              onPressed: () => onModeChanged(manualField == null),
+              child: Text(manualField == null ? '직접 입력' : '자동 계산으로 되돌리기'),
+            ),
+          ],
+        ),
+        ?manualField,
+      ],
     );
   }
 }
@@ -1887,7 +1884,7 @@ class _SearchResultTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(context.radius.rMd),
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: context.spacing.sm + context.spacing.xs / 4,
+          horizontal: context.spacing.md,
           vertical: context.spacing.sm,
         ),
         child: Row(
@@ -1904,7 +1901,7 @@ class _SearchResultTile extends StatelessWidget {
                       fontWeight: AppFontWeights.semibold,
                     ),
                   ),
-                  SizedBox(height: context.spacing.xs / 2 - 1),
+                  SizedBox(height: context.spacing.xs),
                   Text(
                     result.subtitle,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -1943,7 +1940,7 @@ class _SelectedTransactionMarketResultView extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(context.spacing.sm + context.spacing.xs / 4),
+      padding: EdgeInsets.all(context.spacing.md),
       decoration: BoxDecoration(
         color: context.colors.primaryContainer,
         borderRadius: BorderRadius.circular(context.radius.rMd),

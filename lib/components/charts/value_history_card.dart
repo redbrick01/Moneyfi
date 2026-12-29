@@ -226,7 +226,7 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
             ? points.fold(0.0, (sum, point) => sum + point.value) /
                   points.length
             : null;
-        return Column(
+        final content = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (points.isNotEmpty)
@@ -274,11 +274,22 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
               Padding(
                 padding: EdgeInsets.only(top: spacing.sm),
                 child: Text(
-                  '$_rangeLabel 중 제공 구간 · ${_dateLabel(points.first.date)} ~ ${_dateLabel(points.last.date)}',
+                  '${_dateLabel(points.first.date)} ~ ${_dateLabel(points.last.date)}',
                   style: context.typography.caption,
                 ),
               ),
           ],
+        );
+        if (!widget.interactiveRange) return content;
+        return HistoryGestures(
+          label: _rangeLabel,
+          hasPoints: points.isNotEmpty,
+          onZoom: (scale) => _changeRange(_duration / scale, _offset),
+          onPan: (fraction) =>
+              _changeRange(_duration, _offset + fraction * _duration),
+          onReset: () =>
+              _changeRange(_span(_period).toDouble(), 0, reset: true),
+          child: content,
         );
       },
     );
@@ -287,21 +298,13 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
       trailing: widget.headerTrailing,
       showHeaderTrailingDivider: false,
       child: widget.interactiveRange
-          ? HistoryGestures(
-              label: _rangeLabel,
-              onZoom: (scale) => _changeRange(_duration / scale, _offset),
-              onPan: (fraction) =>
-                  _changeRange(_duration, _offset + fraction * _duration),
-              onReset: () =>
-                  _changeRange(_span(_period).toDouble(), 0, reset: true),
-              child: history,
-            )
+          ? history
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Wrap(
                   spacing: spacing.xs,
-                  runSpacing: spacing.xs / 2,
+                  runSpacing: spacing.xs,
                   children: [
                     for (final period in HistoryPeriod.values)
                       _PeriodChip(
@@ -317,7 +320,7 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
                       ),
                   ],
                 ),
-                SizedBox(height: spacing.md),
+                SizedBox(height: spacing.sm),
                 history,
               ],
             ),
@@ -368,7 +371,7 @@ class _ValueHistoryCardState extends State<ValueHistoryCard> {
     return hasPoints
         ? status
         : SizedBox(
-            height: context.spacing.xxxl * 2,
+            height: VisualSpec.chart.minPlotHeight,
             child: Center(child: status),
           );
   }
@@ -599,7 +602,10 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
       color: colors.neutralTextMuted,
     );
     final plotInset = _tradeMarkers.isEmpty ? 0.0 : _tradeMarkerRadius;
-    final height = math.max(spacing.xxxl * 2, plotInset * 2 + spacing.md);
+    final height = math.max(
+      VisualSpec.chart.minPlotHeight,
+      plotInset * 2 + spacing.md,
+    );
     final plot = SizedBox(
       height: height,
       child: LayoutBuilder(
@@ -711,15 +717,18 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
                     '${_dateLabel(point.date)} ${selected == null && widget.atLatest ? '최근 ' : ''}${widget.valueLabel}',
                     style: axisStyle,
                   ),
-                  SizedBox(height: spacing.xs / 2),
+                  SizedBox(height: spacing.xs),
                   Wrap(
                     spacing: spacing.sm,
-                    runSpacing: spacing.xs / 2,
+                    runSpacing: spacing.xs,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        _formatValue(point.value),
-                        style: typography.sectionTitle,
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _formatValue(point.value),
+                          style: typography.sectionTitle,
+                        ),
                       ),
                       if (points.length > 1 && start != 0 && change.isFinite)
                         Text('기간 등락률 $changeLabel', style: typography.meta),
@@ -737,7 +746,7 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
                   child: Wrap(
                     alignment: WrapAlignment.end,
                     spacing: spacing.xs,
-                    runSpacing: spacing.xs / 2,
+                    runSpacing: spacing.xs,
                     children: [
                       for (final type in _ChartTradeType.values)
                         if (selectedTrades[type] case final totals?)
@@ -746,7 +755,7 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
                                 '${type.label} ${totals.quantity > 0 ? '${formatPlainQuantity(totals.quantity)}주 · ' : ''}${_formatValue(totals.amount)}',
                             leading: Icon(
                               Icons.circle,
-                              size: context.spacing.sm,
+                              size: 12,
                               color: type.markerColor(colors),
                             ),
                             maxLines: 2,
@@ -758,20 +767,19 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
             ],
           ],
         ),
-        SizedBox(height: spacing.md),
+        SizedBox(height: spacing.sm),
         if (averageText != null) ...[
           Align(
             alignment: AlignmentDirectional.centerEnd,
             child: Text(
               '${widget.averageLabel}  $averageText',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
               style: typography.caption.copyWith(
                 color: colors.neutralTextMuted,
               ),
             ),
           ),
-          SizedBox(height: spacing.xs / 2),
+          SizedBox(height: spacing.xs),
         ],
         if (widget.interactiveRange)
           _TimeGrid(
@@ -801,13 +809,13 @@ class _ValueHistoryChartState extends State<_ValueHistoryChart> {
           SizedBox(height: spacing.sm),
           Wrap(
             spacing: spacing.xs,
-            runSpacing: spacing.xs / 2,
+            runSpacing: spacing.xs,
             children: [
               for (final entry in _series.entries)
                 FilterChip(
                   avatar: Icon(
                     Icons.circle,
-                    size: spacing.sm,
+                    size: 12,
                     color: entry.value.color,
                   ),
                   label: Text(
@@ -937,7 +945,7 @@ class _TimeGrid extends StatelessWidget {
                 key: ValueKey('time-grid-${labelAt(line.key)}'),
                 left: (xAt(line.key) - 0.5).clamp(0.0, math.max(0.0, width - 1)),
                 top: 0,
-                bottom: labelHeight + context.spacing.xs / 2,
+                bottom: labelHeight + context.spacing.xs,
                 width: 1,
                 child: ColoredBox(color: line.value),
               ),

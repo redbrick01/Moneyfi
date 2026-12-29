@@ -38,10 +38,10 @@ void main() {
 
   for (final routeCase in const [
     _ShellRouteCase(MoneyfyRoutePaths.home, '홈'),
-    _ShellRouteCase(MoneyfyRoutePaths.portfolio, '포트폴', '포트폴리오'),
+    _ShellRouteCase(MoneyfyRoutePaths.portfolio, '비중', '포트폴리오'),
     _ShellRouteCase(MoneyfyRoutePaths.transactions, '거래', '거래'),
     _ShellRouteCase(MoneyfyRoutePaths.analysis, '분석', '분석'),
-    _ShellRouteCase(MoneyfyRoutePaths.my, 'My', 'My'),
+    _ShellRouteCase(MoneyfyRoutePaths.my, '내 정보', '내 정보'),
   ]) {
     testWidgets('opens shell route ${routeCase.path}', (tester) async {
       await pumpRouter(tester, initialLocation: routeCase.path);
@@ -95,13 +95,13 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byTooltip('뒤로'), findsOneWidget);
     expect(find.byKey(const ValueKey('bottom-tab-분석')), findsNothing);
-    expect(find.text('기업 리서치'), findsNothing);
+    expect(find.text('시장 리서치'), findsNothing);
 
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
-    expect(find.text('기업 리서치'), findsOneWidget);
+    expect(find.text('시장 리서치'), findsOneWidget);
   });
 
   testWidgets('opens analysis detail route', (tester) async {

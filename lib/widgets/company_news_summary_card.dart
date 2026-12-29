@@ -83,7 +83,7 @@ class CompanyNewsSummaryCard extends StatelessWidget {
                 ),
             ],
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           if (items.isEmpty)
             SizedBox(
               width: double.infinity,
@@ -113,7 +113,7 @@ class CompanyNewsSummaryCard extends StatelessWidget {
                   SizedBox(height: context.spacing.sm),
               ],
               if (sectionIndex != sections.length - 1)
-                SizedBox(height: context.spacing.md + context.spacing.xs / 4),
+                SizedBox(height: context.spacing.xs),
             ],
         ],
       ),
@@ -228,7 +228,7 @@ class _CompanyNewsSummaryTileState extends State<_CompanyNewsSummaryTile> {
                   backgroundColor: context.surfaces.surfaceRaised,
                   textColor: context.colors.neutralText,
                 ),
-                SizedBox(width: context.spacing.xs + context.spacing.xs / 4),
+                SizedBox(width: context.spacing.xs),
                 Expanded(
                   child: Text(
                     collapsedTitle.isEmpty ? item.symbol : collapsedTitle,
@@ -248,7 +248,7 @@ class _CompanyNewsSummaryTileState extends State<_CompanyNewsSummaryTile> {
                       color: context.colors.neutralTextMuted,
                     ),
                   ),
-                SizedBox(width: context.spacing.xs / 2),
+                SizedBox(width: context.spacing.xs),
                 AnimatedRotation(
                   turns: _isExpanded ? 0.5 : 0,
                   duration: context.motion.fast,

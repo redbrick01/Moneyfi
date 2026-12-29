@@ -137,6 +137,10 @@ class _InvestmentReviewPageState extends State<InvestmentReviewPage> {
     return Scaffold(
       body: MoneyfyPage(
         title: '투자 회고',
+        // Keep the completion action above the draft-save snackbar.
+        bottomOverlayHeight: _selected == InvestmentReviewPeriodType.today
+            ? kMinInteractiveDimension
+            : 0,
         children: [
           _PeriodSegments(
             selected: _selected,
@@ -541,7 +545,7 @@ class _DailyInvestmentReviewComposerState
             title: '성과 분석',
             controller: _performanceController,
             enabled: _canEdit,
-            hintText: '오늘 성과를 만든 원인을 적어보세요.',
+            hintText: '오늘 성과의 원인',
           ),
           SizedBox(height: context.spacing.sectionGap),
           _ComposerModeSection(
@@ -560,8 +564,8 @@ class _DailyInvestmentReviewComposerState
               }
             },
             hintText: isTradingDay
-                ? '오늘의 매수/매도 판단과 과정을 복기하세요.'
-                : '거래하지 않은 이유와 관찰한 변화를 기록하세요.',
+                ? '매수·매도 이유'
+                : '관망 이유와 시장 변화',
           ),
           SizedBox(height: context.spacing.sectionGap),
           _RiskMentalSection(
@@ -590,7 +594,7 @@ class _DailyInvestmentReviewComposerState
             title: '다음 투자 계획',
             controller: _nextPlanController,
             enabled: _canEdit,
-            hintText: '내일 확인할 조건과 행동 기준을 적어보세요.',
+            hintText: '내일 확인할 조건과 행동 기준',
           ),
           SizedBox(height: context.spacing.sectionGap),
           _ComposerActions(
@@ -664,7 +668,7 @@ class _ComposerHeader extends StatelessWidget {
           SizedBox(height: context.spacing.sm),
           Text(
             generatedAt == null
-                ? '$statusText · 자동 초안을 바탕으로 회고를 작성하세요.'
+                ? statusText
                 : '$statusText · 자동 초안 ${_timeLabel(generatedAt!)} 생성',
             style: context.typography.meta,
           ),
@@ -729,18 +733,18 @@ class _AutomaticDraftContext extends StatelessWidget {
             ],
           ),
           if (report.metrics.isNotEmpty) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             _DraftMetricLines(metrics: report.metrics),
           ],
           if (report.signals.isNotEmpty) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             for (var index = 0; index < report.signals.length; index++)
               _DraftSignalLine(
                 signal: report.signals[index],
                 showDivider: index != report.signals.length - 1,
               ),
           ],
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           for (final action in report.narrative.nextActions)
             _ActionRow(text: action),
         ],
@@ -764,7 +768,7 @@ class _DraftMetricLines extends StatelessWidget {
       children: [
         for (var index = 0; index < metrics.length; index++) ...[
           Padding(
-            padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+            padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -774,7 +778,7 @@ class _DraftMetricLines extends StatelessWidget {
                     style: context.typography.meta,
                   ),
                 ),
-                SizedBox(width: context.spacing.md),
+                SizedBox(width: context.spacing.sm),
                 Flexible(
                   child: Text(
                     metrics[index].value,
@@ -813,7 +817,7 @@ class _DraftSignalLine extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(signal.title, style: context.typography.meta),
-          SizedBox(height: context.spacing.xs / 2),
+          SizedBox(height: context.spacing.xs),
           Text(signal.description, style: context.typography.body),
           if (showDivider) ...[
             SizedBox(height: context.spacing.sm),
@@ -888,7 +892,7 @@ class _ComposerModeSection extends StatelessWidget {
             enabled: enabled,
             onSelected: onSelected,
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           TextField(
             controller: controller,
             enabled: enabled,
@@ -937,7 +941,7 @@ class _RiskMentalSection extends StatelessWidget {
             enabled: enabled,
             onSelected: onEmotionSelected,
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           Wrap(
             spacing: context.spacing.xs,
             runSpacing: context.spacing.xs,
@@ -965,14 +969,14 @@ class _RiskMentalSection extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           TextField(
             controller: controller,
             enabled: enabled,
             minLines: 3,
             maxLines: 5,
             decoration: const InputDecoration(
-              hintText: '리스크, 감정, 원칙 준수 여부를 적어보세요.',
+              hintText: '리스크 · 감정 · 원칙 준수 여부',
               border: OutlineInputBorder(),
             ),
           ),
@@ -1171,7 +1175,7 @@ class _NarrativeCard extends StatelessWidget {
               color: colorScheme.onSurfaceVariant,
             ),
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           Wrap(
             spacing: context.spacing.xs,
             runSpacing: context.spacing.xs,
@@ -1208,7 +1212,7 @@ class _MetricsCard extends StatelessWidget {
           for (var index = 0; index < metrics.length; index++) ...[
             _MetricRow(metric: metrics[index]),
             if (index != metrics.length - 1)
-              SizedBox(height: context.spacing.md),
+              SizedBox(height: context.spacing.xs),
           ],
         ],
       ),
@@ -1237,7 +1241,7 @@ class _MetricRow extends StatelessWidget {
             children: [
               Text(metric.label, style: context.typography.cardTitle),
               if (metric.detail != null) ...[
-                SizedBox(height: context.spacing.xs / 2),
+                SizedBox(height: context.spacing.xs),
                 Text(metric.detail!, style: context.typography.meta),
               ],
             ],
@@ -1268,7 +1272,7 @@ class _SignalsCard extends StatelessWidget {
           for (var index = 0; index < signals.length; index++) ...[
             _SignalTile(signal: signals[index]),
             if (index != signals.length - 1)
-              SizedBox(height: context.spacing.md),
+              SizedBox(height: context.spacing.xs),
           ],
         ],
       ),
@@ -1305,7 +1309,7 @@ class _SignalTile extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(signal.title, style: context.typography.cardTitle),
-              SizedBox(height: context.spacing.xs / 2),
+              SizedBox(height: context.spacing.xs),
               Text(signal.description, style: context.typography.body),
             ],
           ),
@@ -1376,7 +1380,7 @@ class _InfoPill extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: context.spacing.sm,
-          vertical: context.spacing.xs / 2,
+          vertical: context.spacing.xs,
         ),
         child: Text(label, style: context.typography.meta),
       ),
@@ -1427,7 +1431,7 @@ class _InvestmentReviewErrorCard extends StatelessWidget {
               color: colorScheme.onSurfaceVariant,
             ),
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           FilledButton(onPressed: onRetry, child: const Text('다시 시도')),
         ],
       ),

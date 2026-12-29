@@ -102,9 +102,6 @@ extension AppBuildContextX on BuildContext {
   }
 
   double cardPadding({bool dense = false}) {
-    return spacing.cardPadding(
-      dense: dense,
-      widthDp: MediaQuery.sizeOf(this).width,
-    );
+    return spacing.cardPadding(dense: dense);
   }
 }

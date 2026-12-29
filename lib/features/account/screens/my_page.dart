@@ -1,3 +1,6 @@
+import 'package:intl/intl.dart';
+import 'package:moneyfy/features/account/screens/summary_export_page.dart';
+import 'package:moneyfy/features/sync/services/sync_preview.dart';
 import 'package:moneyfy/features/account/widgets/app_update_setting.dart';
 import 'package:moneyfy/features/account/widgets/monthly_pivot_setting.dart';
 import 'package:moneyfy/utils/monthly_pivot.dart';
@@ -41,7 +44,7 @@ class MyPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppPageScaffold(
-      title: 'My',
+      title: '내 정보',
       hasFloatingNavInset: true,
       scrollController: scrollController,
       body: _MyPageBody(
@@ -70,29 +73,10 @@ class _MyPageBody extends StatelessWidget {
         children: [
           StatusCard(
             icon: AppIconName.settings,
-            title: '동기화 설정이 필요해요',
-            description:
-                'assets/config.json이 없거나 비어 있어요. 샘플 설정 파일을 복사해 Supabase URL과 Anon Key를 채워 주세요.',
+            title: '기기 내 저장만 지원',
+            description: '앱 삭제 시 데이터 유실 가능',
             iconBackgroundColor: context.colors.primaryContainer,
             iconColor: context.colors.primary,
-            primaryLabel: '설정하기',
-            onPrimary: () {
-              AppSnackBar.showInfo(context, '설정 정보를 확인해 주세요.');
-            },
-            secondaryLabel: '자세히',
-            onSecondary: () {
-              showModalBottomSheet<void>(
-                context: context,
-                builder: (context) => Padding(
-                  padding: EdgeInsets.all(context.spacing.md),
-                  child: Text(
-                    '${AuthService.configSetupMessage}\n\n'
-                    '설정이 없어도 앱은 시작되지만 로그인과 기기 간 동기화는 비활성화됩니다.',
-                    style: context.typography.body,
-                  ),
-                ),
-              );
-            },
           ),
           SizedBox(height: context.spacing.sectionGap),
           updateSetting,
@@ -115,6 +99,7 @@ class _MyPageBody extends StatelessWidget {
           );
         }
         return _LoggedInView(
+          key: ValueKey(user.id),
           user: user,
           isActive: isActive,
           onAssetLifecycleChanged: onAssetLifecycleChanged,
@@ -189,11 +174,11 @@ class _LoggedOutViewState extends State<_LoggedOutView> {
                         ),
                         SizedBox(height: context.spacing.xs),
                         Text(
-                          '로그인하면 기기 간 동기화를 사용할 수 있어요.',
+                          '로그인 후 기기 간 동기화',
                           textAlign: TextAlign.center,
                           style: context.typography.meta,
                         ),
-                        SizedBox(height: context.spacing.md),
+                        SizedBox(height: context.spacing.sectionGap),
                         AppPrimaryButton(
                           key: _loginButtonKey,
                           label: '로그인',
@@ -221,6 +206,7 @@ class _LoggedOutViewState extends State<_LoggedOutView> {
 
 class _LoggedInView extends StatefulWidget {
   const _LoggedInView({
+    super.key,
     required this.user,
     required this.isActive,
     required this.onAssetLifecycleChanged,
@@ -237,10 +223,57 @@ class _LoggedInView extends StatefulWidget {
 class _LoggedInViewState extends State<_LoggedInView> {
   bool _isPullingCoreData = false;
   bool _isCopyingDbSummary = false;
-  bool _isSigningOut = false;
   bool _pullFailed = false;
   String? _syncMessage;
-  DateTime? _lastSyncedAt;
+  String _syncMeta = '동기화 상태 확인 중…';
+  int _statusRequest = 0;
+  bool get _sameUser => AuthService.currentUser?.id == widget.user.id;
+
+  @override
+  void initState() {
+    super.initState();
+    SyncService.instance.statusRevision.addListener(_refreshStatus);
+    _refreshStatus();
+  }
+
+  @override
+  void didUpdateWidget(_LoggedInView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) _refreshStatus();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.statusRevision.removeListener(_refreshStatus);
+    super.dispose();
+  }
+
+  Future<void> _refreshStatus() async {
+    if (!widget.isActive) return;
+    final request = ++_statusRequest;
+    final userId = widget.user.id;
+    final db = AppDatabase.instance;
+    String meta;
+    try {
+      final last = await SyncService.instance.lastConfirmation(userId);
+      final pending = await db.transaction(() async {
+        final owner = await db.localDataOwner();
+        if (owner != null && owner != userId) return '이전 계정의 데이터가 기기에 있어요.';
+        final counts = await readPendingCounts(db);
+        return '전송 대기 ${counts.total}건 (거래 ${counts.transactions}건 포함)'
+            '${owner == null && counts.total > 0 ? ' · 계정 연결 필요' : ''}';
+      });
+      final stamp = last == null
+          ? '기록 없음'
+          : DateFormat('yyyy-MM-dd HH:mm').format(last.toLocal());
+      meta = '마지막 서버 확인 $stamp\n$pending';
+    } catch (_) {
+      meta = '동기화 상태를 확인하지 못했어요.';
+    }
+    if (mounted && _sameUser && request == _statusRequest) {
+      setState(() => _syncMeta = meta);
+    }
+  }
 
   Future<bool> _confirmSyncAction({
     required String title,
@@ -248,127 +281,118 @@ class _LoggedInViewState extends State<_LoggedInView> {
     required String confirmLabel,
     bool isDestructive = false,
   }) async {
+    final userId = widget.user.id;
     final approved = await showDialog<bool>(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(title),
-          content: Text(content),
-          actions: [
-            AppGhostButton(
-              expand: false,
-              onPressed: () => Navigator.of(context).pop(false),
-              label: '취소',
-            ),
-            if (isDestructive)
-              AppDestructiveButton(
+      builder: (context) => StreamBuilder(
+        stream: AuthService.authStateChanges,
+        builder: (context, _) {
+          final active = AuthService.currentUser?.id == userId;
+          return AlertDialog(
+            scrollable: true,
+            title: Text(title),
+            content: Text(active ? content : CorePullFailure.session.message),
+            actions: [
+              AppGhostButton(
                 expand: false,
-                onPressed: () => Navigator.of(context).pop(true),
-                label: confirmLabel,
-              )
-            else
-              AppPrimaryButton(
-                expand: false,
-                onPressed: () => Navigator.of(context).pop(true),
-                label: confirmLabel,
+                onPressed: () => Navigator.of(context).pop(false),
+                label: '취소',
               ),
-          ],
-        );
-      },
+              if (active && isDestructive)
+                AppDestructiveButton(
+                  expand: false,
+                  onPressed: () => Navigator.of(context).pop(true),
+                  label: confirmLabel,
+                )
+              else if (active)
+                AppPrimaryButton(
+                  expand: false,
+                  onPressed: () => Navigator.of(context).pop(true),
+                  label: confirmLabel,
+                ),
+            ],
+          );
+        },
+      ),
     );
     return approved == true;
   }
 
-  Future<void> _copyReviewBackup(String? owner) async {
-    final backup = await AppDatabase.instance.exportReviewBackup(owner);
-    if (!mounted || (owner != null && AuthService.currentUser?.id != owner)) {
-      return;
-    }
-    await Clipboard.setData(ClipboardData(text: backup));
-    if (mounted) {
-      AppSnackBar.showSuccess(context, '일지 백업을 복사했어요. 개인 파일에 저장해 주세요.');
-    }
-  }
-
   Future<void> _confirmAndHandleCorePull() async {
-    final owner = await AppDatabase.instance.localDataOwner();
-    final pending = await AppDatabase.instance.hasPendingSyncChanges();
-    final hasLocalData = await AppDatabase.instance.hasLocalCoreData();
-    final userId = AuthService.currentUser?.id;
-    if (!mounted || userId == null) return;
-    if (pending && owner != null && owner != userId) {
-      AppSnackBar.showError(
-        context,
-        '이전 계정의 미동기화 데이터가 있습니다. 해당 계정으로 로그인해 먼저 동기화해 주세요.',
-      );
-      return;
-    }
-    if (pending && owner == null) {
-      final adopt = await _confirmSyncAction(
-        title: '로컬 데이터를 이 계정에 연결할까요?',
-        content: '소유 계정을 확인할 수 없는 로컬 거래가 있습니다. 현재 로그인된 계정에 연결해 서버로 동기화합니다.',
-        confirmLabel: '연결하고 동기화',
-      );
-      if (!adopt || !mounted) return;
-      await AppDatabase.instance.assignLocalDataOwner(userId);
-      await _handleCorePull();
-      return;
-    }
-    if (owner == null &&
-        hasLocalData &&
-        (await (AppDatabase.instance.select(
-          AppDatabase.instance.dailyInvestmentReviews,
-        )..limit(1)).get()).isNotEmpty) {
-      if (!mounted) return;
-      final backup = await _confirmSyncAction(
-        title: '기존 투자 일지를 보관할까요?',
-        content:
-            '소유자를 확인할 수 없는 일지를 먼저 복사해 개인 파일에 저장해 주세요. 이후 코어 데이터를 가져올 수 있어요.',
-        confirmLabel: '백업 복사',
-      );
-      if (!backup || !mounted) return;
-      await _copyReviewBackup(null);
-      if (!mounted) return;
-    }
-    final approved = await _confirmSyncAction(
-      title: '코어 데이터를 가져올까요?',
-      content: hasLocalData && owner != userId
-          ? '현재 로컬 데이터의 계정이 다르거나 확인되지 않습니다. 계속하면 이 기기의 기존 자산, 스냅샷, 투자 일지가 현재 계정의 데이터로 교체됩니다. 기존 계정의 투자 일지는 기기에 보관되며 해당 계정으로 돌아오면 복원됩니다.'
-          : '이 기기에 아직 보내지 않은 변경사항이 있으면 먼저 서버에 저장한 뒤, 현재 계정의 자산과 거래 내역을 가져옵니다.',
-      confirmLabel: '가져오기',
-    );
-    if (!approved || !mounted || _isPullingCoreData) return;
-    await _handleCorePull(allowAccountSwitch: owner != userId);
-  }
-
-  Future<void> _handleCorePull({bool allowAccountSwitch = false}) async {
+    if (!mounted || _isPullingCoreData || !_sameUser) return;
     setState(() {
       _isPullingCoreData = true;
       _pullFailed = false;
-      _syncMessage = '서버 코어 데이터를 가져오는 중이에요.';
+      _syncMessage = '전송 내역 확인 중';
     });
+    try {
+      final user = widget.user;
+      final preview = await SyncService.instance.previewManualSync(user.id);
+      if (!mounted || !_sameUser) return;
+      final approved = await _confirmSyncAction(
+        title: '동기화 미리보기',
+        content: preview.describe(
+          [
+            user.email,
+            user.phone,
+            user.id,
+          ].whereType<String>().firstWhere((value) => value.trim().isNotEmpty),
+        ),
+        confirmLabel: preview.local.hasReviews
+            ? '일지 복사 후 동기화'
+            : preview.adopt
+            ? '연결하고 동기화'
+            : '동기화 시작',
+        isDestructive: preview.replace,
+      );
+      if (!mounted || !approved || !_sameUser) {
+        if (mounted) setState(() => _syncMessage = null);
+        return;
+      }
+      if (preview.local.hasReviews) {
+        final backup = await AppDatabase.instance.exportReviewBackup(null);
+        if (!mounted || !_sameUser || backup != preview.local.ownerlessBackup) {
+          throw CorePullFailure.changed;
+        }
+        await Clipboard.setData(ClipboardData(text: backup));
+        if (!mounted || !_sameUser) return;
+        AppSnackBar.showInfo(context, '복사한 일지 백업을 개인 파일에 저장해 주세요.');
+      }
+      await _handleCorePull(preview);
+    } catch (error) {
+      if (!mounted || !_sameUser) return;
+      setState(() {
+        _pullFailed = true;
+        _syncMessage = error is CorePullFailure
+            ? error.detail
+            : '동기화를 진행하지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isPullingCoreData = false);
+        _refreshStatus();
+      }
+    }
+  }
 
-    final failure = await SyncService.instance.pullRemoteCoreDataWithDiagnostics(
-      reason: 'my_page_pull_remote_core',
-      allowAccountSwitch: allowAccountSwitch,
-    );
+  Future<void> _handleCorePull(SyncPreview preview) async {
+    setState(() => _syncMessage = '동기화 중');
+    final failure = await SyncService.instance
+        .pullRemoteCoreDataWithDiagnostics(
+          reason: 'my_page_pull_remote_core',
+          preview: preview,
+        );
+    if (!mounted || !_sameUser) return;
     final success = failure == null;
-    final snapshotCount = success && allowAccountSwitch
+    final snapshotCount = success && preview.switchAccount
         ? await SyncService.instance.pullRemoteSnapshots(
             reason: 'my_page_account_switch',
           )
         : 0;
-    if (!mounted) return;
-
+    if (!mounted || !_sameUser) return;
     setState(() {
-      _isPullingCoreData = false;
       _pullFailed = !success;
-      _syncMessage = success
-          ? '서버 코어 데이터를 로컬 DB에 적용했어요.'
-          : failure.detail;
-      if (success) {
-        _lastSyncedAt = DateTime.now();
-      }
+      _syncMessage = success ? null : failure.detail;
     });
 
     if (success) {
@@ -383,7 +407,7 @@ class _LoggedInViewState extends State<_LoggedInView> {
       } else {
         AppSnackBar.showSuccess(
           context,
-          '코어 데이터를 가져와 적용했어요.',
+          '동기화를 완료했어요.',
           hasFloatingNavInset: true,
         );
       }
@@ -398,95 +422,48 @@ class _LoggedInViewState extends State<_LoggedInView> {
     }
   }
 
-  Future<void> _confirmSignOut() async {
-    final shouldSignOut = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('로그아웃할까요?'),
-          content: const Text('동기화되지 않은 변경사항이 있을 수 있어요.'),
-          actions: [
-            AppGhostButton(
-              expand: false,
-              onPressed: () => Navigator.of(context).pop(false),
-              label: '취소',
-            ),
-            AppDestructiveButton(
-              expand: false,
-              onPressed: () => Navigator.of(context).pop(true),
-              label: '로그아웃',
-              icon: VisualSpec.icon.logout,
-            ),
-          ],
+  Future<void> _openSummaryExport() async {
+    if (!mounted || _isCopyingDbSummary || !_sameUser) return;
+    setState(() => _isCopyingDbSummary = true);
+    final db = AppDatabase.instance;
+    final userId = widget.user.id;
+    try {
+      final payload = await db.transaction(() async {
+        if (await db.localDataOwner() != userId) throw CorePullFailure.owner;
+        return buildGptDbSummaryPayload(
+          assets: await db.fetchAssets(),
+          targetRatios: await db.fetchAssetAllocationTargets(),
+          transactionDates: const [],
+          snapshots: const [],
         );
-      },
-    );
-
-    if (shouldSignOut != true) return;
-
-    setState(() {
-      _isSigningOut = true;
-    });
-
-    try {
-      await AuthService.signOut();
-      await MarketDataService.instance.clearLocalCache();
-      if (!mounted) return;
-      AppSnackBar.showSuccess(context, '로그아웃 됐어요.');
-    } on AuthException catch (error) {
-      if (!mounted) return;
-      AppSnackBar.showError(context, error.message);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSigningOut = false;
-        });
+      });
+      if (!mounted || !_sameUser) return;
+      final report = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => SummaryExportPage(userId: userId, payload: payload),
+        ),
+      );
+      if (!mounted || report == null || !_sameUser) return;
+      if (await db.localDataOwner() != userId || !mounted || !_sameUser) {
+        throw CorePullFailure.changed;
       }
-    }
-  }
-
-  Future<void> _copyInternalDbSummaryForGpt() async {
-    if (_isCopyingDbSummary) return;
-
-    setState(() {
-      _isCopyingDbSummary = true;
-    });
-
-    try {
-      final db = AppDatabase.instance;
-      final assets = await db.fetchAssets();
-      final targetRatios = await db.fetchAssetAllocationTargets();
-      final transactionDates = await db.fetchTransactionDates();
-      final snapshots = await db.fetchRecentPortfolioSnapshots(maxDates: 24);
-      final payload = buildGptDbSummaryPayload(
-        assets: assets,
-        targetRatios: targetRatios,
-        transactionDates: transactionDates,
-        snapshots: snapshots,
-      );
-
-      await Clipboard.setData(
-        ClipboardData(text: buildGptDbSummaryReportText(payload)),
-      );
-      if (!mounted) return;
-      AppSnackBar.showSuccess(
-        context,
-        'GPT용 DB 요약을 클립보드에 복사했어요.',
-        hasFloatingNavInset: true,
-      );
+      await Clipboard.setData(ClipboardData(text: report));
+      if (mounted && _sameUser) {
+        AppSnackBar.showSuccess(
+          context,
+          '미리보기 내용을 복사했어요.',
+          hasFloatingNavInset: true,
+        );
+      }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || !_sameUser) return;
       AppSnackBar.showError(
         context,
-        'DB 요약 복사 실패: $error',
+        error is CorePullFailure ? error.detail : '요약을 내보내지 못했어요. 다시 시도해 주세요.',
         hasFloatingNavInset: true,
       );
     } finally {
-      if (mounted) {
-        setState(() {
-          _isCopyingDbSummary = false;
-        });
-      }
+      if (mounted) setState(() => _isCopyingDbSummary = false);
     }
   }
 
@@ -503,18 +480,17 @@ class _LoggedInViewState extends State<_LoggedInView> {
       children: [
         StatusCard(
           icon: AppIconName.sync,
-          title: '코어 데이터',
-          description:
-              _syncMessage ?? '서버에 저장된 자산, 보유 종목, 현금 계좌와 거래 내역을 이 기기로 가져와요.',
+          title: '데이터 동기화',
+          description: _syncMessage,
           iconBackgroundColor: _pullFailed
               ? context.colors.negativeContainer
               : context.colors.primaryContainer,
           iconColor: _pullFailed
               ? context.colors.negativeOn
               : context.colors.primary,
-          primaryLabel: _isPullingCoreData ? '가져오는 중…' : '코어 데이터 가져오기',
+          primaryLabel: _isPullingCoreData ? '확인 중…' : '이 기기와 동기화',
           onPrimary: _isPullingCoreData ? null : _confirmAndHandleCorePull,
-          meta: _syncMetaLine(),
+          meta: _syncMeta,
         ),
         SizedBox(height: context.spacing.sectionGap),
         SectionCard(
@@ -525,7 +501,14 @@ class _LoggedInViewState extends State<_LoggedInView> {
             child: InkWell(
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
-                  builder: (_) => _AccountDetailsPage(userId: widget.user.id),
+                  builder: (_) => _AccountDetailsPage(
+                    userId: widget.user.id,
+                    onAssetsChanged: () {
+                      if (!mounted || !_sameUser) return;
+                      _refreshStatus();
+                      widget.onAssetLifecycleChanged?.call();
+                    },
+                  ),
                 ),
               ),
               child: Padding(
@@ -547,7 +530,7 @@ class _LoggedInViewState extends State<_LoggedInView> {
                             resolvedName,
                             style: context.typography.cardTitle,
                           ),
-                          SizedBox(height: context.spacing.xs / 2),
+                          SizedBox(height: context.spacing.xs),
                           Text(
                             widget.user.email ?? '-',
                             style: context.typography.meta,
@@ -573,36 +556,13 @@ class _LoggedInViewState extends State<_LoggedInView> {
               AppDivider(),
               SettingsActionRow(
                 icon: VisualSpec.icon.insights,
-                title: 'GPT용 DB 요약 복사',
-                subtitle: _isCopyingDbSummary
-                    ? '클립보드 복사 준비 중'
-                    : '포트폴리오 분석에 쓸 요약 데이터를 클립보드에 복사해요',
+                title: '내보내기',
+                subtitle: _isCopyingDbSummary ? '요약 준비 중' : null,
                 enabled: !_isCopyingDbSummary,
-                onTap: _copyInternalDbSummaryForGpt,
+                onTap: _openSummaryExport,
                 trailing: _isCopyingDbSummary
                     ? _inlineProgressIndicator(context)
                     : null,
-              ),
-              AppDivider(),
-              SettingsActionRow(
-                icon: VisualSpec.icon.inbox,
-                title: '사용 종료한 자산군',
-                subtitle: '사용을 종료한 자산군을 확인하거나 다시 사용해요',
-                onTap: () async {
-                  await Navigator.of(context).push<void>(
-                    MaterialPageRoute(builder: (_) => const ClosedAssetsPage()),
-                  );
-                  if (mounted) widget.onAssetLifecycleChanged?.call();
-                },
-              ),
-              AppDivider(),
-              SettingsActionRow(
-                icon: VisualSpec.icon.logout,
-                title: _isSigningOut ? '로그아웃 중...' : '로그아웃',
-                subtitle: '현재 기기에서 로그아웃합니다',
-                enabled: !_isSigningOut,
-                onTap: _confirmSignOut,
-                isDestructive: true,
               ),
             ],
           ),
@@ -610,16 +570,14 @@ class _LoggedInViewState extends State<_LoggedInView> {
       ],
     );
   }
-
-  String? _syncMetaLine() {
-    final syncedAt = _lastSyncedAt;
-    if (syncedAt == null) return null;
-    return '마지막 가져오기 ${syncedAt.hour.toString().padLeft(2, '0')}:${syncedAt.minute.toString().padLeft(2, '0')}';
-  }
 }
 
 class _AccountDetailsPage extends StatefulWidget {
-  const _AccountDetailsPage({required this.userId});
+  const _AccountDetailsPage({
+    required this.userId,
+    required this.onAssetsChanged,
+  });
+  final VoidCallback onAssetsChanged;
   final String userId;
 
   @override
@@ -629,6 +587,62 @@ class _AccountDetailsPage extends StatefulWidget {
 class _AccountDetailsPageState extends State<_AccountDetailsPage> {
   bool _isUpdatingProfile = false;
   bool _isUpdatingPassword = false;
+  bool _isSigningOut = false;
+
+  Future<void> _confirmSignOut() async {
+    final shouldSignOut = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('로그아웃할까요?'),
+          content: const Text('동기화되지 않은 변경사항이 있을 수 있어요.'),
+          actions: [
+            AppGhostButton(
+              expand: false,
+              onPressed: () => Navigator.of(context).pop(false),
+              label: '취소',
+            ),
+            AppDestructiveButton(
+              expand: false,
+              onPressed: () => Navigator.of(context).pop(true),
+              label: '로그아웃',
+              icon: VisualSpec.icon.logout,
+            ),
+          ],
+        );
+      },
+    );
+
+    if (shouldSignOut != true ||
+        !mounted ||
+        AuthService.currentUser?.id != widget.userId) {
+      return;
+    }
+
+    setState(() {
+      _isSigningOut = true;
+    });
+
+    try {
+      await AuthService.signOut();
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop();
+      }
+      await MarketDataService.instance.clearLocalCache();
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, '로그아웃 됐어요.');
+    } on AuthException catch (error) {
+      if (!mounted) return;
+      AppSnackBar.showError(context, error.message);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSigningOut = false;
+        });
+      }
+    }
+  }
+
   Future<void> _showEditNameDialog(String currentName) async {
     if (_isUpdatingProfile) return;
     var name = currentName;
@@ -869,12 +883,33 @@ class _AccountDetailsPageState extends State<_AccountDetailsPage> {
                     SettingsActionRow(
                       icon: VisualSpec.icon.settings,
                       title: _isUpdatingPassword ? '비밀번호 변경 중...' : '비밀번호 변경',
-                      subtitle: '현재 로그인된 계정의 비밀번호를 새 값으로 바꿔요',
                       enabled: !_isUpdatingPassword && !_isUpdatingProfile,
                       onTap: _showChangePasswordDialog,
                       trailing: _isUpdatingPassword
                           ? _inlineProgressIndicator(context)
                           : null,
+                    ),
+                    AppDivider(),
+                    SettingsActionRow(
+                      icon: VisualSpec.icon.inbox,
+                      title: '사용 종료한 자산군',
+                      enabled: !_isSigningOut,
+                      onTap: () async {
+                        await Navigator.of(context).push<void>(
+                          MaterialPageRoute(builder: (_) => const ClosedAssetsPage()),
+                        );
+                        if (mounted && AuthService.currentUser?.id == widget.userId) {
+                          widget.onAssetsChanged();
+                        }
+                      },
+                    ),
+                    AppDivider(),
+                    SettingsActionRow(
+                      icon: VisualSpec.icon.logout,
+                      title: _isSigningOut ? '로그아웃 중...' : '로그아웃',
+                      enabled: !_isSigningOut && !_isUpdatingProfile && !_isUpdatingPassword,
+                      onTap: _confirmSignOut,
+                      isDestructive: true,
                     ),
                   ],
                 ),

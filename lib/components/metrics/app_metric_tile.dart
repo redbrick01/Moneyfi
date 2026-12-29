@@ -38,11 +38,7 @@ class AppMetricTile extends StatelessWidget {
             fontWeight: dense ? null : AppFontWeights.semibold,
           ),
         ),
-        SizedBox(
-          height: dense
-              ? context.spacing.xs / 2
-              : context.spacing.xs - context.spacing.xs / 4,
-        ),
+        SizedBox(height: context.spacing.xs),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
@@ -55,7 +51,7 @@ class AppMetricTile extends StatelessWidget {
           ),
         ),
         if ((caption ?? '').trim().isNotEmpty) ...[
-          SizedBox(height: context.spacing.xs / 2),
+          SizedBox(height: context.spacing.xs),
           Text(
             caption!,
             style: context.typography.caption.copyWith(
@@ -70,12 +66,7 @@ class AppMetricTile extends StatelessWidget {
       constraints: minHeight == null
           ? const BoxConstraints()
           : BoxConstraints(minHeight: minHeight!),
-      padding: dense
-          ? EdgeInsets.all(context.spacing.sm)
-          : EdgeInsets.symmetric(
-              horizontal: context.spacing.sm,
-              vertical: context.spacing.xs + context.spacing.xs / 4,
-            ),
+      padding: EdgeInsets.all(context.spacing.sm),
       decoration: BoxDecoration(
         color: context.colors.neutralSurfaceRaised,
         borderRadius: BorderRadius.circular(context.radius.rMd),

@@ -306,14 +306,12 @@ void main() {
           pulledSource.id,
         ]);
 
-        final latestMoveMenu = find.descendant(
+        final undoMove = find.descendant(
           of: merges.first,
-          matching: find.byTooltip('거래 옵션'),
+          matching: find.byTooltip('이동 되돌리기'),
         );
-        await tester.ensureVisible(latestMoveMenu);
-        await tester.tap(latestMoveMenu);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('이동 되돌리기'));
+        await tester.ensureVisible(undoMove);
+        await tester.tap(undoMove);
         final confirmUndo = find.widgetWithText(FilledButton, '이동 취소');
         await waitFor(confirmUndo);
         await tester.pumpAndSettle();
@@ -331,14 +329,8 @@ void main() {
               widget is TransactionHistoryRow && widget.typeLabel == '이동 취소',
         );
         await waitFor(undoRow);
-        final undoMenu = find.descendant(
-          of: undoRow,
-          matching: find.byTooltip('거래 옵션'),
-        );
-        await tester.ensureVisible(undoMenu);
-        await tester.tap(undoMenu);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('원래 이동 기록 보기'));
+        await tester.ensureVisible(undoRow);
+        await tester.tap(undoRow);
         await waitFor(find.text('원래 이동 기록'));
         expect((await db.fetchHoldingById(pulledSource.id!))!.quantity, 2);
         expect((await db.fetchHoldingById(pulledDestination.id!))!.quantity, 8);

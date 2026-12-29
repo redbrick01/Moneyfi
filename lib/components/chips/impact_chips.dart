@@ -81,7 +81,7 @@ class _ImpactChip extends StatelessWidget {
             size: VisualSpec.icon.chipIcon,
             color: style.foreground,
           ),
-          SizedBox(width: context.spacing.xs / 2),
+          SizedBox(width: context.spacing.xs),
           Text(item.label, style: style.textStyle),
         ],
       ),

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/components/cards/investment_review_home_card.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/forms/form_design.dart';
+import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/transaction_history_row.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/design_system/app_theme.dart';
@@ -334,7 +335,7 @@ void main() {
     expect(titleText.overflow, isNull);
   });
 
-  testWidgets('transactions page reveals older 20-day periods with load more', (
+  testWidgets('transactions merge weeks across periods when loading more', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1000, 1000));
@@ -430,10 +431,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('표시 2건 · 전체 5건'), findsOneWidget);
-    expect(find.text('2026년 7월 1일 ~ 7월 31일'), findsOneWidget);
-    expect(find.text('2026-07-31'), findsOneWidget);
-    expect(find.text('2026-07-01'), findsOneWidget);
-    expect(find.text('2026-06-30'), findsNothing);
+    Finder cardForDate(String date) =>
+        find.ancestor(of: find.text(date), matching: find.byType(SectionCard));
+    expect(find.textContaining('7월 27일 ~ 8월 2일'), findsOneWidget);
+    expect(find.textContaining('6월 29일 ~ 7월 5일'), findsOneWidget);
+    expect(
+      tester.element(cardForDate('07.31')),
+      isNot(same(tester.element(cardForDate('07.01')))),
+    );
+    expect(find.text('07.31'), findsOneWidget);
+    expect(find.text('07.01'), findsOneWidget);
+    expect(find.text('06.30'), findsNothing);
     expect(find.text('이전 기간 더 보기'), findsOneWidget);
 
     await tester.ensureVisible(find.text('이전 기간 더 보기'));
@@ -441,10 +449,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('표시 4건 · 전체 5건'), findsOneWidget);
-    expect(find.text('2026년 6월 1일 ~ 6월 30일'), findsOneWidget);
-    expect(find.text('2026-06-30'), findsOneWidget);
-    expect(find.text('2026-06-01'), findsOneWidget);
-    expect(find.text('2026-05-31'), findsNothing);
+    expect(find.textContaining('6월 1일 ~ 7일'), findsOneWidget);
+    expect(find.textContaining('6월 29일 ~ 7월 5일'), findsOneWidget);
+    expect(
+      tester.element(cardForDate('06.30')),
+      same(tester.element(cardForDate('07.01'))),
+    );
+    expect(find.text('06.30'), findsOneWidget);
+    expect(find.text('06.01'), findsOneWidget);
+    expect(find.text('05.31'), findsNothing);
     expect(find.text('이전 기간 더 보기'), findsOneWidget);
   });
 
@@ -523,14 +536,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('표시 2건 · 전체 2건'), findsOneWidget);
+    expect(find.text('전체 2건'), findsOneWidget);
     expect(find.textContaining('계좌 10'), findsOneWidget);
     expect(find.textContaining('계좌 -10'), findsOneWidget);
     expect(find.textContaining('표시할'), findsNothing);
     expect(find.textContaining('숨긴'), findsNothing);
     await tester.enterText(find.byType(TextField), '숨긴');
     await tester.pumpAndSettle();
-    expect(find.text('표시 0건 · 조건 일치 0건'), findsOneWidget);
+    expect(find.text('조건 일치 0건'), findsOneWidget);
   });
 
   testWidgets(
@@ -588,7 +601,6 @@ void main() {
         find.byType(TransactionHistoryRow),
       );
       expect(row.onEdit, isNull);
-      expect(row.onDelete, isNull);
       final addButton = tester.widget<IconButton>(
         find.byWidgetPredicate(
           (widget) => widget is IconButton && widget.tooltip == '거래 추가',
@@ -669,16 +681,16 @@ void main() {
     await expectCompactSearchAtNarrowWidths(tester);
     await tester.tap(find.text('배당·분배금'));
     await tester.pumpAndSettle();
-    expect(find.text('표시 2건 · 조건 일치 2건'), findsOneWidget);
-    expect(find.text('2026-11-03'), findsNWidgets(2));
-    expect(find.text('예수금 · 나스닥100 · ISA'), findsOneWidget);
+    expect(find.text('조건 일치 2건'), findsOneWidget);
+    expect(find.text('11.03'), findsOneWidget);
+    expect(find.text('ISA · 나스닥100'), findsOneWidget);
     expect(find.textContaining('입금 · 분배금'), findsNothing);
     expect(find.textContaining('정기 입금'), findsNothing);
 
     await tester.enterText(find.byType(TextField), '나스닥100');
     await tester.pumpAndSettle();
-    expect(find.text('표시 1건 · 조건 일치 1건'), findsOneWidget);
-    expect(find.text('예수금 · 나스닥100 · ISA'), findsOneWidget);
+    expect(find.text('조건 일치 1건'), findsOneWidget);
+    expect(find.text('ISA · 나스닥100'), findsOneWidget);
   });
 
   testWidgets('transactions distinguish trades, transfers and deposits', (
@@ -797,14 +809,45 @@ void main() {
       );
       expect(rows, hasLength(7));
       expect(find.text('거래 내역'), findsOneWidget);
-      expect(
-        find.byType(TransactionHistoryHeader),
-        compact ? findsNothing : findsOneWidget,
+      expect(find.byType(TransactionHistoryHeader), findsNothing);
+      final card = find.ancestor(
+        of: find.byType(TransactionHistoryRow).first,
+        matching: find.byType(SectionCard),
       );
-      expect(find.byTooltip('거래 옵션'), findsNWidgets(7));
+      expect(card, findsOneWidget);
+      expect(
+        find.descendant(of: card, matching: find.byType(AppInnerPanel)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: card, matching: find.byType(TransactionHistoryRow)),
+        findsNWidgets(7),
+      );
+      expect(
+        tester.getTopLeft(find.text('테스트 ETF').first).dx,
+        tester.getTopLeft(find.text('현금 원화 → ISA 예수금')).dx,
+      );
+      expect(find.text('화요일'), findsOneWidget);
+      expect(find.text('11.10'), findsOneWidget);
+      expect(find.byType(TransactionHistoryDivider), findsNothing);
+      expect(find.text('2주 × ₩49,350'), findsOneWidget);
+      expect(find.byTooltip('거래 옵션'), findsNothing);
       expect(tester.takeException(), isNull);
       final buy = rows.singleWhere((row) => row.typeLabel == '매수');
-      expect(buy.description, '테스트 ETF · ISA');
+      expect(buy.description, '테스트 ETF');
+      expect(buy.weeklySubtitle, 'ISA');
+      final buyRow = find.byWidget(buy);
+      final title = find.descendant(of: buyRow, matching: find.text('테스트 ETF'));
+      final total = find.text(buy.amountText);
+      expect(tester.getTopRight(total).dx, tester.getTopRight(buyRow).dx);
+      final buyBadge = find.descendant(
+        of: buyRow,
+        matching: find.byType(MoneyfyBadge),
+      );
+      expect(
+        tester.getTopRight(buyBadge).dx,
+        lessThan(tester.getTopLeft(title).dx),
+      );
       expect(buy.date, '2026-11-10');
       expect(buy.priceDetail, '2주 × ₩49,350');
       expect(buy.amountText, '-₩98,700');
@@ -823,24 +866,187 @@ void main() {
         matching: find.byType(MoneyfyBadge),
       );
       expect(badges, findsNWidgets(7));
-      final palette = tester.element(badges.first).colors;
+      expect(
+        find.descendant(of: badges, matching: find.byType(Icon)),
+        findsNothing,
+      );
+      final types = {
+        for (final badge in tester.widgetList<MoneyfyBadge>(badges))
+          badge.label: badge,
+      };
+      expect(types['매수']!.textColor, isNot(types['매도']!.textColor));
+      expect(types['매수']!.textColor, types['출금']!.textColor);
+      expect(types['매도']!.textColor, types['입금']!.textColor);
+      for (final label in ['매수', '매도']) {
+        expect(types[label]!.backgroundColor, types[label]!.borderColor);
+      }
+      for (final label in ['입금', '출금']) {
+        expect(types[label]!.backgroundColor, isNot(types[label]!.borderColor));
+      }
+      final palette = tester
+          .element(find.byType(TransactionHistoryRow).first)
+          .colors;
       final withdrawal = rows.singleWhere((row) => row.typeLabel == '출금');
       expect(deposit.amountColor, palette.positiveOn);
       expect(withdrawal.amountColor, palette.negativeOn);
 
-      for (var index = 0; index < 7; index++) {
-        final badge = badges.at(index);
-        final label = tester.widget<MoneyfyBadge>(badge).label;
-        final container = tester.widget<Container>(
-          find.descendant(of: badge, matching: find.byType(Container)).first,
-        );
-        final renderedText = tester.widget<Text>(
-          find.descendant(of: badge, matching: find.text(label)),
-        );
-        final decoration = container.decoration! as BoxDecoration;
-        expect(decoration.color, tester.element(badge).surfaces.surfaceRaised);
-        expect(renderedText.style!.color, palette.neutralText);
+      Future<void> tapLabel(String label) async {
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
       }
+
+      final platform = tester.platformDispatcher;
+      addTearDown(platform.clearTextScaleFactorTestValue);
+      if (compact) {
+        platform.textScaleFactorTestValue = 1.3;
+        for (final width in [430.0, 390.0, 360.0]) {
+          tester.view.physicalSize = Size(width, 800);
+          await tester.pumpAndSettle();
+          await tapLabel('필터');
+          final slider = find.byType(Slider);
+          expect(tester.widget<Slider>(slider).value, 5);
+          expect(tester.widget<Slider>(slider).divisions, 5);
+          await tester.tapAt(
+            tester.getRect(slider).centerLeft +
+                Offset(tester.getSize(slider).width * 0.4, 0),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('3개월'), findsOneWidget);
+          await tester.drag(slider, Offset(-tester.getSize(slider).width, 0));
+          await tester.pumpAndSettle();
+          expect(tester.widget<Slider>(slider).value, 0);
+          await tapLabel('초기화');
+          expect(tester.widget<Slider>(slider).value, 5);
+          await tester.tap(slider);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('닫기'));
+          await tester.pumpAndSettle();
+          expect(find.byType(TransactionHistoryRow), findsNWidgets(7));
+          expect(tester.takeException(), isNull);
+        }
+      }
+      await tapLabel('필터');
+      expect(find.text('초기화'), findsOneWidget);
+      final sheet = find.byType(BottomSheet);
+      final bounds = tester.getRect(sheet);
+      await tapLabel('전체 자산');
+      expect(sheet, findsOneWidget);
+      expect(tester.getRect(sheet), bounds);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('상세 필터'), findsOneWidget);
+      await tapLabel('전체 유형');
+      await tester.tap(find.byTooltip('뒤로 가기'));
+      await tester.pumpAndSettle();
+      await tapLabel('전체 자산');
+      void expectChecked(String label, bool checked) {
+        final choice = find.widgetWithText(ListTile, label);
+        final check = find.descendant(
+          of: choice,
+          matching: find.byIcon(VisualSpec.icon.check),
+        );
+        expect(check, checked ? findsOneWidget : findsNothing);
+        if (checked) {
+          expect(
+            tester.getCenter(check).dx,
+            greaterThan(tester.getCenter(find.text(label).last).dx),
+          );
+        }
+      }
+
+      await tapLabel('현금');
+      await tapLabel('ISA');
+      expectChecked('현금', true);
+      expectChecked('ISA', true);
+      expectChecked('전체 자산', false);
+      await tapLabel('선택 완료');
+      await tapLabel('전체 계좌·종목');
+      await tapLabel('현금 · 원화 (KRW)');
+      await tapLabel('ISA · 테스트 ETF (KRW)');
+      expectChecked('현금 · 원화 (KRW)', true);
+      expectChecked('ISA · 테스트 ETF (KRW)', true);
+      await tapLabel('선택 완료');
+      await tapLabel('결과 보기');
+      expect(find.byType(TransactionHistoryRow), findsNWidgets(3));
+
+      await tapLabel('필터');
+      await tapLabel('자산');
+      await tapLabel('현금');
+      expectChecked('현금', false);
+      expectChecked('ISA', true);
+      await tapLabel('선택 완료');
+      expect(find.text('ISA · 테스트 ETF (KRW)'), findsOneWidget);
+      await tapLabel('전체 유형');
+      await tapLabel('매수');
+      await tapLabel('매도');
+      expectChecked('매수', true);
+      expectChecked('매도', true);
+      expect(find.text('2개 선택'), findsOneWidget);
+      expectChecked('전체 유형', false);
+      await tapLabel('선택 완료');
+      await tapLabel('결과 보기');
+      expect(find.byType(TransactionHistoryRow), findsNWidgets(2));
+      expect(
+        tester.widget<RawChip>(find.widgetWithText(RawChip, '매수')).selected,
+        isTrue,
+      );
+      expect(
+        tester.widget<RawChip>(find.widgetWithText(RawChip, '매도')).selected,
+        isTrue,
+      );
+
+      await tapLabel('필터');
+      await tapLabel('거래 유형');
+      expectChecked('매도', true);
+      await tapLabel('전체 유형');
+      expectChecked('전체 유형', true);
+      expectChecked('매도', false);
+      await tester.tap(find.byTooltip('닫기'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TransactionHistoryRow), findsNWidgets(2));
+      await tester.tap(find.widgetWithText(RawChip, '매도'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TransactionHistoryRow), findsOneWidget);
+      await tapLabel('필터');
+      await tapLabel('초기화');
+      await tapLabel('결과 보기');
+      expect(find.byType(TransactionHistoryRow), findsNWidgets(7));
+
+      final cashFlow = find.widgetWithText(RawChip, '입출금');
+      await tester.ensureVisible(cashFlow);
+      await tester.pumpAndSettle();
+      await tester.tap(cashFlow);
+      await tester.pumpAndSettle();
+      expect(find.byType(TransactionHistoryRow), findsNWidgets(2));
+      expect(tester.widget<RawChip>(cashFlow).selected, isTrue);
+      await tapLabel('필터');
+      await tapLabel('거래 유형');
+      final depositTile = find.widgetWithText(ListTile, '입금');
+      await tester.scrollUntilVisible(
+        depositTile,
+        120,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ).last,
+      );
+      await tester.pumpAndSettle();
+      expectChecked('입금', true);
+      await tester.tap(depositTile);
+      await tester.pumpAndSettle();
+      expectChecked('입금', false);
+      expectChecked('입출금', false);
+      expectChecked('출금', true);
+      await tapLabel('선택 완료');
+      await tapLabel('결과 보기');
+      expect(
+        tester
+            .widget<TransactionHistoryRow>(find.byType(TransactionHistoryRow))
+            .typeLabel,
+        '출금',
+      );
+      await tapLabel('초기화');
+      expect(find.byType(TransactionHistoryRow), findsNWidgets(7));
     }
   });
 
@@ -1835,7 +2041,7 @@ void main() {
 
     expect(find.text('종목 매수'), findsOneWidget);
     expect(find.text('거래 추가'), findsNothing);
-    expect(find.text('매수할 기존 종목을 선택하거나 새 종목을 검색해 주세요.'), findsOneWidget);
+    expect(find.textContaining('매수할 기존 종목을 선택'), findsNothing);
     expect(find.text('새 종목 검색'), findsOneWidget);
     expect(find.text('매도'), findsNothing);
     expect(find.text('배당'), findsNothing);

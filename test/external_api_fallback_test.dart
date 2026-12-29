@@ -1,3 +1,5 @@
+import 'package:drift/native.dart';
+import 'package:moneyfy/db/app_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/features/analysis/services/company_news_summary_service.dart';
 import 'package:moneyfy/features/analysis/services/market_news_summary_service.dart';
@@ -6,24 +8,27 @@ import 'package:moneyfy/widgets/market_news_summary_card.dart';
 
 void main() {
   group('external API fallback payloads', () {
-    test('market news fallback renders report body without overall assessment', () {
-      final response =
-          MarketNewsSummaryService.buildFallbackSummaryForTesting();
+    test(
+      'market news fallback renders report body without overall assessment',
+      () {
+        final response =
+            MarketNewsSummaryService.buildFallbackSummaryForTesting();
 
-      final summary = MarketNewsSummary.fromJson(
-        response.summary,
-        model: response.model,
-        newsCount: response.newsCount,
-        updatedAt: response.updatedAt,
-      );
+        final summary = MarketNewsSummary.fromJson(
+          response.summary,
+          model: response.model,
+          newsCount: response.newsCount,
+          updatedAt: response.updatedAt,
+        );
 
-      expect(response.found, isTrue);
-      expect(response.model, 'fallback-local');
-      expect(summary.marketSummary.trim(), isEmpty);
-      expect(summary.issues, isNotEmpty);
-      expect(summary.issues.first.summary.trim(), isNotEmpty);
-      expect(response.summary, isNot(contains('overall_assessment')));
-    });
+        expect(response.found, isTrue);
+        expect(response.model, 'fallback-local');
+        expect(summary.marketSummary.trim(), isEmpty);
+        expect(summary.issues, isNotEmpty);
+        expect(summary.issues.first.summary.trim(), isNotEmpty);
+        expect(response.summary, isNot(contains('overall_assessment')));
+      },
+    );
 
     test(
       'market news cache expires so normal fetch can reach remote again',
@@ -114,23 +119,93 @@ void main() {
       );
     });
 
-    test('portfolio diagnosis fallback keeps diagnosis UI populated', () {
-      final diagnosis =
-          PortfolioDiagnosisService.buildFallbackDiagnosisForTesting({
-            'holdings': [
-              {'symbol': 'AAPL'},
-              {'symbol': 'BTC'},
-            ],
-          });
-
-      expect(diagnosis.summary.trim(), isNotEmpty);
-      expect(diagnosis.score, inInclusiveRange(0, 100));
-      expect(diagnosis.riskLevel, isNotEmpty);
-      expect(diagnosis.weaknesses, isNotEmpty);
-      expect(diagnosis.suggestions, isNotEmpty);
-      expect(diagnosis.uncertainty, isTrue);
-      expect(diagnosis.analysisSource, 'fallback_rule_based');
-      expect(diagnosis.model, 'fallback-local');
-    });
+    test(
+      'only a new AI response counts as generated and failures preserve the saved time',
+      () async {
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(db.close);
+        final at = DateTime.now().toUtc().subtract(const Duration(hours: 2));
+        Map<String, dynamic>? response;
+        var calls = 0;
+        final service = PortfolioDiagnosisService.forTesting(db, (_) async {
+          calls++;
+          return response;
+        });
+        Future<DiagnosisOutcome> request() => service.fetchDiagnosis(
+          portfolioInput: const {},
+          forceRefresh: true,
+        );
+        expect((await request()).entry, isNull);
+        Map<String, dynamic> payload(
+          DateTime time, {
+          bool cached = false,
+          bool fallback = false,
+        }) => {
+          'ok': true,
+          'meta': {
+            'cache_hit': cached,
+            'used_fallback': fallback,
+            'portfolio_matched': true,
+          },
+          'generated_at': time.toIso8601String(),
+          'diagnosis': {
+            'summary': '저장된 설명',
+            'analysis_source': fallback
+                ? 'fallback_rule_based'
+                : 'openai_model',
+          },
+        };
+        response = payload(at, cached: true);
+        expect((await request()).source, DiagnosisSource.serverCache);
+        expect(
+          (await service.fetchCachedDiagnosis(
+            portfolioInput: const {},
+          ))!.cachedAt,
+          at,
+        );
+        expect(
+          (await service.fetchDiagnosis(portfolioInput: const {})).source,
+          DiagnosisSource.localCache,
+        );
+        expect(calls, 2);
+        expect(
+          await service.fetchCachedDiagnosis(
+            portfolioInput: const {'holding_count': 2},
+          ),
+          isNull,
+        );
+        response = payload(at, cached: true);
+        (response['meta'] as Map).remove('portfolio_matched');
+        expect((await request()).source, DiagnosisSource.failed);
+        response = payload(at.subtract(const Duration(days: 3)));
+        expect((await request()).source, DiagnosisSource.failed);
+        for (final bad in [
+          null,
+          <String, dynamic>{'ok': false},
+          payload(DateTime.now(), fallback: true),
+        ]) {
+          response = bad;
+          final failed = await request();
+          expect(failed.source, DiagnosisSource.failed);
+          expect(failed.entry!.cachedAt, at);
+          expect(
+            (await service.fetchCachedDiagnosis(
+              portfolioInput: const {},
+            ))!.cachedAt,
+            at,
+          );
+        }
+        response = payload(at.add(const Duration(hours: 1)));
+        expect((await request()).source, DiagnosisSource.generated);
+        response = payload(at, cached: true);
+        expect((await request()).source, DiagnosisSource.localCache);
+        expect(
+          (await service.fetchCachedDiagnosis(
+            portfolioInput: const {},
+          ))!.cachedAt,
+          at.add(const Duration(hours: 1)),
+        );
+      },
+    );
   });
 }

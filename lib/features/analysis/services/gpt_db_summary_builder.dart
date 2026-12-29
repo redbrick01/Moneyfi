@@ -17,16 +17,24 @@ Map<String, Object?> buildGptDbSummaryPayload({
   final visibleHoldings = visibleAssets
       .expand((asset) => asset.visibleHoldings)
       .toList(growable: false);
+  final hiddenEvents = {
+    for (final asset in assets)
+      for (final holding in asset.holdings)
+        if (asset.isHidden || holding.isHidden)
+          for (final tx in holding.transactions) ?tx.ledgerEventId,
+  };
   final visibleTransactions = visibleAssets
       .expand(
         (asset) => asset.visibleHoldings.expand(
-          (holding) => holding.transactions.map(
-            (transaction) => _SummaryTransaction(
-              asset: asset,
-              holding: holding,
-              transaction: transaction,
-            ),
-          ),
+          (holding) => holding.transactions
+              .where((tx) => !hiddenEvents.contains(tx.ledgerEventId))
+              .map(
+                (transaction) => _SummaryTransaction(
+                  asset: asset,
+                  holding: holding,
+                  transaction: transaction,
+                ),
+              ),
         ),
       )
       .toList(growable: false);
@@ -175,26 +183,75 @@ Map<String, Object?> buildGptDbSummaryPayload({
   };
 }
 
-String buildGptDbSummaryReportText(Map<String, Object?> payload) {
-  final reportText = StringBuffer()
-    ..writeln('아래는 MONEYFY 내부 DB 핵심 요약입니다.')
-    ..writeln(
-      '전체 원장이 아니라 진단에 필요한 요약값과 최근 7일 거래내역만 포함했어. 이 값을 바탕으로 포트폴리오를 분석해줘.',
-    )
-    ..writeln('')
-    ..writeln(const JsonEncoder.withIndent('  ').convert(payload));
-  return reportText.toString();
+/// Only explicitly selected fields can leave the preview. Historical totals and
+/// free-text transaction labels can refer to assets which are now hidden.
+String buildGptDbSummaryReportText(
+  Map<String, Object?> payload, {
+  bool maskAmounts = true,
+  bool includeNames = false,
+  bool includeTransactions = false,
+}) {
+  Map<String, Object?> pick(Map row, List<String> keys) => {
+    for (final key in keys)
+      if (row.containsKey(key)) key: row[key],
+  };
+  List<Map<String, Object?>> rows(String key, List<String> keys) => [
+    for (final row in (payload[key] as List).cast<Map>()) pick(row, keys),
+  ];
+  final allocation = [
+    'asset_type',
+    'currency_code',
+    'allocation_rate',
+    'profit_rate',
+    if (includeNames) 'name',
+    if (!maskAmounts) ...['valuation_krw', 'purchase_krw', 'profit_krw'],
+  ];
+  final selected = {
+    'generated_at': payload['generated_at'],
+    'summary': pick(payload['summary'] as Map, [
+      'visible_asset_count',
+      'visible_holding_count',
+      'total_visible_profit_rate',
+      if (!maskAmounts) ...[
+        'total_visible_valuation_krw',
+        'total_visible_purchase_krw',
+        'total_visible_profit_krw',
+      ],
+    ]),
+    'asset_allocation': rows('asset_allocation', [
+      ...allocation,
+      'target_ratio',
+      'target_gap',
+      'visible_holding_count',
+    ]),
+    'asset_type_allocation': rows('asset_type_allocation', allocation),
+    'holdings': rows('holdings', [
+      ...allocation,
+      if (includeNames) ...['asset_name', 'symbol'],
+    ]),
+    if (includeTransactions)
+      'recent_transactions': rows('recent_transactions', [
+        'date',
+        'asset_type',
+        'currency_code',
+        'type',
+        'include_in_calculations',
+        if (includeNames) ...['asset_name', 'holding_name', 'symbol'],
+        if (!maskAmounts) ...['amount', 'quantity'],
+      ]),
+  };
+  return '아래 MONEYFY 포트폴리오 요약을 바탕으로 자산 배분과 수익률을 분석해 주세요.\n'
+      '숨김 자산 제외${maskAmounts ? ' · 금액과 수량 제외' : ''}'
+      '${includeNames ? '' : ' · 자산명과 종목명 제외'}'
+      '${includeTransactions ? ' · 최근 7일 거래 포함' : ' · 거래 내역 제외'}\n\n'
+      '${const JsonEncoder.withIndent('  ').convert(selected)}';
 }
 
 List<_SummaryTransaction> _recentTransactions(
   List<_SummaryTransaction> transactions, {
   required DateTime now,
 }) {
-  final start = DateTime(
-    now.year,
-    now.month,
-    now.day,
-  ).subtract(const Duration(days: 7));
+  final start = DateTime(now.year, now.month, now.day - 6);
   final end = DateTime(
     now.year,
     now.month,

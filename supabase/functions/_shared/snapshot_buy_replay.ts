@@ -75,7 +75,9 @@ export async function rebuildBuySnapshot(job: ReplayJob, close: Close) {
   const touched = new Set<number>();
   function fx(currency: string) {
     if (currency === "KRW") return 1;
-    if (currency === "USD" && exchange_rate > 0) return exchange_rate;
+    if (
+      currency === "USD" && Number.isFinite(exchange_rate) && exchange_rate > 1
+    ) return exchange_rate;
     throw new Error("Missing historical exchange rate");
   }
   for (const leg of job.legs) {

@@ -41,7 +41,7 @@ class EquityResearchReportCard extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           if (reports.isEmpty)
             SizedBox(
               width: double.infinity,
@@ -79,7 +79,7 @@ class _EquityResearchReportTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(context.radius.rMd),
         onTap: () => context.openEquityResearch(ticker: report.ticker),
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+          padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

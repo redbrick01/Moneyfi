@@ -10,7 +10,7 @@ class StatusCard extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.description,
+    this.description,
     this.primaryLabel,
     this.onPrimary,
     this.secondaryLabel,
@@ -22,7 +22,7 @@ class StatusCard extends StatelessWidget {
 
   final AppIconName icon;
   final String title;
-  final String description;
+  final String? description;
   final String? primaryLabel;
   final VoidCallback? onPrimary;
   final String? secondaryLabel;
@@ -39,8 +39,8 @@ class StatusCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: context.spacing.xl + context.spacing.sm,
-            height: context.spacing.xl + context.spacing.sm,
+            width: 44.0,
+            height: 44.0,
             decoration: BoxDecoration(
               color: iconBackgroundColor ?? colorScheme.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(context.radius.rMd),
@@ -52,15 +52,17 @@ class StatusCard extends StatelessWidget {
           ),
           SizedBox(height: context.spacing.sm),
           Text(title, style: context.typography.sectionTitle),
-          SizedBox(height: context.spacing.xs),
-          Text(description, style: context.typography.meta),
+          if (description case final text?) ...[
+            SizedBox(height: context.spacing.xs),
+            Text(text, style: context.typography.meta),
+          ],
           if ((meta ?? '').trim().isNotEmpty) ...[
             SizedBox(height: context.spacing.sm),
             Text(meta!, style: context.typography.caption),
           ],
           if ((primaryLabel ?? '').trim().isNotEmpty ||
               (secondaryLabel ?? '').trim().isNotEmpty) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             Row(
               children: [
                 if ((primaryLabel ?? '').trim().isNotEmpty)

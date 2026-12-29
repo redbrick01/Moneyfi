@@ -77,7 +77,7 @@ class _MonthlyPivotDialogState extends State<_MonthlyPivotDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text('선택한 날짜가 없는 달에는 말일을 적용해요.'),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           SizedBox(
             width: 256,
             height: itemExtent * 3,

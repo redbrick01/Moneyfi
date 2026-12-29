@@ -1,3 +1,4 @@
+import 'package:moneyfy/features/transactions/screens/transaction_change_dialog.dart';
 import 'package:flutter/material.dart';
 
 import 'package:moneyfy/components/formatters/thousands_input_formatter.dart';
@@ -5,11 +6,10 @@ import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/services/market_data_service.dart';
-import 'package:moneyfy/features/sync/services/sync_service.dart';
+import 'package:moneyfy/features/transactions/screens/transaction_sync_feedback.dart';
 import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/utils/input_validators.dart';
 import 'package:moneyfy/components/forms/form_design.dart';
-import 'package:moneyfy/components/section_card.dart';
 
 const _cashTransactionTypes = ['입금', '출금', '환전', '이체'];
 
@@ -316,44 +316,51 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
           includeInCalculations: includeInCalculations,
         );
       } else {
-        await AppDatabase.instance.updateTransactionItem(
-          TransactionItem(
-            id: item.id,
-            clientId: item.clientId,
-            assetId: currentAssetId,
-            holdingId: currentHoldingId,
-            date: dateValidation.value!,
-            type: transactionType,
-            name: transactionName,
-            amount: amountText,
-            quantity: transactionType == '환전' ? exchangeRateText : '',
-            counterpartyHoldingId:
-                transferTargetHoldingId ?? exchangeTargetHoldingId,
-            ledgerEventId: item.ledgerEventId,
-            ledgerLineId: item.ledgerLineId,
-            ledgerKind: item.ledgerKind,
-            ledgerAction: item.ledgerAction,
-            legacySourceTable: item.legacySourceTable,
-            legacySourceId: item.legacySourceId,
-            includeInCalculations: includeInCalculations,
-            flowCategory: item.flowCategory,
-          ),
+        final replacement = TransactionItem(
+          id: item.id,
+          clientId: item.clientId,
+          assetId: currentAssetId,
+          holdingId: currentHoldingId,
+          date: dateValidation.value!,
+          type: transactionType,
+          name: transactionName,
+          amount: amountText,
+          quantity: transactionType == '환전' ? exchangeRateText : '',
+          counterpartyHoldingId:
+              transferTargetHoldingId ?? exchangeTargetHoldingId,
+          ledgerEventId: item.ledgerEventId,
+          ledgerLineId: item.ledgerLineId,
+          ledgerKind: item.ledgerKind,
+          ledgerAction: item.ledgerAction,
+          legacySourceTable: item.legacySourceTable,
+          legacySourceId: item.legacySourceId,
+          includeInCalculations: includeInCalculations,
+          flowCategory: item.flowCategory,
         );
+        if (!mounted ||
+            !await reviewTransactionChange(
+              context,
+              item,
+              replacement: replacement,
+            )) {
+          return;
+        }
       }
 
-      if (SyncService.instance.canSync) {
-        await SyncService.instance.syncNow(
-          reason: 'cash_transaction_form_save',
-        );
-      }
-
+      final syncMessage = await syncSavedTransaction(
+        'cash_transaction_form_save',
+      );
       if (!mounted) return;
+      if (syncMessage != null) showTransactionSyncNotice(context, syncMessage);
       Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
+      final message = error is StateError
+          ? error.message
+          : '저장 실패 · 거래 내역 확인 필요';
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('저장에 실패했습니다: $error')));
+      ).showSnackBar(SnackBar(content: Text(message)));
     } finally {
       if (mounted) {
         setState(() {
@@ -869,6 +876,9 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
       actionEnabled:
           widget.item?.ledgerAction != 'fx_in' || _hasLoadedCashAccountOptions,
       isSaving: isSaving,
+      onDelete: widget.item == null
+          ? null
+          : () => deleteTransactionFromForm(context, widget.item!),
       onSave: _save,
       children: [
         MoneyfyFormSection(
@@ -896,7 +906,7 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
                     _fillDefaultExchangeRate();
                   },
                 ),
-                SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
+                SizedBox(height: context.spacing.xs),
               ],
               _CashCalculationToggle(
                 value: includeInCalculations,
@@ -910,36 +920,35 @@ class _CashTransactionFormPageState extends State<CashTransactionFormPage> {
             ],
           ),
         ),
-        Padding(
-          padding: EdgeInsets.only(bottom: context.spacing.md),
-          child: SectionCard(
-            dense: true,
-            child: isTransfer || isExchange
-                ? MoneyfyFlowRow(
-                    source: (summary: sourceSummary, equation: source.equation),
-                    target: isTransfer
-                        ? _transferTargetField(context, balanceAmount)
-                        : _exchangeTargetSummary(
-                            context,
-                            sourceOption,
-                            exchangeDepositAmount,
-                          ),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      sourceSummary,
-                      if (source.equation case final equation?) ...[
-                        SizedBox(height: context.spacing.xs),
-                        equation,
-                      ],
+        MoneyfyFormSection(
+          title: null,
+          inCard: true,
+          child: isTransfer || isExchange
+              ? MoneyfyFlowRow(
+                  source: (summary: sourceSummary, equation: source.equation),
+                  target: isTransfer
+                      ? _transferTargetField(context, balanceAmount)
+                      : _exchangeTargetSummary(
+                          context,
+                          sourceOption,
+                          exchangeDepositAmount,
+                        ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    sourceSummary,
+                    if (source.equation case final equation?) ...[
+                      SizedBox(height: context.spacing.xs),
+                      equation,
                     ],
-                  ),
-          ),
+                  ],
+                ),
         ),
         MoneyfyFormSection(
           title: '거래 내용',
           child: Column(
+            spacing: context.spacing.xs,
             children: [
               _inputField(dateController, '날짜'),
               _inputField(
@@ -985,9 +994,7 @@ class _CashCalculationToggle extends StatelessWidget {
         '포트폴리오 계산에 반영',
         style: Theme.of(context).textTheme.titleMedium,
       ),
-      subtitle: Text(
-        value ? '현금 잔액과 연결 거래에 반영됩니다.' : '거래 내역에만 기록되고 현금 잔액은 변하지 않습니다.',
-      ),
+      subtitle: Text(value ? '잔액·연결 거래 반영' : '기록 전용 · 잔액 유지'),
     );
   }
 }
@@ -1010,7 +1017,7 @@ class _CashAccountOption {
   final String name;
   final String assetName;
   final String currencyCode;
-  final double exchangeRate;
+  final double? exchangeRate;
   final double balance;
 
   String get title => '$assetName · $name';

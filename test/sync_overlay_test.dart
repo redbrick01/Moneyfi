@@ -165,7 +165,7 @@ void main() {
     final snapshots = loginSyncFailureCopyForTesting('snapshots');
 
     expect(core.detail, contains('앱을 안전하게 시작'));
-    expect(news.detail, contains('앱 진입 후 My'));
+    expect(news.detail, contains('앱 진입 후 내 정보'));
     expect(snapshots.detail, contains('분석 차트'));
     expect(news.retryMessage, contains('앱으로 이동'));
     expect(snapshots.stepMeta, contains('나중에 다시'));

@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_slidable/flutter_slidable.dart';
 
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/design_system/context_extensions.dart';
 import 'package:moneyfy/design_system/spec.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
-import 'package:moneyfy/widgets/moneyfy_ui.dart';
 
 class TransactionHistoryLayout extends StatelessWidget {
   const TransactionHistoryLayout({super.key, required this.builder});
@@ -33,7 +31,7 @@ class TransactionHistoryDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Divider(
-      height: showColumns ? context.spacing.xs : 20,
+      height: showColumns ? context.spacing.xs : context.spacing.md,
       color:
           (showColumns
                   ? context.colors.neutralOutline
@@ -42,8 +40,6 @@ class TransactionHistoryDivider extends StatelessWidget {
     );
   }
 }
-
-enum _TransactionAction { edit, delete, reverse, original }
 
 class TransactionHistoryHeader extends StatelessWidget {
   const TransactionHistoryHeader({
@@ -59,10 +55,7 @@ class TransactionHistoryHeader extends StatelessWidget {
       color: context.colors.neutralTextMuted,
     );
     return Padding(
-      padding: EdgeInsetsDirectional.only(
-        bottom: context.spacing.xs / 2,
-        end: VisualSpec.icon.minTapTarget,
-      ),
+      padding: EdgeInsets.only(bottom: context.spacing.xs),
       child: _TransactionHistoryColumns(
         showPriceDetailColumn: showPriceDetailColumn,
         cells: [
@@ -79,6 +72,7 @@ class TransactionHistoryHeader extends StatelessWidget {
 }
 
 class _TransactionHistoryColumns extends StatelessWidget {
+  static const amountPercent = 24;
   const _TransactionHistoryColumns({
     required this.cells,
     required this.showPriceDetailColumn,
@@ -90,8 +84,8 @@ class _TransactionHistoryColumns extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final widths = showPriceDetailColumn
-        ? const [18, 10, 30, 23, 19]
-        : const [18, 10, 53, 19];
+        ? const [18, 10, 25, 23, amountPercent]
+        : const [18, 10, 48, amountPercent];
     return Row(
       children: [
         for (final (index, cell) in cells.indexed) ...[
@@ -107,23 +101,25 @@ class TransactionHistoryRow extends StatelessWidget {
   const TransactionHistoryRow({
     super.key,
     required this.date,
+    this.weeklySubtitle,
     required this.typeLabel,
     required this.description,
     required this.amountText,
     required this.amountColor,
     required this.priceDetail,
     required this.showColumns,
-    required this.groupTag,
     this.showPriceDetailColumn = true,
     this.isTrade = false,
     this.onEdit,
     this.onOpenSource,
     this.onReverse,
     this.onOpenOriginal,
-    required this.onDelete,
   });
 
   final String date;
+
+  /// Weekly lists group dates outside the row. Null uses the dated layout.
+  final String? weeklySubtitle;
   final String typeLabel;
   final String description;
   final String amountText;
@@ -131,19 +127,160 @@ class TransactionHistoryRow extends StatelessWidget {
   final String? priceDetail;
   final bool showColumns;
   final bool showPriceDetailColumn;
-  final Object groupTag;
   final bool isTrade;
   final VoidCallback? onEdit;
   final VoidCallback? onOpenSource;
   final VoidCallback? onReverse;
   final VoidCallback? onOpenOriginal;
-  final Future<void> Function()? onDelete;
+
+  Widget _weeklyBadge(BuildContext context) {
+    final colors = context.colors;
+    final accent = switch (typeLabel) {
+      '매수' || '출금' => colors.negativeOn,
+      '매도' || '입금' => colors.positiveOn,
+      '배당' || '분배금' || '이자' => colors.warningOn,
+      _ => null,
+    };
+    if (accent == null) return MoneyfyBadge(label: typeLabel, maxLines: null);
+
+    final cash = typeLabel == '입금' || typeLabel == '출금';
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final tint = Color.alphaBlend(
+      accent.withValues(alpha: dark ? .18 : .10),
+      context.surfaces.surfaceBase,
+    );
+    return MoneyfyBadge(
+      label: typeLabel,
+      maxLines: null,
+      textColor: Color.lerp(accent, colors.neutralText, dark ? .4 : .2),
+      backgroundColor: cash ? colors.neutralBackground : tint,
+      borderColor: cash ? accent.withValues(alpha: dark ? .65 : .4) : tint,
+    );
+  }
+
+  Widget _weeklyContent(
+    BuildContext context, {
+    required Widget amount,
+    required bool stackAmount,
+    required double width,
+    required double amountWidth,
+  }) {
+    final spacing = context.spacing;
+    final typography = context.typography;
+    final title = Text(description, style: typography.cardTitle);
+    final badge = _weeklyBadge(context);
+    final subtitle = weeklySubtitle!.isEmpty
+        ? null
+        : Text(weeklySubtitle!, style: typography.meta);
+    final detail = priceDetail == null
+        ? null
+        : Text(priceDetail!, style: typography.meta, textAlign: TextAlign.end);
+    final gap = SizedBox(height: spacing.xs);
+    if (showColumns && !stackAmount) {
+      return Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Align(alignment: Alignment.centerLeft, child: badge),
+          ),
+          Expanded(
+            flex: 6,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                title,
+                if (subtitle != null) ...[gap, subtitle],
+              ],
+            ),
+          ),
+          Expanded(flex: 4, child: detail ?? const SizedBox.shrink()),
+          SizedBox(width: spacing.sm),
+          Expanded(flex: 5, child: amount),
+        ],
+      );
+    }
+
+    // Reserve two Korean characters so common types share a stable column.
+    final scaler = MediaQuery.textScalerOf(context);
+    final badgeWidth =
+        2 *
+        (scaler.scale(typography.caption.fontSize!) +
+            VisualSpec.pill.paddingHSm +
+            VisualSpec.pill.borderWidth);
+    final remaining = width - badgeWidth - spacing.xs;
+    final badgeAbove =
+        typeLabel.length > 2 ||
+        remaining < amountWidth ||
+        remaining < scaler.scale(typography.cardTitle.fontSize!) * 8;
+    final bodyWidth = badgeAbove ? width : remaining;
+    final fullWidthTitle =
+        stackAmount ||
+        amountWidth > (bodyWidth - spacing.xs) / 2 ||
+        TextPainter.computeWidth(
+                  text: TextSpan(
+                    text: description,
+                    style: typography.cardTitle,
+                  ),
+                  textScaler: scaler,
+                  textDirection: Directionality.of(context),
+                ).ceil() +
+                spacing.xs +
+                amountWidth >
+            bodyWidth;
+
+    Widget line(Widget leading, Widget trailing) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: leading),
+        SizedBox(width: spacing.xs),
+        trailing,
+      ],
+    );
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (badgeAbove) ...[
+          Align(alignment: Alignment.centerLeft, child: badge),
+          gap,
+        ],
+        if (fullWidthTitle) ...[
+          title,
+          gap,
+          if (stackAmount) ...[
+            if (subtitle != null) ...[subtitle, gap],
+            amount,
+          ] else
+            line(subtitle ?? const SizedBox.shrink(), amount),
+          ?detail,
+        ] else ...[
+          line(title, amount),
+          if (subtitle != null || detail != null) gap,
+          if (subtitle != null && detail != null)
+            OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              spacing: spacing.xs,
+              overflowAlignment: OverflowBarAlignment.start,
+              children: [subtitle, detail],
+            )
+          else
+            ?(subtitle ?? detail),
+        ],
+      ],
+    );
+    if (badgeAbove) return info;
+    return Row(
+      children: [
+        SizedBox(width: badgeWidth, child: badge),
+        SizedBox(width: spacing.xs),
+        Expanded(child: info),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final typography = context.typography;
-    final delete = onDelete;
     final metaStyle = typography.caption.copyWith(
       color: colors.neutralTextMuted,
     );
@@ -157,44 +294,110 @@ class TransactionHistoryRow extends StatelessWidget {
             ),
     );
     final badge = MoneyfyBadge.transactionType(typeLabel);
-    final amount = FittedBox(
-      alignment: AlignmentDirectional.centerEnd,
-      fit: BoxFit.scaleDown,
-      child: Text(
-        amountText,
-        semanticsLabel: isTrade ? '총액 $amountText' : null,
-        softWrap: false,
-        style: typography.cardTitle.copyWith(
-          color: amountColor,
-          fontWeight: AppFontWeights.semibold,
-        ),
-      ),
-    );
+    final amountStyle = typography.cardTitle.copyWith(color: amountColor);
     final detail = Text(
       priceDetail ?? '',
       style: metaStyle,
       textAlign: TextAlign.end,
     );
 
-    return Slidable(
-      groupTag: groupTag,
-      endActionPane: delete == null
-          ? null
-          : moneyfySingleSlideActionPane(
-              onPressed: delete,
-              icon: VisualSpec.icon.delete,
-              iconColor: colors.negativeOn,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final actionCount =
+            (onReverse != null ? 1 : 0) + (onOpenSource != null ? 1 : 0);
+        final width =
+            constraints.maxWidth - actionCount * kMinInteractiveDimension;
+        final double amountLimit;
+        if (weeklySubtitle != null) {
+          amountLimit = showColumns
+              ? (width - context.spacing.sm) * 5 / 18
+              : width / 2;
+        } else if (!showColumns) {
+          amountLimit = (width - context.spacing.xs) * 3 / 7;
+        } else {
+          amountLimit =
+              (width - context.spacing.sm * (showPriceDetailColumn ? 4 : 3)) *
+              _TransactionHistoryColumns.amountPercent /
+              100;
+        }
+        final amountWidth = TextPainter.computeWidth(
+          text: TextSpan(text: amountText, style: amountStyle),
+          textScaler: MediaQuery.textScalerOf(context),
+          textDirection: Directionality.of(context),
+        ).ceilToDouble();
+        final stackAmount = amountWidth > amountLimit.floor();
+        final amount = Text(
+          amountText,
+          semanticsLabel: isTrade ? '총액 $amountText' : null,
+          softWrap:
+              amountWidth >
+              (weeklySubtitle == null ? constraints.maxWidth : width),
+          textAlign: TextAlign.end,
+          style: amountStyle,
+        );
+        final actions = <Widget>[
+          if (onOpenSource != null)
+            IconButton(
+              tooltip: '출발 종목 내역 보기',
+              icon: Icon(Icons.history, size: VisualSpec.icon.sizeSmall),
+              onPressed: onOpenSource,
             ),
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(context.radius.rMd),
-              onTap: onEdit,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  vertical: context.spacing.xs - context.spacing.xs / 4,
+          if (onReverse != null)
+            IconButton(
+              tooltip: '이동 되돌리기',
+              icon: Icon(Icons.undo_rounded, size: VisualSpec.icon.sizeSmall),
+              onPressed: onReverse,
+            ),
+        ];
+        final summary = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: context.spacing.xs,
+              runSpacing: context.spacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [dateText, badge],
+            ),
+            if (description.isNotEmpty) Text(description, style: metaStyle),
+          ],
+        );
+        final value = Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [amount, if (priceDetail != null) detail],
+        );
+        final Widget content;
+        if (weeklySubtitle != null) {
+          content = Row(
+            children: [
+              Expanded(
+                child: _weeklyContent(
+                  context,
+                  amount: amount,
+                  stackAmount: stackAmount,
+                  width: width,
+                  amountWidth: amountWidth,
                 ),
+              ),
+              ...actions,
+            ],
+          );
+        } else if (stackAmount) {
+          content = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: summary),
+                  ...actions,
+                ],
+              ),
+              value,
+            ],
+          );
+        } else {
+          content = Row(
+            children: [
+              Expanded(
                 child: showColumns
                     ? _TransactionHistoryColumns(
                         showPriceDetailColumn: showPriceDetailColumn,
@@ -212,98 +415,38 @@ class TransactionHistoryRow extends StatelessWidget {
                     : Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            flex: 4,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: context.spacing.xs / 2,
-                                  runSpacing: context.spacing.xs / 2,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    FittedBox(
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                      fit: BoxFit.scaleDown,
-                                      child: dateText,
-                                    ),
-                                    badge,
-                                  ],
-                                ),
-                                if (description.isNotEmpty) ...[
-                                  SizedBox(height: context.spacing.xs / 2),
-                                  Text(description, style: metaStyle),
-                                ],
-                              ],
-                            ),
-                          ),
+                          Expanded(flex: 4, child: summary),
                           SizedBox(width: context.spacing.xs),
-                          Expanded(
-                            flex: 3,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                amount,
-                                if (priceDetail != null) ...[
-                                  SizedBox(height: context.spacing.xs / 2),
-                                  detail,
-                                ],
-                              ],
-                            ),
-                          ),
+                          Expanded(flex: 3, child: value),
                         ],
                       ),
               ),
-            ),
+              ...actions,
+            ],
+          );
+        }
+        return InkWell(
+          borderRadius: BorderRadius.circular(context.radius.rMd),
+          onTap: onEdit ?? onOpenOriginal,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
+            child: content,
           ),
-          if (onOpenSource != null)
-            IconButton(
-              tooltip: '출발 종목 내역 보기',
-              icon: Icon(Icons.history, size: VisualSpec.icon.sizeSmall),
-              onPressed: onOpenSource,
-            ),
-          if (onEdit != null || delete != null || onReverse != null || onOpenOriginal != null)
-            PopupMenuButton<_TransactionAction>(
-              tooltip: '거래 옵션',
-              icon: Icon(
-                VisualSpec.icon.more,
-                size: VisualSpec.icon.sizeSmall,
-                color: colors.neutralTextMuted,
-              ),
-              itemBuilder: (context) => [
-                if (onEdit != null)
-                  const PopupMenuItem(
-                    value: _TransactionAction.edit,
-                    child: Text('수정'),
-                  ),
-                if (delete != null)
-                  const PopupMenuItem(
-                    value: _TransactionAction.delete,
-                    child: Text('삭제'),
-                  ),
-                if (onReverse != null)
-                  const PopupMenuItem(value: _TransactionAction.reverse, child: Text('이동 되돌리기')),
-                if (onOpenOriginal != null)
-                  const PopupMenuItem(value: _TransactionAction.original, child: Text('원래 이동 기록 보기')),
-              ],
-              onSelected: (action) async {
-                switch (action) {
-                  case _TransactionAction.edit:
-                    onEdit?.call();
-                  case _TransactionAction.delete:
-                    await delete?.call();
-                case _TransactionAction.reverse:
-                  onReverse?.call();
-                case _TransactionAction.original:
-                  onOpenOriginal?.call();
-                }
-              },
-            ),
-        ],
-      ),
+        );
+      },
     );
   }
+}
+
+Color transactionHistoryAmountColor(
+  BuildContext context,
+  TransactionItem transaction,
+) {
+  return switch (TransactionFlowCategory.normalize(transaction.flowCategory)) {
+    TransactionFlowCategory.externalDeposit => context.colors.positiveOn,
+    TransactionFlowCategory.externalWithdrawal => context.colors.negativeOn,
+    _ => context.colors.neutralText,
+  };
 }
 
 bool isTransactionHistoryTrade(TransactionItem transaction) =>

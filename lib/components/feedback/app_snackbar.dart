@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:moneyfy/design_system/context_extensions.dart';
+import 'package:moneyfy/ui_scaffold/app_insets.dart';
 
 enum AppSnackBarType { success, error, info }
 
@@ -68,7 +69,7 @@ class AppSnackBar {
   }) {
     final colorScheme = Theme.of(context).colorScheme;
     final bottomInset = hasFloatingNavInset
-        ? context.spacing.pageBottomInset - context.spacing.sm
+        ? AppInsets.bottomContentInset(context)
         : context.spacing.lg + MediaQuery.paddingOf(context).bottom;
 
     final backgroundColor = switch (type) {

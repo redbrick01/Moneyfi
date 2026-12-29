@@ -228,7 +228,7 @@ class HoldingItem {
     this.assetType,
     this.isHidden = false,
     this.currencyCode = 'KRW',
-    this.exchangeRate = 1,
+    this.exchangeRate,
     this.marketUpdatedAt,
     this.exchangeCode = '',
     required this.name,
@@ -248,7 +248,7 @@ class HoldingItem {
   final String? assetType;
   final bool isHidden;
   final String currencyCode;
-  final double exchangeRate;
+  final double? exchangeRate;
   final String? marketUpdatedAt;
   final String exchangeCode;
   final String name;
@@ -291,7 +291,12 @@ class HoldingItem {
     );
   }
 
-  double get currencyMultiplier => currencyCode == 'USD' ? exchangeRate : 1;
+  bool get needsExchangeRate =>
+      currencyCode.toUpperCase() == 'USD' &&
+      quantity != 0 &&
+      !isUsableUsdKrwRate(exchangeRate);
+
+  double get sourceAmount => quantity * currentPrice;
 
   double? get averagePriceInTradingCurrency {
     if (!quantity.isFinite || quantity <= 0) return null;
@@ -302,23 +307,27 @@ class HoldingItem {
   }
 
   // USD holdings store averagePrice in KRW, while currentPrice is fetched in USD.
-  double get purchaseAmount => quantity * averagePrice;
+  double get purchaseAmount => isCashLike && needsExchangeRate
+      ? throw const MissingExchangeRate()
+      : quantity * averagePrice;
 
-  bool matchesMergeInstrument(HoldingItem other) {
+  (bool, String, String, String)? get instrumentKey {
     final ticker = symbol.trim().toUpperCase();
     final currency = currencyCode.trim().toUpperCase();
     final exchange = exchangeCode.trim().toUpperCase();
-    return !isCashLike &&
-        !other.isCashLike &&
-        ticker.isNotEmpty &&
-        (assetType == '코인') == (other.assetType == '코인') &&
-        ticker == other.symbol.trim().toUpperCase() &&
-        currency == other.currencyCode.trim().toUpperCase() &&
-        (currency != 'USD' || exchange.isNotEmpty) &&
-        exchange == other.exchangeCode.trim().toUpperCase();
+    if (isCashLike || ticker.isEmpty || (currency == 'USD' && exchange.isEmpty)) {
+      return null;
+    }
+    return (assetType == '코인', ticker, currency, exchange);
   }
 
-  double get valuationAmount => quantity * currentPrice * currencyMultiplier;
+  bool matchesMergeInstrument(HoldingItem other) {
+    final key = instrumentKey;
+    return key != null && key == other.instrumentKey;
+  }
+
+  double get valuationAmount =>
+      amountInKrw(sourceAmount, currencyCode, exchangeRate);
 
   double get profitAmount => valuationAmount - purchaseAmount;
 
@@ -332,11 +341,16 @@ class HoldingItem {
   String get subtitle =>
       symbol.isEmpty ? quantityText : '$symbol • $quantityText';
 
-  String get value =>
-      MoneyfyDisplayCurrencySettings.formatAmountFromKrw(valuationAmount);
+  String get value => needsExchangeRate
+      ? MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+          sourceAmount,
+          sourceCurrency: currencyCode,
+        )
+      : MoneyfyDisplayCurrencySettings.formatAmountFromKrw(valuationAmount);
 
-  String get change =>
-      '${profitRate >= 0 ? '+' : ''}${profitRate.toStringAsFixed(1)}%';
+  String get change => needsExchangeRate
+      ? '-'
+      : '${profitRate >= 0 ? '+' : ''}${profitRate.toStringAsFixed(1)}%';
 
   String get primaryMetricLabel => '시세';
 
@@ -435,6 +449,8 @@ class AssetItem {
         )
         .toList(growable: false);
   }
+
+  bool get needsExchangeRate => visibleHoldings.any((h) => h.needsExchangeRate);
 
   double get totalValuationAmount {
     if (holdings.isNotEmpty) {

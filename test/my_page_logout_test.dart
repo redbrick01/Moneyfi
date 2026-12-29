@@ -8,7 +8,6 @@ import 'package:http/testing.dart';
 import 'package:moneyfy/components/buttons/app_buttons.dart';
 import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/design_system/app_theme.dart';
-import 'package:moneyfy/features/account/screens/my_page.dart';
 import 'package:moneyfy/features/auth/screens/login_page.dart';
 import 'package:moneyfy/features/auth/services/app_data_lifecycle_service.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
@@ -81,12 +80,25 @@ void main() {
     );
 
     final logout = find.text('로그아웃');
-    final myScroll = find.descendant(
-      of: find.byType(MyPage),
-      matching: find.byType(Scrollable),
-    );
-    final scroll = tester.state<ScrollableState>(myScroll).position;
-    scroll.jumpTo(scroll.maxScrollExtent);
+    final closedAssets = find.text('사용 종료한 자산군');
+    expect(logout, findsNothing);
+    expect(closedAssets, findsNothing);
+    final profile = find.text('test@example.com');
+    await tester.ensureVisible(profile);
+    await tester.pump();
+    await tester.tap(profile);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('마이페이지'), findsOneWidget);
+    await tester.ensureVisible(closedAssets);
+    await tester.pump();
+    await tester.tap(closedAssets);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.widgetWithText(AppBar, '사용 종료한 자산군'), findsOneWidget);
+    await tester.tap(find.byType(BackButton).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(logout);
     await tester.pump();
     await tester.tap(logout);
     await tester.pump();

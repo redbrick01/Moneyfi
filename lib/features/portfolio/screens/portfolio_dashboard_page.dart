@@ -1,3 +1,5 @@
+import '../services/diagnosis_input.dart';
+import '../services/portfolio_allocation.dart';
 import 'package:moneyfy/utils/monthly_pivot.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
@@ -6,7 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
-import 'package:moneyfy/components/chips/delta_chip.dart';
+import '../widgets/portfolio_comparison_panel.dart';
 import 'package:moneyfy/components/chips/moneyfy_pill.dart';
 import 'package:moneyfy/components/cards/investment_review_home_card.dart';
 import 'package:moneyfy/components/feedback/app_snackbar.dart';
@@ -18,7 +20,6 @@ import 'package:moneyfy/components/panels/app_inner_panel.dart';
 import 'package:moneyfy/components/rows/asset_row.dart';
 import 'package:moneyfy/components/section_card.dart';
 import 'package:moneyfy/components/separators/app_divider.dart';
-import 'package:moneyfy/components/states/inline_error.dart';
 import 'package:moneyfy/components/states/retry_row.dart';
 import 'package:moneyfy/components/states/skeletons.dart';
 import 'package:moneyfy/design_system/spec.dart';
@@ -27,7 +28,6 @@ import 'package:moneyfy/db/app_database.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/navigation/moneyfy_navigation.dart';
 import 'package:moneyfy/navigation/moneyfy_routes.dart';
-import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/features/analysis/services/investment_review/daily_investment_review_models.dart';
 import 'package:moneyfy/features/analysis/services/investment_review/daily_investment_review_repository.dart';
 import 'package:moneyfy/features/analysis/services/investment_review/investment_review_models.dart';
@@ -84,19 +84,21 @@ Future<_DashboardSharedData> _loadDashboardSharedData() async {
 }
 
 Future<_DashboardSharedData> _fetchDashboardSharedData() async {
-  final assetsFuture = AppDatabase.instance.fetchAssets();
-  final diagnosisFuture = PortfolioDiagnosisService.instance
-      .fetchCachedDiagnosis();
-  final assets = await assetsFuture;
-  final diagnosis = await diagnosisFuture;
-  return _DashboardSharedData(assets: assets, diagnosis: diagnosis?.diagnosis);
+  final assets = await AppDatabase.instance.fetchAssets();
+  final input = buildDiagnosisInput(PortfolioAllocation(assets, const {}));
+  final diagnosis = input == null
+      ? null
+      : await PortfolioDiagnosisService.instance.fetchCachedDiagnosis(
+          portfolioInput: input,
+        );
+  return _DashboardSharedData(assets: assets, diagnosis: diagnosis);
 }
 
 class _DashboardSharedData {
   const _DashboardSharedData({required this.assets, required this.diagnosis});
 
   final List<AssetItem> assets;
-  final PortfolioDiagnosisResult? diagnosis;
+  final PortfolioDiagnosisCacheEntry? diagnosis;
 }
 
 class _TodayInvestmentReviewHomeData {
@@ -146,6 +148,23 @@ class _PortfolioDashboardPageState extends State<PortfolioDashboardPage> {
   bool _isEditMode = false;
   bool _isRefreshing = false;
   bool _hasVisibleAssets = true;
+
+  late final StreamSubscription<void> _rateSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _invalidateDashboardSharedDataCache();
+    _rateSubscription = AppDatabase.instance.exchangeRateChanges.listen(
+      (_) => _markChanged(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _rateSubscription.cancel();
+    super.dispose();
+  }
 
   void _markChanged() {
     if (!mounted) return;
@@ -291,7 +310,7 @@ class _PortfolioDashboardPageState extends State<PortfolioDashboardPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _SummaryCard(refreshTick: _refreshTick, isRefreshing: _isRefreshing),
-          SizedBox(height: context.spacing.xl),
+          SizedBox(height: context.spacing.sectionGap),
           _AssetSectionBasePlate(
             sortOption: _assetSortOption,
             onSortChanged: (value) => setState(() => _assetSortOption = value),
@@ -313,7 +332,7 @@ class _PortfolioDashboardPageState extends State<PortfolioDashboardPage> {
               },
             ),
           ),
-          SizedBox(height: context.spacing.xl),
+          SizedBox(height: context.spacing.sectionGap),
           if (widget.showInvestmentReview)
             FutureBuilder<_TodayInvestmentReviewHomeData>(
               future: _todayReviewFuture ??= _loadTodayReview(),
@@ -333,18 +352,16 @@ class _PortfolioDashboardPageState extends State<PortfolioDashboardPage> {
                       reviewStatus: data.reviewStatus,
                       onOpen: _openInvestmentReview,
                     ),
-                    SizedBox(height: context.spacing.xl),
+                    SizedBox(height: context.spacing.sectionGap),
                   ],
                 );
               },
             ),
-          _AnalysisSectionBasePlate(
-            refreshTick: _refreshTick,
-            child: _InsightCard(
+          if (_hasVisibleAssets)
+            _InsightCard(
               refreshTick: _refreshTick,
               onOpenPortfolioDiagnosis: widget.onOpenPortfolioDiagnosis,
             ),
-          ),
         ],
       ),
     );
@@ -399,7 +416,7 @@ class _AssetSectionBasePlate extends StatelessWidget {
                 enabled: false,
                 padding: EdgeInsets.symmetric(
                   horizontal: context.spacing.xs,
-                  vertical: context.spacing.xs / 2,
+                  vertical: context.spacing.xs,
                 ),
                 child: _AssetSortMenuCard(selected: sortOption),
               ),
@@ -474,7 +491,7 @@ class _AssetSortMenuRow extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: context.spacing.sm,
-          vertical: context.spacing.sm - 2,
+          vertical: context.spacing.xs,
         ),
         child: Row(
           children: [
@@ -490,7 +507,7 @@ class _AssetSortMenuRow extends StatelessWidget {
                 ),
               ),
             ),
-            SizedBox(width: context.spacing.xs + 2),
+            SizedBox(width: context.spacing.xs),
             Expanded(
               child: Text(
                 option.label,
@@ -522,16 +539,14 @@ class _AnalysisSectionBasePlate extends StatelessWidget {
       title: '포트폴리오 진단',
       useSectionTitle: false,
       headerTrailing: FutureBuilder<PortfolioDiagnosisCacheEntry?>(
-        key: ValueKey('analysis-risk-$refreshTick'),
-        future: PortfolioDiagnosisService.instance.fetchCachedDiagnosis(),
+        key: ValueKey('analysis-cache-$refreshTick'),
+        future: _loadDashboardSharedData().then((data) => data.diagnosis),
         builder: (context, snapshot) {
           final cached = snapshot.data;
           if (cached == null) {
             return const SizedBox.shrink();
           }
-          return _DashboardDiagnosisBadge(
-            riskLevel: cached.diagnosis.riskLevel,
-          );
+          return _DashboardDiagnosisBadge(generatedAt: cached.cachedAt);
         },
       ),
       child: child,
@@ -594,7 +609,6 @@ class _SummaryCard extends StatefulWidget {
 }
 
 class _SummaryCardState extends State<_SummaryCard> {
-  bool _isSummaryDetailExpanded = false;
   late Future<_SummaryCardData> _summaryFuture;
 
   @override
@@ -617,374 +631,129 @@ class _SummaryCardState extends State<_SummaryCard> {
       key: ValueKey('summary-${widget.refreshTick}'),
       future: _summaryFuture,
       builder: (context, snapshot) {
-        final data = snapshot.data ?? const _SummaryCardData.empty();
-        final totalValue = data.totalValue;
-        final valuationProfit = data.valuationProfit;
-        final valuationProfitRate = data.valuationProfitRate;
-        final monthlyProfit = data.monthlyProfit;
-        final monthlyProfitRate = data.monthlyProfitRate;
-        final dailyProfit = data.dailyProfit;
-        final dailyProfitRate = data.dailyProfitRate;
-        final hasDailyComparison = data.hasDailyComparison;
-        final usdKrwRate = data.usdKrwRate;
-        final latestUpdatedAt = data.latestUpdatedAt;
-
-        final valuationDisplayValue = _formatSignedCurrency(valuationProfit);
-        final monthlyDisplayValue = _formatSignedCurrency(monthlyProfit);
-        final dailyDisplayValue = hasDailyComparison
-            ? _formatSignedCurrency(dailyProfit)
-            : '-';
-
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final heroWidth = constraints.maxWidth;
-            final outerPadding = context.cardPadding();
-
-            return Align(
-              alignment: Alignment.center,
-              child: SizedBox(
-                width: heroWidth,
-                child: MoneyfySurfaceCard(
-                  padding: EdgeInsets.all(outerPadding),
-                  child: snapshot.connectionState == ConnectionState.waiting
-                      ? Padding(
-                          padding: EdgeInsets.symmetric(
-                            vertical: context.spacing.xl,
-                          ),
-                          child: const SkeletonPresetCard(
-                            preset: SkeletonCardPreset.homeSummary,
-                          ),
-                        )
-                      : snapshot.hasError
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const InlineError(
-                              message: '네트워크 문제로 요약 정보를 불러오지 못했어요.',
-                              detail: '다시 시도해 주세요.',
-                            ),
-                            SizedBox(height: context.spacing.sm),
-                            RetryRow(
-                              message: '요약을 다시 불러오려면 재시도를 눌러주세요.',
-                              onRetry: () {
-                                setState(() {
-                                  _summaryFuture = _loadSummaryCardData();
-                                });
-                              },
-                            ),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '총 자산',
-                                    style: context.typography.body.copyWith(
-                                      fontSize: context.fontSizes.s18,
-                                      fontWeight: AppFontWeights.semibold,
-                                    ),
-                                  ),
-                                ),
-                                MoneyfyBadge(
-                                  label: usdKrwRate == null
-                                      ? 'USD/KRW -'
-                                      : 'USD/KRW ${app_number.formatCurrency(usdKrwRate, fractionDigits: 2)}',
-                                  size: MoneyfyPillSize.md,
-                                  backgroundColor: context.surfaces.surfaceBase,
-                                  textColor: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                              ],
-                            ),
-                            SizedBox(height: context.spacing.lg),
-                            SizedBox(
-                              height: 40,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  _formatCurrency(totalValue),
-                                  textAlign: TextAlign.right,
-                                  style: context.typography.heroNumber.copyWith(
-                                    fontSize: context.fontSizes.s32,
-                                    fontWeight: AppFontWeights.semibold,
-                                    height: 1,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurface,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            SizedBox(height: context.spacing.md),
-                            LayoutBuilder(
-                              builder: (context, innerConstraints) {
-                                final innerCardWidth =
-                                    innerConstraints.maxWidth;
-                                return Align(
-                                  alignment: Alignment.center,
-                                  child: SizedBox(
-                                    width: innerCardWidth,
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onVerticalDragStart: (_) {},
-                                      onVerticalDragEnd: (details) {
-                                        final velocity =
-                                            details.primaryVelocity ?? 0;
-                                        if (velocity > 120 &&
-                                            !_isSummaryDetailExpanded) {
-                                          setState(() {
-                                            _isSummaryDetailExpanded = true;
-                                          });
-                                        } else if (velocity < -120 &&
-                                            _isSummaryDetailExpanded) {
-                                          setState(() {
-                                            _isSummaryDetailExpanded = false;
-                                          });
-                                        }
-                                      },
-                                      child: AnimatedSize(
-                                        duration: context.motion.fast,
-                                        curve: Curves.easeOutCubic,
-                                        alignment: Alignment.topCenter,
-                                        child: AppInnerPanel(
-                                          padding:
-                                              EdgeInsets.all(
-                                                context.cardPadding(),
-                                              ).copyWith(
-                                                bottom: context.spacing.xs / 2,
-                                              ),
-                                          child: Column(
-                                            children: [
-                                              _SummaryValueRow(
-                                                label: '평가 손익',
-                                                valueText:
-                                                    valuationDisplayValue,
-                                                valueColor: _signedDisplayColor(
-                                                  context,
-                                                  valuationDisplayValue,
-                                                  defaultColor: context
-                                                      .colors
-                                                      .neutralTextMuted,
-                                                ),
-                                                chip: DeltaChip(
-                                                  value: valuationProfit,
-                                                  percent: valuationProfitRate,
-                                                  mode: DeltaChipMode.percent,
-                                                  vivid: true,
-                                                ),
-                                              ),
-                                              AnimatedSwitcher(
-                                                duration: context.motion.fast,
-                                                switchInCurve:
-                                                    Curves.easeOutCubic,
-                                                switchOutCurve:
-                                                    Curves.easeInCubic,
-                                                transitionBuilder:
-                                                    (child, animation) {
-                                                      return FadeTransition(
-                                                        opacity: animation,
-                                                        child: SizeTransition(
-                                                          sizeFactor: animation,
-                                                          alignment:
-                                                              AlignmentDirectional
-                                                                  .topStart,
-                                                          child: child,
-                                                        ),
-                                                      );
-                                                    },
-                                                child: _isSummaryDetailExpanded
-                                                    ? Column(
-                                                        key: const ValueKey(
-                                                          'summary-expanded',
-                                                        ),
-                                                        children: [
-                                                          SizedBox(
-                                                            height: context
-                                                                .spacing
-                                                                .md,
-                                                          ),
-                                                          _SummaryValueRow(
-                                                            label: '전월 대비 증감',
-                                                            valueText:
-                                                                monthlyDisplayValue,
-                                                            valueColor: _signedDisplayColor(
-                                                              context,
-                                                              monthlyDisplayValue,
-                                                              defaultColor: context
-                                                                  .colors
-                                                                  .neutralTextMuted,
-                                                            ),
-                                                            chip: DeltaChip(
-                                                              value:
-                                                                  monthlyProfit,
-                                                              percent:
-                                                                  monthlyProfitRate,
-                                                              mode:
-                                                                  DeltaChipMode
-                                                                      .percent,
-                                                              vivid: true,
-                                                            ),
-                                                          ),
-                                                          SizedBox(
-                                                            height: context
-                                                                .spacing
-                                                                .md,
-                                                          ),
-                                                          _SummaryValueRow(
-                                                            label: '전일 대비 증감',
-                                                            valueText:
-                                                                dailyDisplayValue,
-                                                            valueColor: _signedDisplayColor(
-                                                              context,
-                                                              dailyDisplayValue,
-                                                              defaultColor: context
-                                                                  .colors
-                                                                  .neutralTextMuted,
-                                                            ),
-                                                            chip:
-                                                                hasDailyComparison
-                                                                ? DeltaChip(
-                                                                    value:
-                                                                        dailyProfit,
-                                                                    percent:
-                                                                        dailyProfitRate,
-                                                                    mode: DeltaChipMode
-                                                                        .percent,
-                                                                    vivid: true,
-                                                                  )
-                                                                : const _SummaryDashChip(),
-                                                          ),
-                                                        ],
-                                                      )
-                                                    : const SizedBox(
-                                                        key: ValueKey(
-                                                          'summary-collapsed',
-                                                        ),
-                                                      ),
-                                              ),
-                                              SizedBox(
-                                                height: context.spacing.sm,
-                                              ),
-                                              const AppDivider(inset: 0),
-                                              Row(
-                                                children: [
-                                                  const Spacer(),
-                                                  AppExpandIconButton(
-                                                    label: '총 자산 상세',
-                                                    expanded:
-                                                        _isSummaryDetailExpanded,
-                                                    onPressed: () {
-                                                      setState(() {
-                                                        _isSummaryDetailExpanded =
-                                                            !_isSummaryDetailExpanded;
-                                                      });
-                                                    },
-                                                  ),
-                                                  Expanded(
-                                                    child: Text(
-                                                      latestUpdatedAt == null
-                                                          ? (widget.isRefreshing
-                                                                ? '업데이트 중…'
-                                                                : '-')
-                                                          : widget.isRefreshing
-                                                          ? '${_formatTimestamp(latestUpdatedAt)} · 업데이트 중…'
-                                                          : _formatTimestamp(
-                                                              latestUpdatedAt,
-                                                            ),
-                                                      textAlign: TextAlign.end,
-                                                      style: context
-                                                          .typography
-                                                          .caption
-                                                          .copyWith(
-                                                            fontSize: context
-                                                                .fontSizes
-                                                                .s12,
-                                                            color: Theme.of(context)
-                                                                .colorScheme
-                                                                .onSurfaceVariant,
-                                                          ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return MoneyfySurfaceCard(
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: context.spacing.sectionGap,
+              ),
+              child: const SkeletonPresetCard(
+                preset: SkeletonCardPreset.homeSummary,
+              ),
+            ),
+          );
+        }
+        if (snapshot.hasError) {
+          return MoneyfySurfaceCard(
+            child: RetryRow(
+              message: '자산 조회 실패',
+              onRetry: () =>
+                  setState(() => _summaryFuture = _loadSummaryCardData()),
+            ),
+          );
+        }
+        final data = snapshot.requireData;
+        if (data.pendingUsd != null) {
+          return MoneyfySurfaceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('총 자산', style: context.typography.sectionTitle),
+                SizedBox(height: context.spacing.sm),
+                Text(data.pendingUsd!, style: context.typography.pageTitle),
+                Text('환율 미확인 · 달러 자산 ${data.pendingCount}건'),
+              ],
+            ),
+          );
+        }
+        final rate = data.usdKrwRate;
+        return MoneyfySurfaceCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '총 자산',
+                    style: context.typography.body.copyWith(
+                      fontSize: context.fontSizes.s18,
+                      fontWeight: AppFontWeights.semibold,
+                    ),
+                  ),
+                  SizedBox(width: context.spacing.xs),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: MoneyfyBadge(
+                        label: rate == null
+                            ? 'USD/KRW -'
+                            : 'USD/KRW ${app_number.formatCurrency(rate, fractionDigits: 2)}',
+                        size: MoneyfyPillSize.md,
+                        backgroundColor: context.surfaces.surfaceBase,
+                        textColor: Theme.of(
+                          context,
+                        ).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: context.spacing.sm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    _formatCurrency(data.totalValue),
+                    textAlign: TextAlign.right,
+                    style: context.typography.heroNumber.copyWith(
+                      fontSize: context.fontSizes.s32,
+                      fontWeight: AppFontWeights.semibold,
+                      height: 1,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
                 ),
               ),
-            );
-          },
+              SizedBox(height: context.spacing.xs),
+              _buildDetails(context, data),
+            ],
+          ),
         );
       },
     );
   }
-}
 
-class _SummaryValueRow extends StatelessWidget {
-  const _SummaryValueRow({
-    required this.label,
-    required this.valueText,
-    required this.valueColor,
-    required this.chip,
-  });
-
-  final String label;
-  final String valueText;
-  final Color valueColor;
-  final Widget chip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: context.typography.caption.copyWith(
-              fontSize: context.fontSizes.s16,
-              fontWeight: AppFontWeights.semibold,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Text(
-          valueText,
-          style: context.typography.caption.copyWith(
-            fontSize: context.fontSizes.s16,
-            fontWeight: AppFontWeights.semibold,
-            color: valueColor,
-          ),
-        ),
-        SizedBox(width: context.spacing.xs),
-        chip,
+  Widget _buildDetails(BuildContext context, _SummaryCardData data) {
+    return PortfolioComparisonPanel(
+      label: '총 자산 상세',
+      infoTitle: '자산 증감 기준',
+      info: [
+        if (data.previousDayValue case final balance?)
+          '일간 기준일 잔액 ${_formatCurrency(balance)}',
+        '자산 증감에는 입출금이 포함돼요.',
       ],
-    );
-  }
-}
-
-class _SummaryDashChip extends StatelessWidget {
-  const _SummaryDashChip();
-
-  @override
-  Widget build(BuildContext context) {
-    return MoneyfyBadge(
-      label: '-',
-      size: MoneyfyPillSize.sm,
-      variant: MoneyfyPillVariant.outline,
-      backgroundColor: context.surfaces.surfaceBase,
-      textColor: context.colors.neutralTextMuted,
+      updatedAt: data.latestUpdatedAt,
+      refreshing: widget.isRefreshing,
+      valuation: (
+        currency: 'KRW',
+        amount: data.valuationProfit,
+        percent: data.valuationProfitRate,
+      ),
+      monthlyDate: data.monthlyComparisonDate,
+      monthly: (
+        currency: 'KRW',
+        amount: data.monthlyProfit,
+        percent: data.monthlyProfitRate,
+      ),
+      dailyDate: data.dailyComparisonDate,
+      daily: (
+        currency: 'KRW',
+        amount: data.dailyProfit,
+        percent: data.dailyProfitRate,
+      ),
     );
   }
 }
@@ -994,6 +763,19 @@ Future<_SummaryCardData> _loadSummaryCardData() async {
   final items = sharedData.assets
       .where((asset) => !asset.isHidden)
       .toList(growable: false);
+  final pending = items
+      .expand((asset) => asset.visibleHoldings)
+      .where((holding) => holding.needsExchangeRate)
+      .toList();
+  if (pending.isNotEmpty) {
+    return _SummaryCardData.empty(
+      pendingCount: pending.length,
+      pendingUsd: MoneyfyDisplayCurrencySettings.formatAmountFromSource(
+        pending.fold<double>(0, (sum, h) => sum + h.sourceAmount),
+        sourceCurrency: 'USD',
+      ),
+    );
+  }
   final visibleAssetIds = items
       .map((asset) => asset.id)
       .whereType<int>()
@@ -1003,7 +785,7 @@ Future<_SummaryCardData> _loadSummaryCardData() async {
       .map(_normalizeVisibleSnapshotAssetTitle)
       .where((value) => value.isNotEmpty)
       .toSet();
-  final usdKrwRate = await AppDatabase.instance.fetchLatestExchangeRate();
+  final usdKrwRate = await AppDatabase.instance.fetchValuationRate();
   final totalValue = items.fold<double>(
     0,
     (sum, asset) => sum + asset.totalValuationAmount,
@@ -1041,13 +823,15 @@ Future<_SummaryCardData> _loadSummaryCardData() async {
       final previousSnapshot = await AppDatabase.instance
           .fetchPreviousPortfolioSnapshot(latestSnapshotDate);
       if (previousSnapshot != null) {
-        resolvedMonthlyComparisonDate = previousSnapshot.snapshotDate;
         final previousDisplayItems =
             await _fetchVisibleSnapshotSummaryItemsByDates(
               [previousSnapshot.snapshotDate],
               visibleAssetIds: visibleAssetIds,
               visibleAssetTitles: visibleAssetTitles,
             );
+        if (previousDisplayItems.isNotEmpty) {
+          resolvedMonthlyComparisonDate = previousSnapshot.snapshotDate;
+        }
         previousSnapshotValue = previousDisplayItems.fold<double>(
           0,
           (sum, item) => sum + item.totalValuationAmount,
@@ -1076,19 +860,19 @@ Future<_SummaryCardData> _loadSummaryCardData() async {
     totalValue: totalValue,
     valuationProfit: totalValue - totalPurchase,
     valuationProfitRate: totalPurchase == 0
-        ? 0
+        ? null
         : ((totalValue - totalPurchase) / totalPurchase) * 100,
     monthlyProfit: totalValue - previousSnapshotValue,
     monthlyProfitRate: previousSnapshotValue == 0
-        ? 0
+        ? null
         : ((totalValue - previousSnapshotValue) / previousSnapshotValue) * 100,
     monthlyComparisonDate: resolvedMonthlyComparisonDate,
     dailyProfit: totalValue - previousDaySnapshotValue,
     dailyProfitRate: previousDaySnapshotValue == 0
-        ? 0
+        ? null
         : ((totalValue - previousDaySnapshotValue) / previousDaySnapshotValue) *
               100,
-    hasDailyComparison: previousDayComparison.previousValue != null,
+    previousDayValue: previousDayComparison.previousValue,
     dailyComparisonDate: previousDayComparison.snapshotDate,
     usdKrwRate: usdKrwRate,
     latestUpdatedAt: latestUpdatedAt,
@@ -1201,13 +985,17 @@ class _SummaryCardData {
     required this.monthlyComparisonDate,
     required this.dailyProfit,
     required this.dailyProfitRate,
-    required this.hasDailyComparison,
+    required this.previousDayValue,
     required this.dailyComparisonDate,
     required this.usdKrwRate,
     required this.latestUpdatedAt,
-  });
+  }) : pendingCount = 0,
+       pendingUsd = null;
 
-  const _SummaryCardData.empty()
+  final int pendingCount;
+  final String? pendingUsd;
+
+  const _SummaryCardData.empty({this.pendingCount = 0, this.pendingUsd})
     : totalValue = 0,
       valuationProfit = 0,
       valuationProfitRate = 0,
@@ -1216,20 +1004,20 @@ class _SummaryCardData {
       monthlyComparisonDate = null,
       dailyProfit = 0,
       dailyProfitRate = 0,
-      hasDailyComparison = false,
+      previousDayValue = null,
       dailyComparisonDate = null,
       usdKrwRate = null,
       latestUpdatedAt = null;
 
   final double totalValue;
   final double valuationProfit;
-  final double valuationProfitRate;
+  final double? valuationProfitRate;
   final double monthlyProfit;
-  final double monthlyProfitRate;
+  final double? monthlyProfitRate;
   final String? monthlyComparisonDate;
   final double dailyProfit;
-  final double dailyProfitRate;
-  final bool hasDailyComparison;
+  final double? dailyProfitRate;
+  final double? previousDayValue;
   final String? dailyComparisonDate;
   final double? usdKrwRate;
   final DateTime? latestUpdatedAt;
@@ -1239,14 +1027,17 @@ String _formatTimestamp(DateTime dateTime) {
   final local = dateTime.toLocal();
   final month = local.month.toString().padLeft(2, '0');
   final day = local.day.toString().padLeft(2, '0');
+  return '$month/$day ${_clockLabel(local)}';
+}
+
+String _clockLabel(DateTime local) {
   final hour = local.hour.toString().padLeft(2, '0');
   final minute = local.minute.toString().padLeft(2, '0');
-  return '$month/$day $hour:$minute';
+  return '$hour:$minute';
 }
 
 class _AssetListCard extends StatefulWidget {
   static const double _kAssetRowHeight = 72;
-  static const double _kAssetDividerHeight = 1;
   static const double _kAssetIconBoxSize = 34;
   static const double _kAssetIconSize = 20;
   static const double _kAssetLeadingSlotWidth = 46;
@@ -1484,89 +1275,19 @@ class _AssetListCardState extends State<_AssetListCard> {
         padding: EdgeInsets.zero,
         child: Padding(
           padding: EdgeInsets.all(context.spacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const InlineError(
-                message: '자산 목록을 불러오지 못했어요.',
-                detail: '네트워크 상태를 확인한 뒤 다시 시도해 주세요.',
-              ),
-              SizedBox(height: context.spacing.sm),
-              RetryRow(
-                message: '목록을 다시 조회하려면 재시도를 눌러주세요.',
-                onRetry: () => _loadItems(showLoading: true),
-              ),
-            ],
+          child: RetryRow(
+            message: '자산 목록 조회 실패',
+            onRetry: () => _loadItems(showLoading: true),
           ),
         ),
       );
     }
 
     if (sortedItems.isEmpty) {
-      final isLoggedIn = AuthService.currentUser != null;
-      if (!isLoggedIn) {
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final cardWidth = context.cardWidths.apply(
-              constraints.maxWidth,
-              level: 1,
-            );
-            return Align(
-              alignment: Alignment.center,
-              child: SizedBox(
-                width: cardWidth,
-                child: AppInnerPanel(
-                  padding: EdgeInsets.zero,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 188),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          AppIcon(
-                            AppIconName.insights,
-                            size: VisualSpec.icon.iconSizeLarge,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant
-                                .withValues(alpha: 0.66),
-                          ),
-                          SizedBox(height: context.spacing.sm),
-                          Text(
-                            '자산이 아직 없어요',
-                            textAlign: TextAlign.center,
-                            style: context.typography.cardTitle.copyWith(
-                              fontWeight: AppFontWeights.semibold,
-                            ),
-                          ),
-                          SizedBox(height: context.spacing.xs),
-                          Text(
-                            '첫 자산군을 만들고 보유 종목이나 현금 계좌를 추가해 보세요.',
-                            textAlign: TextAlign.center,
-                            style: context.typography.meta,
-                          ),
-                          SizedBox(height: context.spacing.md),
-                          AppPrimaryButton(
-                            label: '자산 추가',
-                            onPressed: () => widget.onCreateAsset(),
-                            expand: true,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      }
       return AppInnerPanel(
         padding: EdgeInsets.zero,
         child: _DashboardEmptyContent(
           title: '자산이 아직 없어요',
-          description: '첫 자산군을 만들고 보유 종목이나 현금 계좌를 추가해 보세요.',
           icon: AppIconName.insights,
           actionLabel: '자산 추가',
           onAction: () => widget.onCreateAsset(),
@@ -1581,54 +1302,20 @@ class _AssetListCardState extends State<_AssetListCard> {
       return frontCard;
     }
 
-    final frontHeight = _assetCardHeight(
-      rowCount: visibleItems.length,
-      includeLeadingEmptySlot: false,
+    // Rows can grow with the system text size, including hidden assets.
+    return Column(
+      children: [
+        frontCard,
+        SizedBox(height: context.spacing.sm),
+        _buildAssetCard(context, hiddenItems),
+      ],
     );
-    final hiddenHeight = _assetCardHeight(
-      rowCount: hiddenItems.length,
-      includeLeadingEmptySlot: true,
-    );
-    final overlapHeight = _AssetListCard._kAssetRowHeight;
-    final hiddenTop = frontHeight - overlapHeight;
-    final totalHeight = frontHeight + hiddenHeight - overlapHeight;
-
-    return SizedBox(
-      height: totalHeight,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: 0,
-            right: 0,
-            top: hiddenTop,
-            child: _buildAssetCard(
-              context,
-              hiddenItems,
-              leadingEmptySlot: true,
-            ),
-          ),
-          Positioned(left: 0, right: 0, top: 0, child: frontCard),
-        ],
-      ),
-    );
-  }
-
-  double _assetCardHeight({
-    required int rowCount,
-    required bool includeLeadingEmptySlot,
-  }) {
-    final totalRows = rowCount + (includeLeadingEmptySlot ? 1 : 0);
-    if (totalRows <= 0) return 0;
-    return (totalRows * _AssetListCard._kAssetRowHeight) +
-        ((totalRows - 1) * _AssetListCard._kAssetDividerHeight);
   }
 
   Widget _buildAssetCard(
     BuildContext context,
     List<AssetItem> items, {
     bool reorderable = false,
-    bool leadingEmptySlot = false,
   }) {
     return AppInnerPanel(
       padding: EdgeInsets.zero,
@@ -1649,12 +1336,9 @@ class _AssetListCardState extends State<_AssetListCard> {
             : ListView.separated(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                itemCount: items.length + (leadingEmptySlot ? 1 : 0),
+                itemCount: items.length,
                 itemBuilder: (context, index) {
-                  if (leadingEmptySlot && index == 0) {
-                    return const _HiddenAssetEmptySlot();
-                  }
-                  final item = items[index - (leadingEmptySlot ? 1 : 0)];
+                  final item = items[index];
                   return _buildRow(
                     context,
                     item,
@@ -1720,30 +1404,31 @@ class _AssetListCardState extends State<_AssetListCard> {
   }
 
   List<AssetItem> _sortAssets(List<AssetItem> items) {
-    final sorted = List<AssetItem>.from(items);
+    final pending = items.where((item) => item.needsExchangeRate);
+    final sorted = items.where((item) => !item.needsExchangeRate).toList();
     switch (widget.sortOption) {
       case _AssetSortOption.custom:
-        return sorted;
+        return items;
       case _AssetSortOption.profitRateDesc:
         sorted.sort(
           (a, b) => _assetProfitRate(b).compareTo(_assetProfitRate(a)),
         );
-        return sorted;
+        return [...sorted, ...pending];
       case _AssetSortOption.profitRateAsc:
         sorted.sort(
           (a, b) => _assetProfitRate(a).compareTo(_assetProfitRate(b)),
         );
-        return sorted;
+        return [...sorted, ...pending];
       case _AssetSortOption.profitDesc:
         sorted.sort(
           (a, b) => _assetProfitAmount(b).compareTo(_assetProfitAmount(a)),
         );
-        return sorted;
+        return [...sorted, ...pending];
       case _AssetSortOption.profitAsc:
         sorted.sort(
           (a, b) => _assetProfitAmount(a).compareTo(_assetProfitAmount(b)),
         );
-        return sorted;
+        return [...sorted, ...pending];
     }
   }
 
@@ -1755,15 +1440,6 @@ class _AssetListCardState extends State<_AssetListCard> {
     final purchaseAmount = item.totalPurchaseAmount;
     if (purchaseAmount == 0) return 0;
     return (_assetProfitAmount(item) / purchaseAmount) * 100;
-  }
-}
-
-class _HiddenAssetEmptySlot extends StatelessWidget {
-  const _HiddenAssetEmptySlot();
-
-  @override
-  Widget build(BuildContext context) {
-    return const SizedBox(height: _AssetListCard._kAssetRowHeight);
   }
 }
 
@@ -1805,7 +1481,7 @@ class _AssetRow extends StatelessWidget {
       title: item.displayName,
       subtitle: null,
       amountText: item.value,
-      deltaChip: showSecondaryValue
+      deltaChip: showSecondaryValue && !item.needsExchangeRate
           ? _AssetProfitLine(
               profitAmount: item.totalProfitAmount,
               profitRate: item.totalProfitRate,
@@ -1839,7 +1515,7 @@ class _AssetRow extends StatelessWidget {
                     icon: item.isHidden
                         ? AppIconName.visibilityOn
                         : AppIconName.visibilityOff,
-                    size: context.spacing.md + 2,
+                    size: 22,
                   ),
                   ReorderableDragStartListener(
                     index: index,
@@ -1904,42 +1580,19 @@ class _AssetProfitLine extends StatelessWidget {
       defaultColor: context.colors.neutralTextMuted,
     );
 
-    return Row(
-      mainAxisSize: MainAxisSize.max,
-      mainAxisAlignment: MainAxisAlignment.end,
+    final style = context.typography.caption.copyWith(
+      color: amountColor,
+      fontWeight: AppFontWeights.semibold,
+    );
+    return Wrap(
+      alignment: WrapAlignment.end,
+      spacing: context.spacing.xs,
       children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text(
-                profitText,
-                maxLines: 1,
-                textAlign: TextAlign.right,
-                style: context.typography.caption.copyWith(
-                  color: amountColor,
-                  fontWeight: AppFontWeights.semibold,
-                ),
-              ),
-            ),
-          ),
-        ),
-        SizedBox(width: context.spacing.xs),
         FittedBox(
           fit: BoxFit.scaleDown,
-          alignment: Alignment.centerRight,
-          child: Text(
-            app_number.formatSignedPercent(profitRate),
-            maxLines: 1,
-            textAlign: TextAlign.right,
-            style: context.typography.caption.copyWith(
-              color: amountColor,
-              fontWeight: AppFontWeights.semibold,
-            ),
-          ),
+          child: Text(profitText, style: style),
         ),
+        Text(app_number.formatSignedPercent(profitRate), style: style),
       ],
     );
   }
@@ -1948,14 +1601,12 @@ class _AssetProfitLine extends StatelessWidget {
 class _DashboardEmptyContent extends StatelessWidget {
   const _DashboardEmptyContent({
     required this.title,
-    required this.description,
     required this.icon,
     this.actionLabel,
     this.onAction,
   });
 
   final String title;
-  final String description;
   final AppIconName icon;
   final String? actionLabel;
   final VoidCallback? onAction;
@@ -1986,14 +1637,8 @@ class _DashboardEmptyContent extends StatelessWidget {
               fontWeight: AppFontWeights.semibold,
             ),
           ),
-          SizedBox(height: context.spacing.xs),
-          Text(
-            description,
-            textAlign: TextAlign.center,
-            style: context.typography.meta,
-          ),
           if (actionLabel != null && onAction != null) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.sectionGap),
             AppPrimaryButton(
               label: actionLabel!,
               onPressed: onAction,
@@ -2026,16 +1671,19 @@ class _InsightCard extends StatelessWidget {
             .where((item) => !item.isHidden)
             .where((item) => item.visibleHoldings.isNotEmpty)
             .toList(growable: false);
-        return snapshot.connectionState == ConnectionState.waiting
-            ? Padding(
-                padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
-                child: const SkeletonCard(height: 120),
-              )
-            : _InsightCardContent(
-                items: items,
-                diagnosis: data.diagnosis,
-                onOpenPortfolioDiagnosis: onOpenPortfolioDiagnosis,
-              );
+        if (items.any((asset) => asset.needsExchangeRate) ||
+            (data.diagnosis == null &&
+                !items.any((asset) => asset.totalValuationAmount > 0))) {
+          return const SizedBox.shrink();
+        }
+        return _AnalysisSectionBasePlate(
+          refreshTick: refreshTick,
+          child: _InsightCardContent(
+            items: items,
+            diagnosis: data.diagnosis,
+            onOpenPortfolioDiagnosis: onOpenPortfolioDiagnosis,
+          ),
+        );
       },
     );
   }
@@ -2054,54 +1702,24 @@ class _InsightCardContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totals = {
-      for (final asset in items) asset.displayName: asset.totalValuationAmount,
-    };
-    final totalValue = totals.values.fold<double>(
+    if (PortfolioAllocation(items, const {}).missingPrices > 0) {
+      return const Text('현재가 미수신 · 진단 보류');
+    }
+    final totals = [
+      for (final asset in items)
+        if (!asset.isHidden && asset.totalValuationAmount > 0)
+          MapEntry(asset.displayName, asset.totalValuationAmount),
+    ];
+    final totalValue = totals.fold<double>(
       0,
-      (sum, value) => sum + value,
+      (sum, entry) => sum + entry.value,
     );
-    final dominant = totals.entries.isEmpty
+    final dominant = totals.isEmpty
         ? null
-        : totals.entries.reduce((a, b) => a.value >= b.value ? a : b);
+        : totals.reduce((a, b) => a.value >= b.value ? a : b);
     final ratio = dominant == null || totalValue == 0
         ? 0.0
         : (dominant.value / totalValue) * 100;
-
-    if (dominant == null && diagnosis == null) {
-      return AppInnerPanel(
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: context.spacing.sm),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              AppIcon(
-                AppIconName.lightbulb,
-                size: VisualSpec.icon.iconSizeLarge,
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurfaceVariant.withValues(alpha: 0.85),
-              ),
-              SizedBox(height: context.spacing.sm),
-              Text(
-                '인사이트를 준비 중이에요',
-                textAlign: TextAlign.center,
-                style: context.typography.cardTitle.copyWith(
-                  fontWeight: AppFontWeights.semibold,
-                ),
-              ),
-              SizedBox(height: context.spacing.xs),
-              Text(
-                '자산 데이터를 모으면 집중도와 리밸런싱 신호를 보여드릴게요.',
-                textAlign: TextAlign.center,
-                style: context.typography.meta,
-              ),
-            ],
-          ),
-        ),
-      );
-    }
 
     if (diagnosis != null) {
       final firstSentence = _firstSentence(diagnosis!.summary);
@@ -2112,17 +1730,10 @@ class _InsightCardContent extends StatelessWidget {
           borderRadius: BorderRadius.circular(context.radius.rMd),
           onTap: onOpenPortfolioDiagnosis,
           child: Padding(
-            padding: EdgeInsets.all(
-              context.spacing.sm + context.spacing.xs / 4,
-            ),
+            padding: EdgeInsets.all(context.spacing.md),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                _DiagnosisScoreDonut(
-                  score: diagnosis!.score,
-                  riskLevel: diagnosis!.riskLevel,
-                ),
-                SizedBox(width: context.spacing.lg),
                 Expanded(
                   child: Text(
                     firstSentence,
@@ -2142,34 +1753,16 @@ class _InsightCardContent extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (dominant != null) ...[
+          if (dominant != null)
             Text(
-              '${dominant.key} 비중이 가장 높습니다',
-              style: context.typography.cardTitle.copyWith(
-                fontWeight: AppFontWeights.semibold,
-              ),
+              '최대 그룹 · ${dominant.key} ${ratio.toStringAsFixed(1)}%',
+              style: context.typography.cardTitle,
             ),
-            SizedBox(height: context.spacing.xs),
-            Text(
-              '현재 ${dominant.key} 비중은 ${ratio.toStringAsFixed(1)}%입니다. 리밸런싱 필요 여부를 점검하세요.',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: context.typography.meta,
+          if (onOpenPortfolioDiagnosis != null)
+            AppGhostButton(
+              label: '종목 비중과 낙폭 보기',
+              onPressed: onOpenPortfolioDiagnosis,
             ),
-            SizedBox(height: context.spacing.sm),
-          ],
-          Wrap(
-            spacing: context.spacing.xs,
-            runSpacing: context.spacing.xs,
-            children: [
-              if (dominant != null)
-                const MoneyfyBadge(label: '집중도', size: MoneyfyPillSize.sm),
-              if (dominant != null)
-                const MoneyfyBadge(label: '리밸런싱', size: MoneyfyPillSize.sm),
-            ],
-          ),
-          SizedBox(height: context.spacing.sm),
-          Text('DB 기준 비중 분석', style: context.typography.caption),
         ],
       ),
     );
@@ -2177,24 +1770,20 @@ class _InsightCardContent extends StatelessWidget {
 }
 
 class _DashboardDiagnosisBadge extends StatelessWidget {
-  const _DashboardDiagnosisBadge({required this.riskLevel});
+  const _DashboardDiagnosisBadge({required this.generatedAt});
 
-  final String riskLevel;
+  final DateTime generatedAt;
 
   @override
   Widget build(BuildContext context) {
-    final tone = switch (riskLevel) {
-      '낮음' => MoneyfyPillTone.success,
-      '높음' => MoneyfyPillTone.danger,
-      _ => MoneyfyPillTone.warning,
-    };
+    const tone = MoneyfyPillTone.neutral;
     return SizedBox(
       height: VisualSpec.pill.heightSm,
       child: FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerRight,
         child: MoneyfyBadge(
-          label: '리스크 $riskLevel',
+          label: 'AI 저장본 · ${_formatTimestamp(generatedAt.toLocal())}',
           size: MoneyfyPillSize.sm,
           tone: tone,
           variant: MoneyfyPillVariant.tonal,
@@ -2204,58 +1793,11 @@ class _DashboardDiagnosisBadge extends StatelessWidget {
   }
 }
 
-class _DiagnosisScoreDonut extends StatelessWidget {
-  const _DiagnosisScoreDonut({required this.score, required this.riskLevel});
-
-  final int score;
-  final String riskLevel;
-
-  @override
-  Widget build(BuildContext context) {
-    final normalizedScore = (score.clamp(0, 100)) / 100;
-    final color = switch (riskLevel) {
-      '낮음' => context.colors.positiveOn,
-      '높음' => context.colors.negativeOn,
-      _ => context.colors.warningOn,
-    };
-
-    return SizedBox(
-      width: VisualSpec.icon.iconSizeLarge,
-      height: VisualSpec.icon.iconSizeLarge,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          SizedBox(
-            width: VisualSpec.icon.iconSizeLarge,
-            height: VisualSpec.icon.iconSizeLarge,
-            child: CircularProgressIndicator(
-              value: normalizedScore.toDouble(),
-              strokeWidth: context.spacing.xs - 2,
-              strokeCap: StrokeCap.round,
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.outlineVariant.withValues(alpha: 0.35),
-              valueColor: AlwaysStoppedAnimation<Color>(color),
-            ),
-          ),
-          Text(
-            '$score',
-            style: context.typography.cardTitle.copyWith(
-              fontSize: context.fontSizes.s16,
-              fontWeight: AppFontWeights.semibold,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 Future<_InsightCardData> _loadInsightCardData() async {
   final sharedData = await _loadDashboardSharedData();
   return _InsightCardData(
     assets: sharedData.assets,
-    diagnosis: sharedData.diagnosis,
+    diagnosis: sharedData.diagnosis?.diagnosis,
   );
 }
 

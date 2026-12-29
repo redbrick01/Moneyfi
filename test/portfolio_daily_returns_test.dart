@@ -68,6 +68,7 @@ void main() {
       final metrics = await loadPortfolioPerformanceMetrics(db, snapshots);
       expect(metrics.periodReturn, closeTo(.2, 1e-12));
       expect(metrics.drawdown!.percent, -20);
+      expect(metrics.latestDrawdownPercent, 0);
       expect(metrics.dailyReturnCount, 1);
     },
   );

@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 
 import 'package:moneyfy/components/formatters/number_format.dart';
 import 'package:moneyfy/db/app_database.dart';
+import 'package:moneyfy/utils/display_currency.dart';
 import 'package:moneyfy/features/auth/services/auth_service.dart';
 import 'package:moneyfy/features/portfolio/models/asset_item.dart';
 import 'package:moneyfy/features/portfolio/models/holding_price_history.dart';
@@ -49,6 +50,34 @@ class MarketRefreshResult {
   }
 }
 
+enum HoldingQuoteState {
+  missing('가격 미수신'),
+  undated('시각 미확인 · 저장가'),
+  stale('7일 이상 경과 · 저장가'),
+  missed('이번 갱신 미수신 · 저장가'),
+  saved('저장가'),
+  confirmed('서버 확인');
+
+  const HoldingQuoteState(this.label);
+  final String label;
+  bool get needsAttention => this != saved && this != confirmed;
+
+  static HoldingQuoteState resolve(
+    HoldingItem holding, {
+    required bool? matched,
+    required DateTime now,
+  }) {
+    if (!holding.hasCurrentPrice) return missing;
+    final at = DateTime.tryParse(holding.marketUpdatedAt ?? '');
+    if (at == null || at.isAfter(now.add(const Duration(minutes: 5)))) {
+      return undated;
+    }
+    if (now.difference(at) >= const Duration(days: 7)) return stale;
+    if (matched == null) return saved;
+    return matched ? confirmed : missed;
+  }
+}
+
 enum QuoteRead { normal, cachedOnly, refresh, summary }
 
 typedef StoredPriceSnapshot = ({
@@ -56,18 +85,32 @@ typedef StoredPriceSnapshot = ({
   List<Map<String, dynamic>> prices,
 });
 
+/// The last price read failed and the next automatic attempt is not due yet.
+class PriceReadDeferred implements Exception {
+  const PriceReadDeferred();
+}
+
 /// Shares one account's full price read until the next five-minute cron slot.
 class StoredPriceReads {
   StoredPriceReads({DateTime Function()? now}) : _now = now ?? DateTime.now;
 
   final DateTime Function() _now;
   static const _interval = Duration(minutes: 5);
+  static const _retryMinutes = [2, 4, 8, 15];
+  int _retryStep = 0;
+  DateTime? _retryAt;
   String? _owner;
   Future<StoredPriceSnapshot>? _pending;
   StoredPriceSnapshot? _snapshot;
   int? _slot;
 
+  void _resetRetry() {
+    _retryStep = 0;
+    _retryAt = null;
+  }
+
   void clear() {
+    _resetRetry();
     _owner = null;
     _pending = null;
     _snapshot = null;
@@ -85,21 +128,37 @@ class StoredPriceReads {
     }
     final pending = _pending;
     if (pending != null) return (await pending).prices;
-    final slot = _now().millisecondsSinceEpoch ~/ _interval.inMilliseconds;
+    final now = _now();
+    final retryAt = _retryAt;
+    if (allowCached && retryAt != null && now.isBefore(retryAt)) {
+      throw const PriceReadDeferred();
+    }
+    final slot = now.millisecondsSinceEpoch ~/ _interval.inMilliseconds;
     final snapshot = _snapshot;
     if (allowCached && slot == _slot && snapshot != null) {
       return snapshot.prices;
     }
 
     _slot = null;
-    final request = _pending = fetch(allowCached ? snapshot : null);
+    final request = _pending = Future<StoredPriceSnapshot>.sync(
+      () => fetch(allowCached ? snapshot : null),
+    );
     try {
       final result = await request;
       if (identical(_pending, request)) {
+        _resetRetry();
         _snapshot = result;
         _slot = slot;
       }
       return result.prices;
+    } catch (_) {
+      // Only the owner of this in-flight request advances the retry schedule.
+      // Measure from the start so a slow response doesn't add a polling tick.
+      if (allowCached && identical(_pending, request)) {
+        _retryAt = now.add(Duration(minutes: _retryMinutes[_retryStep]));
+        if (_retryStep < _retryMinutes.length - 1) _retryStep++;
+      }
+      rethrow;
     } finally {
       if (identical(_pending, request)) _pending = null;
     }
@@ -202,6 +261,17 @@ class MarketDataService {
 
   final _marketRefreshes = <(String?, bool), Future<MarketRefreshResult>>{};
   final _storedPrices = StoredPriceReads();
+  final _matches = <(String, String), bool>{};
+
+  HoldingQuoteState quoteState(HoldingItem holding) {
+    final owner = AuthService.currentUser?.id;
+    final id = holding.clientId;
+    return HoldingQuoteState.resolve(
+      holding,
+      matched: owner == null || id == null ? null : _matches[(owner, id)],
+      now: DateTime.now(),
+    );
+  }
 
   Future<MarketRefreshResult> refreshAllMarketData({bool automatic = false}) {
     final userId = AuthService.currentUser?.id;
@@ -238,14 +308,28 @@ class MarketDataService {
         .toList();
     var updated = 0;
     var serverReadFailed = false;
+    var deferRecovery = false;
     if (holdings.isNotEmpty && userId != null && sameAccount()) {
       try {
-        updated = await _readStoredPrices(userId, automatic: automatic);
+        updated = await _readStoredPrices(
+          userId,
+          holdings,
+          automatic: automatic,
+        );
       } catch (error) {
         serverReadFailed = true;
-        _log('Server price refresh failed: ${error.runtimeType}');
+        // Avoid issuing one more authenticated request per missing holding
+        // while the shared price endpoint is unavailable.
+        deferRecovery = automatic ||
+            error is TimeoutException ||
+            (error is FunctionException &&
+                const {401, 403, 503}.contains(error.status));
+        if (error is! PriceReadDeferred) {
+          _log('Server price refresh failed: ${error.runtimeType}');
+        }
       }
-      if (sameAccount() &&
+      if (!deferRecovery &&
+          sameAccount() &&
           holdings.any((holding) => !holding.hasCurrentPrice)) {
         final latest = await AppDatabase.instance
             .fetchHoldingsForMarketRefresh();
@@ -265,7 +349,7 @@ class MarketDataService {
     final userId = AuthService.currentUser?.id;
     final clientId = holding.clientId;
     if (userId == null || clientId == null || clientId.isEmpty) return;
-    await _readStoredPrices(userId, clientId: clientId);
+    await _readStoredPrices(userId, [holding], clientId: clientId);
   }
 
   Future<int> recoverMissingHoldingPrices(
@@ -318,26 +402,39 @@ class MarketDataService {
   }
 
   Future<int> _readStoredPrices(
-    String userId, {
+    String userId,
+    List<HoldingItem> requested, {
     String? clientId,
     bool automatic = false,
   }) async {
     final generation = _cacheGeneration;
-    final prices = clientId == null
-        ? await _storedPrices.read(
-            userId,
-            allowCached: automatic,
-            fetch: (previous) => _fetchStoredPrices(userId, previous: previous),
-          )
-        : (await _fetchStoredPrices(userId, clientId: clientId)).prices;
-    return AppDatabase.instance.applyServerHoldingPrices(
-      prices,
-      ownerId: userId,
-      clientId: clientId,
-      canApply: () =>
-          generation == _cacheGeneration &&
-          AuthService.currentUser?.id == userId,
-    );
+    final accepted = <String>{};
+    bool sameAccount() =>
+        generation == _cacheGeneration && AuthService.currentUser?.id == userId;
+    try {
+      final prices = clientId == null
+          ? await _storedPrices.read(
+              userId,
+              allowCached: automatic,
+              fetch: (previous) =>
+                  _fetchStoredPrices(userId, previous: previous),
+            )
+          : (await _fetchStoredPrices(userId, clientId: clientId)).prices;
+      return await AppDatabase.instance.applyServerHoldingPrices(
+        prices,
+        ownerId: userId,
+        clientId: clientId,
+        canApply: sameAccount,
+        matchedClientIds: accepted,
+      );
+    } finally {
+      if (sameAccount()) {
+        for (final item in requested) {
+          final id = item.clientId;
+          if (id != null) _matches[(userId, id)] = accepted.contains(id);
+        }
+      }
+    }
   }
 
   Future<StoredPriceSnapshot> _fetchStoredPrices(
@@ -345,15 +442,19 @@ class MarketDataService {
     String? clientId,
     StoredPriceSnapshot? previous,
   }) async {
-    final response = await AuthService.client.functions.invoke(
-      'update-holding-prices',
-      body: {
-        'mode': 'read',
-        'user_id': userId,
-        'client_id': ?clientId,
-        if (clientId == null) 'price_revision': previous?.revision ?? '',
-      },
-    );
+    // Bound only the network read so a late response cannot reach the cache
+    // or applyServerHoldingPrices after the UI has reported a failed refresh.
+    final response = await AuthService.client.functions
+        .invoke(
+          'update-holding-prices',
+          body: {
+            'mode': 'read',
+            'user_id': userId,
+            'client_id': ?clientId,
+            if (clientId == null) 'price_revision': previous?.revision ?? '',
+          },
+        )
+        .timeout(const Duration(seconds: 20));
     final payload = response.data;
     if (response.status != 200 || payload is! Map || payload['ok'] != true) {
       throw StateError('Server holding prices are unavailable');
@@ -376,6 +477,7 @@ class MarketDataService {
   }
 
   Future<void> clearLocalCache() async {
+    _matches.clear();
     _storedPrices.clear();
     _marketRefreshes.clear();
     _pendingReads.clear();
@@ -409,7 +511,7 @@ class MarketDataService {
 
     final json = jsonDecode(response.data ?? '') as Map<String, dynamic>;
     final rate = _extractUsdKrwRate(json);
-    if (rate == null) {
+    if (rate == null || !isUsableUsdKrwRate(rate)) {
       _log('FX response parse failed body=${_truncate(response.data ?? '')}');
       return null;
     }

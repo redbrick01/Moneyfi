@@ -44,7 +44,7 @@ class AssetRow extends StatelessWidget {
       builder: (context, constraints) {
         final horizontalPadding = context.spacing.md * 2;
         final resolvedLeadingSlotWidth = showLeading
-            ? leadingSlotWidth ?? context.spacing.xxxl + context.spacing.md
+            ? leadingSlotWidth ?? 116.0
             : 0.0;
         final gapLeadingToTitle = showLeading ? context.spacing.sm : 0.0;
         final gapTitleToTrailing = context.spacing.sm;
@@ -79,6 +79,81 @@ class AssetRow extends StatelessWidget {
         final trailingWidth = math.min(trailingWidthTarget, trailingWidthCap);
         final titleWidth = math.max(0.0, availableWidth - trailingWidth);
 
+        final fontSize = context.typography.cardTitle.fontSize!;
+        final stacked =
+            showLeading &&
+            (MediaQuery.textScalerOf(context).scale(fontSize) >
+                    fontSize * 1.2 ||
+                titleWidth < fontSize * 3 ||
+                trailingAccessory != null);
+        final values = Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _AssetAmountText(text: amountText),
+            if (deltaChip != null) ...[
+              SizedBox(height: context.spacing.xs),
+              deltaChip!,
+            ],
+          ],
+        );
+        final row = Row(
+          children: [
+            if (showLeading) ...[
+              SizedBox(
+                width: resolvedLeadingSlotWidth,
+                child: Align(alignment: Alignment.centerLeft, child: leading),
+              ),
+              SizedBox(width: gapLeadingToTitle),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: stacked ? null : 1,
+                    overflow: stacked
+                        ? TextOverflow.visible
+                        : TextOverflow.ellipsis,
+                    style: context.typography.cardTitle,
+                  ),
+                  if (subtitle != null) ...[
+                    SizedBox(height: context.spacing.xs),
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.typography.meta,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (!stacked) ...[
+              SizedBox(width: gapTitleToTrailing),
+              SizedBox(width: trailingWidth, child: values),
+            ],
+            if (showChevron) ...[
+              SizedBox(width: context.spacing.xs),
+              AppIcon(
+                AppIconName.chevronRight,
+                size: 24,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ],
+            if (trailingAccessory != null) ...[
+              SizedBox(width: context.spacing.xs),
+              SizedBox(
+                width: 72,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: trailingAccessory!,
+                ),
+              ),
+            ],
+          ],
+        );
         return ConstrainedBox(
           constraints: BoxConstraints(minHeight: minHeight),
           child: Padding(
@@ -86,93 +161,16 @@ class AssetRow extends StatelessWidget {
               horizontal: context.spacing.md,
               vertical: context.spacing.sm,
             ),
-            child: Row(
-              children: [
-                if (showLeading) ...[
-                  SizedBox(
-                    width: resolvedLeadingSlotWidth,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: leading,
-                    ),
-                  ),
-                  SizedBox(width: gapLeadingToTitle),
-                ],
-                SizedBox(
-                  width: titleWidth > 0 ? titleWidth : 0,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
+            child: stacked
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.typography.cardTitle,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (subtitle != null) ...[
-                        SizedBox(height: context.spacing.xs / 2),
-                        Text(
-                          subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.meta,
-                        ),
-                      ],
+                      row,
+                      SizedBox(height: context.spacing.xs),
+                      values,
                     ],
-                  ),
-                ),
-                SizedBox(width: gapTitleToTrailing),
-                SizedBox(
-                  width: trailingWidth,
-                  child: deltaChip == null
-                      ? Align(
-                          alignment: Alignment.centerRight,
-                          child: _AssetAmountText(text: amountText),
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            _AssetAmountText(text: amountText),
-                            SizedBox(height: context.spacing.xs / 2),
-                            SizedBox(
-                              height: 28,
-                              width: trailingWidth,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: ClipRect(child: deltaChip!),
-                              ),
-                            ),
-                          ],
-                        ),
-                ),
-                if (showChevron) ...[
-                  SizedBox(width: context.spacing.xs),
-                  AppIcon(
-                    AppIconName.chevronRight,
-                    size: 24,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ],
-                if (trailingAccessory != null) ...[
-                  SizedBox(width: context.spacing.xs),
-                  SizedBox(
-                    width: 72,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: trailingAccessory!,
-                    ),
-                  ),
-                ],
-              ],
-            ),
+                  )
+                : row,
           ),
         );
       },

@@ -10,7 +10,7 @@ class MarketSearchField<T> extends StatefulWidget {
   const MarketSearchField({
     super.key,
     required this.controller,
-    required this.label,
+    this.label,
     required this.localSearch,
     required this.verify,
     required this.itemBuilder,
@@ -21,7 +21,7 @@ class MarketSearchField<T> extends StatefulWidget {
   });
 
   final TextEditingController controller;
-  final String label;
+  final String? label;
   final FutureOr<List<T>> Function(String) localSearch;
   final Future<List<T>> Function(String, List<T>) verify;
   final Widget Function(BuildContext, T) itemBuilder;
@@ -97,8 +97,10 @@ class _MarketSearchFieldState<T> extends State<MarketSearchField<T>> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(widget.label, style: context.typography.meta),
-        SizedBox(height: context.spacing.xs),
+        if (widget.label case final label?) ...[
+          Text(label, style: context.typography.meta),
+          SizedBox(height: context.spacing.xs),
+        ],
         TypeAheadField<T>(
           controller: widget.controller,
           suggestionsController: suggestions,

@@ -100,9 +100,7 @@ class _AnnualAssetAnalysisPageState extends State<AnnualAssetAnalysisPage> {
             onRefresh: _refreshPage,
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.all(
-                context.spacing.md + context.spacing.xs / 2,
-              ),
+              padding: EdgeInsets.all(context.contentHorizontalPadding),
               children: [
                 _YearHeader(
                   year: selectedYear,
@@ -111,7 +109,7 @@ class _AnnualAssetAnalysisPageState extends State<AnnualAssetAnalysisPage> {
                   onPrev: () => _moveYear(1),
                   onNext: () => _moveYear(-1),
                 ),
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.sectionGap),
                 TotalAssetHistoryCard(
                   key: ValueKey(selectedYear),
                   snapshots: snapshots,
@@ -127,11 +125,11 @@ class _AnnualAssetAnalysisPageState extends State<AnnualAssetAnalysisPage> {
                         .toList();
                   },
                 ),
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.sectionGap),
                 _AnnualGrowthSummaryCard(bundle: bundle),
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.sectionGap),
                 _AssetAverageCard(bundle: bundle),
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.sectionGap),
                 _MonthlyNavigationCard(bundle: bundle),
               ],
             ),
@@ -196,15 +194,20 @@ class _AssetAverageCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('자산별 연평균', style: theme.textTheme.titleLarge),
-          SizedBox(height: context.spacing.md),
+          Text('자산별 관측월 평균', style: theme.textTheme.titleLarge),
+          Text(
+            '매월 ${MonthlyPivot.current.day}일 기준 · 누락 시 해당 월 마지막 기록 적용',
+            style: context.typography.meta,
+          ),
+          SizedBox(height: context.spacing.xs),
           for (var i = 0; i < bundle.assetAverages.length; i++) ...[
             _ValueRow(
-              label: bundle.assetAverages[i].label,
+              label:
+                  '${bundle.assetAverages[i].label} · ${bundle.assetAverages[i].count}개월',
               value: _formatCurrency(bundle.assetAverages[i].averageValue),
             ),
             if (i != bundle.assetAverages.length - 1)
-              SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+              SizedBox(height: context.spacing.xs),
           ],
         ],
       ),
@@ -221,80 +224,56 @@ class _AnnualGrowthSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    if (!bundle.hasAnnualComparison) {
-      return MoneyfySurfaceCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('연 자산 증가 요약', style: theme.textTheme.titleLarge),
-            SizedBox(height: context.spacing.sm),
-            Text(
-              '연도 비교를 위한 스냅샷 데이터가 부족합니다.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: context.colors.neutralTextMuted,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final growthColor = _valueTextColor(context, bundle.annualGrowthAmount);
+    final months = bundle.monthRows
+        .map((m) => DateTime.parse(m.snapshot.snapshotDate).month)
+        .toSet();
+    final now = DateTime.now();
+    final missing = [
+      for (var i = 1; i <= (bundle.year == now.year ? now.month : 12); i++)
+        if (!months.contains(i)) '$i월',
+    ];
     return MoneyfySurfaceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('연 자산 증가 요약', style: theme.textTheme.titleLarge),
-          SizedBox(height: context.spacing.sm + context.spacing.xs / 4),
-          _ValueRow(
-            label: '연초 총자산',
-            value: _formatCurrency(bundle.startTotalValue),
+          Text('관측 기간 자산 증감', style: theme.textTheme.titleLarge),
+          SizedBox(height: context.spacing.sm),
+          Text(
+            '관측 ${months.length}개월 · 입출금 포함',
+            style: context.typography.meta,
           ),
-          SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
-          _ValueRow(
-            label: '연말 총자산',
-            value: _formatCurrency(bundle.endTotalValue),
-          ),
-          SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '연 증가 금액',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: context.colors.neutralTextMuted,
-                  ),
-                ),
-              ),
-              Text(
-                _formatSignedCurrency(bundle.annualGrowthAmount),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: growthColor,
-                  fontWeight: AppFontWeights.semibold,
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '연 증가율',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: context.colors.neutralTextMuted,
-                  ),
-                ),
-              ),
-              Text(
-                _formatSignedPercent(bundle.annualGrowthRate),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: growthColor,
-                  fontWeight: AppFontWeights.semibold,
-                ),
-              ),
-            ],
-          ),
+          if (missing.isNotEmpty)
+            Text(
+              '기록 없는 달  ${missing.join(', ')}',
+              style: context.typography.meta,
+            ),
+          if (bundle.first != null) ...[
+            SizedBox(height: context.spacing.sm),
+            _ValueRow(
+              label: '최초 기록  ${bundle.first!.snapshotDate}',
+              value: _formatCurrency(bundle.startTotalValue),
+            ),
+          ],
+          if (bundle.hasAnnualComparison) ...[
+            SizedBox(height: context.spacing.sm),
+            _ValueRow(
+              label: '최종 기록  ${bundle.last!.snapshotDate}',
+              value: _formatCurrency(bundle.endTotalValue),
+            ),
+            SizedBox(height: context.spacing.sm),
+            _ValueRow(
+              label: '기간 증감액',
+              value: _formatSignedCurrency(bundle.annualGrowthAmount),
+            ),
+            SizedBox(height: context.spacing.sm),
+            _ValueRow(
+              label: '기간 증감률',
+              value: bundle.annualGrowthRate == null
+                  ? '-'
+                  : _formatSignedPercent(bundle.annualGrowthRate!),
+            ),
+          ] else
+            const Text('비교할 날짜 2개 이상 필요'),
         ],
       ),
     );
@@ -315,7 +294,7 @@ class _MonthlyNavigationCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('월별 정리', style: theme.textTheme.titleLarge),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           for (var i = 0; i < bundle.monthRows.length; i++) ...[
             InkWell(
               borderRadius: BorderRadius.circular(context.radius.rMd),
@@ -329,7 +308,7 @@ class _MonthlyNavigationCard extends StatelessWidget {
                 );
               },
               child: Padding(
-                padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+                padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
                 child: Row(
                   children: [
                     Expanded(
@@ -352,7 +331,7 @@ class _MonthlyNavigationCard extends StatelessWidget {
               ),
             ),
             if (i != bundle.monthRows.length - 1)
-              SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+              SizedBox(height: context.spacing.xs),
           ],
         ],
       ),
@@ -365,16 +344,6 @@ _YearBundle _buildYearBundle({
   required List<DailyPortfolioSnapshot> snapshots,
   required List<DailyPortfolioSnapshotItem> items,
 }) {
-  final trendSnapshots =
-      snapshots
-          .where(
-            (snapshot) => MonthlyPivot.current.matches(
-              DateTime.parse(snapshot.snapshotDate),
-            ),
-          )
-          .toList(growable: false)
-        ..sort((a, b) => a.snapshotDate.compareTo(b.snapshotDate));
-
   final validSnapshotIds = snapshots.map((snapshot) => snapshot.id).toSet();
   final snapshotIdToItems = <int, List<DailyPortfolioSnapshotItem>>{};
   for (final item in items) {
@@ -382,51 +351,72 @@ _YearBundle _buildYearBundle({
     snapshotIdToItems.putIfAbsent(item.snapshotId, () => []).add(item);
   }
 
-  final totals = <int, double>{};
-  final labels = <int, String>{};
-  for (final snapshot in trendSnapshots) {
-    for (final item
-        in snapshotIdToItems[snapshot.id] ??
-            const <DailyPortfolioSnapshotItem>[]) {
-      totals.update(
-        item.assetId,
-        (v) => v + item.totalValuationAmount,
-        ifAbsent: () => item.totalValuationAmount,
-      );
-      labels.putIfAbsent(item.assetId, () => item.assetTitle);
+  // Do not turn a missing or fully filtered snapshot into a zero balance.
+  final observed =
+      snapshots.where((s) => snapshotIdToItems.containsKey(s.id)).toList()
+        ..sort((a, b) => a.snapshotDate.compareTo(b.snapshotDate));
+  final selected = <int, DailyPortfolioSnapshot>{};
+  final pivot = MonthlyPivot.current;
+  for (final snapshot in observed) {
+    final month = DateTime.parse(snapshot.snapshotDate).month;
+    final previous = selected[month];
+    if (previous == null ||
+        !pivot.matches(DateTime.parse(previous.snapshotDate))) {
+      selected[month] = snapshot;
+    }
+  }
+  final totals = <String, double>{};
+  final labels = <String, String>{};
+  final counts = <String, int>{};
+  for (final snapshot in selected.values) {
+    final seen = <String>{};
+    for (final item in snapshotIdToItems[snapshot.id]!) {
+      final key = item.assetId > 0
+          ? 'id:${item.assetId}'
+          : item.assetClientId ?? 'title:${item.assetTitle}';
+      totals[key] = (totals[key] ?? 0) + item.totalValuationAmount;
+      labels[key] = item.assetTitle;
+      if (seen.add(key)) counts[key] = (counts[key] ?? 0) + 1;
     }
   }
   final assetAverages = [
     for (final entry in totals.entries)
       _AssetAverage(
         label: labels[entry.key]!,
-        averageValue: entry.value / trendSnapshots.length,
+        averageValue: entry.value / counts[entry.key]!,
+        count: counts[entry.key]!,
       ),
   ]..sort((a, b) => b.averageValue.compareTo(a.averageValue));
 
-  final monthRows = trendSnapshots.map((snapshot) {
-    final date = DateTime.parse(snapshot.snapshotDate);
-    final total =
-        (snapshotIdToItems[snapshot.id] ?? const <DailyPortfolioSnapshotItem>[])
-            .fold<double>(0, (sum, item) => sum + item.totalValuationAmount);
-    return _MonthNavigationRow(
-      label: '$year년 ${date.month}월',
-      value: total,
-      snapshot: snapshot,
-    );
-  }).toList();
-
-  final startTotalValue = monthRows.firstOrNull?.value ?? 0.0;
-  final endTotalValue = monthRows.lastOrNull?.value ?? 0.0;
-  final hasAnnualComparison = monthRows.length >= 2;
+  double total(DailyPortfolioSnapshot snapshot) =>
+      snapshotIdToItems[snapshot.id]!.fold<double>(
+        0,
+        (sum, item) => sum + item.totalValuationAmount,
+      );
+  final monthRows = [
+    for (final snapshot in selected.values)
+      _MonthNavigationRow(
+        label: snapshot.snapshotDate,
+        value: total(snapshot),
+        snapshot: snapshot,
+      ),
+  ];
+  final startTotalValue = observed.isEmpty ? 0.0 : total(observed.first);
+  final endTotalValue = observed.isEmpty ? 0.0 : total(observed.last);
+  final hasAnnualComparison =
+      observed.length >= 2 &&
+      observed.first.snapshotDate != observed.last.snapshotDate;
   final annualGrowthAmount = hasAnnualComparison
       ? endTotalValue - startTotalValue
       : 0.0;
   final annualGrowthRate = !hasAnnualComparison || startTotalValue == 0
-      ? 0.0
+      ? null
       : (annualGrowthAmount / startTotalValue) * 100;
 
   return _YearBundle(
+    year: year,
+    first: observed.firstOrNull,
+    last: observed.lastOrNull,
     assetAverages: assetAverages,
     monthRows: monthRows,
     hasAnnualComparison: hasAnnualComparison,
@@ -439,7 +429,7 @@ _YearBundle _buildYearBundle({
 
 bool _isFutureSnapshotDate(String snapshotDate) {
   final parsed = DateTime.tryParse(snapshotDate);
-  if (parsed == null) return false;
+  if (parsed == null) return true;
   final dateOnly = DateTime(parsed.year, parsed.month, parsed.day);
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
@@ -478,7 +468,14 @@ class _ValueRow extends StatelessWidget {
 }
 
 class _YearBundle {
+  final int year;
+  final DailyPortfolioSnapshot? first;
+  final DailyPortfolioSnapshot? last;
+
   const _YearBundle({
+    required this.year,
+    required this.first,
+    required this.last,
     required this.assetAverages,
     required this.monthRows,
     required this.hasAnnualComparison,
@@ -494,11 +491,16 @@ class _YearBundle {
   final double startTotalValue;
   final double endTotalValue;
   final double annualGrowthAmount;
-  final double annualGrowthRate;
+  final double? annualGrowthRate;
 }
 
 class _AssetAverage {
-  const _AssetAverage({required this.label, required this.averageValue});
+  const _AssetAverage({
+    required this.label,
+    required this.averageValue,
+    required this.count,
+  });
+  final int count;
 
   final String label;
   final double averageValue;
@@ -527,12 +529,6 @@ String _formatSignedCurrency(double amount) {
 String _formatSignedPercent(double value) {
   final prefix = value >= 0 ? '+' : '';
   return '$prefix${value.toStringAsFixed(1)}%';
-}
-
-Color _valueTextColor(BuildContext context, double value) {
-  if (value > 0) return context.colors.gainOn;
-  if (value < 0) return context.colors.lossOn;
-  return context.colors.neutralTextMuted;
 }
 
 Color _valueStringColor(BuildContext context, String value) {

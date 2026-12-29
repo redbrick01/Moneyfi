@@ -135,7 +135,7 @@ class AppTheme {
         secondaryLabelStyle: typography.meta.copyWith(
           color: colorScheme.onSecondaryContainer,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: EdgeInsets.all(spacing.xs),
         labelPadding: EdgeInsets.zero,
       ),
       dialogTheme: DialogThemeData(

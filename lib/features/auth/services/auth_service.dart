@@ -2,7 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'supabase_trace_client.dart';
 
 class AuthService {
   AuthService._();
@@ -68,6 +71,7 @@ class AuthService {
     final future = Supabase.initialize(
       url: _supabaseUrl,
       anonKey: _supabaseAnonKey,
+      httpClient: SupabaseTraceClient(http.Client()),
     );
     _initializing = future;
     try {

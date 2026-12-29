@@ -1,13 +1,50 @@
 import 'package:flutter/gestures.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:moneyfy/components/charts/history_gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moneyfy/components/charts/value_history_card.dart';
 import 'package:moneyfy/design_system/app_theme.dart';
 
 void main() {
+  testWidgets('only the first chart with data shows zoom instructions', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    Future<void> open(int id, bool hasPoints) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: HistoryGestures(
+              key: ValueKey(id),
+              label: '3개월',
+              hasPoints: hasPoints,
+              onZoom: (_) {},
+              onPan: (_) {},
+              onReset: () {},
+              child: const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final hint = find.text('좌우로 밀어 확대·축소');
+    await open(1, false);
+    expect(hint, findsNothing);
+    await open(1, true);
+    expect(hint, findsOneWidget);
+    await open(2, true);
+    expect(hint, findsNothing);
+    expect(find.byIcon(Icons.swap_horiz_rounded), findsOneWidget);
+  });
+
   testWidgets('pinch, pan, range swipe, reset and vertical page scroll', (
     tester,
   ) async {
+    SharedPreferences.setMockInitialValues({});
     final requests = <DateTime>[];
     final scroll = ScrollController();
     addTearDown(scroll.dispose);
@@ -45,6 +82,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('좌우로 밀어 확대·축소'), findsOneWidget);
     final plot = find.bySemanticsLabel('가격 차트');
     for (final month in ['2026.04', '2026.05', '2026.06']) {
       expect(find.text(month), findsOneWidget);
@@ -122,7 +160,8 @@ void main() {
     );
     expect(find.textContaining('최근 종가'), findsNothing);
     expect(requests, hasLength(1));
-    final strip = find.text('좌우로 밀어 확대·축소');
+    expect(find.text('좌우로 밀어 확대·축소'), findsNothing);
+    final strip = find.byIcon(Icons.swap_horiz_rounded);
     final mouse = await tester.startGesture(
       tester.getCenter(find.text('47일')),
       kind: PointerDeviceKind.mouse,

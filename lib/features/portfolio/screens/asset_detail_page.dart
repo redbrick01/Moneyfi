@@ -8,8 +8,8 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import 'package:moneyfy/components/buttons/app_buttons.dart';
-import 'package:moneyfy/components/chips/delta_chip.dart';
-import 'package:moneyfy/components/chips/moneyfy_pill.dart';
+import '../widgets/portfolio_comparison_panel.dart';
+import '../services/position_comparison.dart';
 import 'package:moneyfy/components/formatters/number_format.dart' as app_number;
 import 'package:moneyfy/components/icons/app_icon.dart';
 import 'package:moneyfy/components/icons/app_icon_button.dart';
@@ -55,8 +55,6 @@ enum _HoldingSortOption {
 Color _iconTone(BuildContext context) =>
     Theme.of(context).colorScheme.onSurfaceVariant;
 
-const double _kComparisonValueEpsilon = 1.0;
-
 class AssetDetailPage extends StatefulWidget {
   const AssetDetailPage({super.key, required this.assetId, this.assetClientId});
 
@@ -75,7 +73,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
   static const double _kHiddenLeadingSlot = _kAssetRowHeight;
 
   _HoldingSortOption _holdingSortOption = _HoldingSortOption.custom;
-  bool _isHeroDetailExpanded = false;
   final _showHoldingMarketQuote = ValueNotifier(false);
 
   @override
@@ -268,8 +265,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
           amountColor: Theme.of(context).colorScheme.onSurface,
           priceDetail: null,
           showColumns: false,
-          groupTag: _kSlidableGroupTag,
-          onDelete: null,
         );
       },
     );
@@ -471,92 +466,41 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
         history: await AppDatabase.instance.fetchAssetHistory(
           item.id ?? widget.assetId,
         ),
-        monthlyProfit: 0,
-        monthlyProfitRate: 0,
-        hasMonthlyComparison: false,
-        dailyProfit: 0,
-        dailyProfitRate: 0,
-        hasDailyComparison: false,
       );
     }
     final now = DateTime.now();
 
-    final totalValuationAmount = item.visibleHoldings.fold<double>(
-      0,
-      (sum, holding) => sum + holding.valuationAmount,
+    final month = _previousMonthComparisonDate(now);
+    final recent = await AppDatabase.instance.fetchPreviousPortfolioSnapshot(
+      _snapshotDate(now),
     );
-
-    final comparisonSnapshotDate = _previousMonthComparisonDate(now);
-    final previousDayDate = _snapshotDate(
-      now.subtract(const Duration(days: 1)),
-    );
-    final twoDaysAgoDate = _snapshotDate(now.subtract(const Duration(days: 2)));
-
-    double? previousSnapshotValue;
-    final comparisonValue = await _resolveAssetComparisonValueFromRawSnapshot(
-      snapshotDate: comparisonSnapshotDate,
+    final cutoff = _snapshotDate(DateTime(now.year, now.month, now.day - 7));
+    final day = recent != null && recent.snapshotDate.compareTo(cutoff) >= 0
+        ? recent.snapshotDate
+        : null;
+    final monthlyComparison = await _resolveAssetComparison(
+      now: now,
+      snapshotDate: month,
       asset: item,
     );
-
-    if (comparisonValue != null) {
-      previousSnapshotValue = comparisonValue;
-    } else {
-      final snapshots = await AppDatabase.instance
-          .fetchRecentPortfolioSnapshots(maxDates: 2);
-      if (snapshots.length >= 2) {
-        final fallbackDate = snapshots[snapshots.length - 2].snapshotDate;
-        previousSnapshotValue =
-            await _resolveAssetComparisonValueFromRawSnapshot(
-              snapshotDate: fallbackDate,
-              asset: item,
-            ) ??
-            previousSnapshotValue;
-      }
-    }
-
-    final hasMonthlyComparison = _isUsableComparisonValue(
-      previousSnapshotValue,
-    );
-    final monthlyPreviousValue = previousSnapshotValue ?? 0.0;
-    final monthlyProfit = hasMonthlyComparison
-        ? totalValuationAmount - monthlyPreviousValue
-        : 0.0;
-    final monthlyProfitRate = !hasMonthlyComparison || monthlyPreviousValue == 0
-        ? 0.0
-        : (monthlyProfit / monthlyPreviousValue) * 100;
-    final previousDaySnapshotValue =
-        await _resolveAssetComparisonValueFromRawSnapshot(
-          snapshotDate: previousDayDate,
-          asset: item,
-        );
-    final twoDaysAgoValue = await _resolveAssetComparisonValueFromRawSnapshot(
-      snapshotDate: twoDaysAgoDate,
-      asset: item,
-    );
-    final previousDayComparison = _AssetDailyComparison(
-      previousValue: previousDaySnapshotValue ?? twoDaysAgoValue,
-    );
-    final hasDailyComparison = _isUsableComparisonValue(
-      previousDayComparison.previousValue,
-    );
-    final previousDayValue = previousDayComparison.previousValue ?? 0;
-    final dailyProfit = hasDailyComparison
-        ? totalValuationAmount - previousDayValue
-        : 0.0;
-    final dailyProfitRate = !hasDailyComparison || previousDayValue == 0
-        ? 0.0
-        : (dailyProfit / previousDayValue) * 100;
+    final dailyComparison = day == null
+        ? null
+        : day == month
+        ? monthlyComparison
+        : await _resolveAssetComparison(
+            now: now,
+            snapshotDate: day,
+            asset: item,
+          );
     return _AssetDetailData(
       item: item,
       canDelete: await AppDatabase.instance.canDeleteEmptyAsset(
         item.id ?? widget.assetId,
       ),
-      monthlyProfit: monthlyProfit,
-      monthlyProfitRate: monthlyProfitRate,
-      hasMonthlyComparison: hasMonthlyComparison,
-      dailyProfit: dailyProfit,
-      dailyProfitRate: dailyProfitRate,
-      hasDailyComparison: hasDailyComparison,
+      monthlyDate: monthlyComparison == null ? null : month,
+      monthlyComparison: monthlyComparison,
+      dailyDate: dailyComparison == null ? null : day,
+      dailyComparison: dailyComparison,
     );
   }
 
@@ -579,7 +523,8 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     return null;
   }
 
-  Future<double?> _resolveAssetComparisonValueFromRawSnapshot({
+  Future<ComparisonValue?> _resolveAssetComparison({
+    required DateTime now,
     required String snapshotDate,
     required AssetItem asset,
   }) async {
@@ -598,18 +543,34 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     final assetRows = results[1] as List<DailyPortfolioSnapshotItem>;
     final holdingRows = results[2] as List<DailyPortfolioSnapshotHoldingItem>;
     final cashRows = results[3] as List<SnapshotCashAccountRecord>;
-    final snapshotExchangeRate = snapshot?.exchangeRate ?? 1.0;
-    final aggregateValue = _findSnapshotAssetValue(
-      assetRows: assetRows,
-      asset: asset,
-    );
-    if (aggregateValue != null) return aggregateValue;
+    if (snapshot == null || asset.needsExchangeRate) return null;
+    final cash = asset.assetType == '현금';
+    if (cash) {
+      final result = cashComparison(
+        accounts: asset.visibleHoldings,
+        snapshot: snapshot,
+        rows: cashRows,
+        now: now,
+      );
+      if (result != null) {
+        return (currency: 'KRW', amount: result.amount, percent: result.percent);
+      }
+    }
 
-    return _sumRawSnapshotVisibleAssetValues(
-      asset: asset,
-      holdingRows: holdingRows,
-      cashRows: cashRows,
-      snapshotExchangeRate: snapshotExchangeRate,
+    // An aggregate snapshot alone cannot separate cash flows from returns.
+    final opening = _findSnapshotAssetValue(assetRows: assetRows, asset: asset) ??
+        _sumRawSnapshotVisibleAssetValues(
+          asset: asset,
+          holdingRows: holdingRows,
+          cashRows: cashRows,
+          snapshotExchangeRate: snapshot.exchangeRate,
+        );
+    if (opening == null) return null;
+    final amount = asset.totalValuationAmount - opening;
+    return (
+      currency: 'KRW',
+      amount: amount,
+      percent: !cash && opening > 0 ? amount / opening * 100 : null,
     );
   }
 
@@ -640,7 +601,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     required AssetItem asset,
     required List<DailyPortfolioSnapshotHoldingItem> holdingRows,
     required List<SnapshotCashAccountRecord> cashRows,
-    required double snapshotExchangeRate,
+    required double? snapshotExchangeRate,
   }) {
     final targetAssetId = asset.id;
     final targetAssetTitle = _normalizeAssetTitle(asset.displayName);
@@ -726,7 +687,10 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
       if (isHiddenCash) continue;
       includedRows = true;
       final isUsd = row.currencyCode.trim().toUpperCase() == 'USD';
-      total += isUsd ? row.balance * snapshotExchangeRate : row.balance;
+      if (isUsd && row.balance != 0 && !isUsableUsdKrwRate(snapshotExchangeRate)) {
+        return null;
+      }
+      total += amountInKrw(row.balance, row.currencyCode, snapshotExchangeRate);
     }
 
     if (!matchedAssetRows) return null;
@@ -766,7 +730,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text('자산 정보를 불러오지 못했습니다.'),
-                  SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(height: context.spacing.xs),
                   TextButton(
                     onPressed: () => _reloadDetail(resetMissingRetry: true),
                     child: const Text('다시 시도'),
@@ -787,7 +751,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text('자산 정보를 찾을 수 없습니다.'),
-                  SizedBox(height: context.spacing.xs + context.spacing.xs / 4),
+                  SizedBox(height: context.spacing.xs),
                   TextButton(
                     onPressed: () => _reloadDetail(resetMissingRetry: true),
                     child: const Text('다시 시도'),
@@ -821,37 +785,11 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
               .where((holding) => holding.isHidden)
               .toList(growable: false);
           final missingPrices = visibleInvestmentHoldings.where((holding) => !holding.hasCurrentPrice).length;
-          final visibleHoldings = item.visibleHoldings;
-          final totalValuationAmount = visibleHoldings.fold<double>(
-            0,
-            (sum, holding) => sum + holding.valuationAmount,
-          );
-          final totalProfitAmount = visibleHoldings.fold<double>(
-            0,
-            (sum, holding) => sum + holding.profitAmount,
-          );
-          final totalPurchaseAmount = visibleHoldings.fold<double>(
-            0,
-            (sum, holding) => sum + holding.purchaseAmount,
-          );
-          final valuationProfitRate = totalPurchaseAmount == 0
-              ? 0.0
-              : ((totalProfitAmount / totalPurchaseAmount) * 100);
-          final monthlyProfit = data.monthlyProfit;
-          final monthlyProfitRate = data.monthlyProfitRate;
-          final hasMonthlyComparison = data.hasMonthlyComparison;
-          final dailyProfit = data.dailyProfit;
-          final dailyProfitRate = data.dailyProfitRate;
-          final hasDailyComparison = data.hasDailyComparison;
-          final valuationDisplayValue = _formatSignedCurrency(
-            totalProfitAmount,
-          );
-          final monthlyDisplayValue = hasMonthlyComparison
-              ? _formatSignedCurrency(monthlyProfit)
-              : '-';
-          final dailyDisplayValue = hasDailyComparison
-              ? _formatSignedCurrency(dailyProfit)
-              : '-';
+          final totalValuationAmount =
+              item.needsExchangeRate ? null : item.totalValuationAmount;
+          final totalProfitAmount =
+              totalValuationAmount == null ? null : item.totalProfitAmount;
+          const unavailable = (currency: 'KRW', amount: null, percent: null);
           final isCashAssetGroup = item.assetType == '현금';
           final isBeforeFirstBuy =
               !isCashAssetGroup && holdings.every(_isCashLikeHolding);
@@ -938,10 +876,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 size: VisualSpec.icon.sizeSmall,
                                 color: _iconTone(context),
                               ),
-                              SizedBox(
-                                width:
-                                    context.spacing.xs + context.spacing.xs / 4,
-                              ),
+                              SizedBox(width: context.spacing.xs),
                               Container(
                                 width: 1,
                                 height: 24,
@@ -950,10 +885,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                     .outlineVariant
                                     .withValues(alpha: 0.7),
                               ),
-                              SizedBox(
-                                width:
-                                    context.spacing.xs + context.spacing.xs / 4,
-                              ),
+                              SizedBox(width: context.spacing.xs),
                               if (data.canDelete)
                                 AppIconButton(
                                   tooltip: '자산 삭제',
@@ -973,7 +905,9 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                               ),
                               if (item.isHidden)
                                 Padding(
-                                  padding: EdgeInsets.only(left: 6),
+                                  padding: EdgeInsets.only(
+                                    left: context.spacing.xs,
+                                  ),
                                   child: Icon(
                                     Icons.visibility_off_rounded,
                                     size: 16,
@@ -991,7 +925,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                           Align(
                             alignment: Alignment.centerRight,
                             child: Text(
-                              totalValuationAmount == 0
+                              totalValuationAmount == null || totalValuationAmount == 0
                                   ? item.value
                                   : MoneyfyDisplayCurrencySettings.formatAmountFromKrw(
                                       totalValuationAmount,
@@ -1002,124 +936,40 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                               ),
                             ),
                           ),
-                          SizedBox(height: context.spacing.md),
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onVerticalDragEnd: (details) {
-                              final velocity = details.primaryVelocity ?? 0;
-                              if (velocity > 120 && !_isHeroDetailExpanded) {
-                                setState(() {
-                                  _isHeroDetailExpanded = true;
-                                });
-                              } else if (velocity < -120 &&
-                                  _isHeroDetailExpanded) {
-                                setState(() {
-                                  _isHeroDetailExpanded = false;
-                                });
-                              }
-                            },
-                            child: AnimatedSize(
-                              duration: context.motion.fast,
-                              curve: Curves.easeOutCubic,
-                              alignment: Alignment.topCenter,
-                              child: AppInnerPanel(
-                                padding: EdgeInsets.all(
-                                  context.cardPadding(),
-                                ).copyWith(bottom: context.spacing.xs / 2),
-                                child: Column(
-                                  children: [
-                                    _HeroMetricRow(
-                                      label: isCashAssetGroup
-                                          ? '전월 대비 증감'
-                                          : '평가 손익',
-                                      value: isCashAssetGroup
-                                          ? monthlyDisplayValue
-                                          : valuationDisplayValue,
-                                      rawValue: isCashAssetGroup
-                                          ? monthlyProfit
-                                          : totalProfitAmount,
-                                      percentValue: isCashAssetGroup
-                                          ? monthlyProfitRate
-                                          : valuationProfitRate,
-                                      showDeltaChip: isCashAssetGroup
-                                          ? hasMonthlyComparison
-                                          : true,
+                          SizedBox(height: context.spacing.xs),
+                          if (totalProfitAmount == null)
+                            const Text('환율 미확인')
+                          else
+                            PortfolioComparisonPanel(
+                              label: '자산군 상세',
+                              infoTitle: '자산 증감 기준',
+                              info: [
+                                '자산 증감에는 입출금이 포함돼요.',
+                                if (isCashAssetGroup)
+                                  '수익률은 계좌별 이자와 기준일 잔액의 환율 변동분을 합해 기준일 총잔액으로 나눠요. 입출금은 제외해요.',
+                              ],
+                              updatedAt: null,
+                              valuation: isCashAssetGroup
+                                  ? null
+                                  : (
+                                      currency: 'KRW',
+                                      amount: totalProfitAmount,
+                                      percent: item.totalPurchaseAmount > 0
+                                          ? item.totalProfitRate
+                                          : null,
                                     ),
-                                    AnimatedSwitcher(
-                                      duration: context.motion.fast,
-                                      switchInCurve: Curves.easeOutCubic,
-                                      switchOutCurve: Curves.easeInCubic,
-                                      transitionBuilder: (child, animation) {
-                                        return FadeTransition(
-                                          opacity: animation,
-                                          child: SizeTransition(
-                                            sizeFactor: animation,
-                                            alignment:
-                                                AlignmentDirectional.topStart,
-                                            child: child,
-                                          ),
-                                        );
-                                      },
-                                      child: _isHeroDetailExpanded
-                                          ? Column(
-                                              key: const ValueKey(
-                                                'hero-expanded',
-                                              ),
-                                              children: [
-                                                SizedBox(
-                                                  height: context.spacing.md,
-                                                ),
-                                                if (!isCashAssetGroup)
-                                                  _HeroMetricRow(
-                                                    label: '전월 대비 증감',
-                                                    value: monthlyDisplayValue,
-                                                    rawValue: monthlyProfit,
-                                                    percentValue:
-                                                        monthlyProfitRate,
-                                                    showDeltaChip:
-                                                        hasMonthlyComparison,
-                                                  ),
-                                                if (!isCashAssetGroup)
-                                                  SizedBox(
-                                                    height: context.spacing.md,
-                                                  ),
-                                                _HeroMetricRow(
-                                                  label: '전일 대비 증감',
-                                                  value: dailyDisplayValue,
-                                                  rawValue: dailyProfit,
-                                                  percentValue: dailyProfitRate,
-                                                  showDeltaChip:
-                                                      hasDailyComparison,
-                                                ),
-                                              ],
-                                            )
-                                          : const SizedBox(
-                                              key: ValueKey('hero-collapsed'),
-                                            ),
-                                    ),
-                                    SizedBox(height: context.spacing.sm),
-                                    const AppDivider(inset: 0),
-                                    AppExpandIconButton(
-                                      label: '자산군 상세',
-                                      expanded: _isHeroDetailExpanded,
-                                      onPressed: () {
-                                        setState(() {
-                                          _isHeroDetailExpanded =
-                                              !_isHeroDetailExpanded;
-                                        });
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              monthlyDate: data.monthlyDate,
+                              monthly: data.monthlyComparison ?? unavailable,
+                              dailyDate: data.dailyDate,
+                              daily: data.dailyComparison ?? unavailable,
+                              status: data.monthlyDate == null && data.dailyDate == null
+                                  ? '비교할 기록 없음'
+                                  : null,
                             ),
-                          ),
                         ],
                       ),
                     ),
-                    SizedBox(
-                      height: context.spacing.md + context.spacing.xs / 2,
-                    ),
+                    SizedBox(height: context.spacing.sectionGap),
                     if (!isCashAssetGroup) ...[
                       PortfolioInstrumentSearch(
                         key: _instrumentSearchKey,
@@ -1127,7 +977,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                         assets: [item],
                         onHoldingClosed: _reloadDetail,
                       ),
-                      SizedBox(height: context.spacing.md),
+                      SizedBox(height: context.spacing.sectionGap),
                       if (isBeforeFirstBuy &&
                           settlementAccounts.isNotEmpty &&
                           const {
@@ -1140,7 +990,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                           settlementAccounts.values,
                           hasFunding: hasFunding,
                         ),
-                        SizedBox(height: context.spacing.md),
+                        SizedBox(height: context.spacing.sectionGap),
                       ],
                       _DetailSection(
                         title: '보유 정보',
@@ -1192,7 +1042,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                   enabled: false,
                                   padding: EdgeInsets.symmetric(
                                     horizontal: context.spacing.xs,
-                                    vertical: context.spacing.xs / 2,
+                                    vertical: context.spacing.xs,
                                   ),
                                   child: _HoldingSortMenuCard(
                                     selected: _holdingSortOption,
@@ -1226,7 +1076,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                             ? _buildEmptyDetailCard(
                                 context,
                                 title: '등록된 보유 종목이 없어요',
-                                description: '종목을 검색하고 매수하세요.',
                               )
                             : _buildGroupedHoldingCards(
                                 context: context,
@@ -1234,7 +1083,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                                 hiddenHoldings: hiddenInvestmentHoldings,
                               ),
                       ),
-                      SizedBox(height: context.spacing.md),
+                      SizedBox(height: context.spacing.sectionGap),
                     ],
                     _DetailSection(
                       title: '현금 계좌',
@@ -1253,7 +1102,6 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                           ? _buildEmptyDetailCard(
                               context,
                               title: '등록된 현금 계좌가 없어요',
-                              description: '+ 버튼을 눌러 현금 계좌를 추가하세요.',
                             )
                           : _buildGroupedCashAccountCards(
                               context: context,
@@ -1261,7 +1109,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
                               hiddenHoldings: hiddenCashLikeHoldings,
                             ),
                     ),
-                    if (true) ...[SizedBox(height: context.spacing.md)],
+                    SizedBox(height: context.spacing.sectionGap),
                     _DetailSection(
                       title: '메모',
                       trailing: AppIconButton(
@@ -1284,10 +1132,10 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
   }
 
   List<HoldingItem> _sortHoldings(List<HoldingItem> holdings) {
-    final sorted = List<HoldingItem>.from(holdings);
+    final sorted = holdings.where((h) => !h.needsExchangeRate).toList();
     switch (_holdingSortOption) {
       case _HoldingSortOption.custom:
-        return sorted;
+        return holdings;
       case _HoldingSortOption.profitRateDesc:
         sorted.sort((a, b) => b.profitRate.compareTo(a.profitRate));
       case _HoldingSortOption.profitRateAsc:
@@ -1297,7 +1145,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
       case _HoldingSortOption.profitAsc:
         sorted.sort((a, b) => a.profitAmount.compareTo(b.profitAmount));
     }
-    return sorted;
+    return [...sorted, ...holdings.where((h) => h.needsExchangeRate)];
   }
 
   Future<void> _reorderHoldings(
@@ -1593,8 +1441,8 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
   }) {
     final title = hasFunding ? '첫 매수 기록하기' : '매수할 돈 준비하기';
     final description = hasFunding
-        ? '종목을 검색한 뒤 실제 매수 단가와 수량을 입력하세요. 매수 대금은 같은 통화의 현금 계좌에서 차감돼요.'
-        : '매수할 종목과 같은 통화의 현금 계좌에 실제로 넣어 둔 금액을 입금으로 기록하세요.';
+        ? '매수 대금은 같은 통화의 현금 계좌에서 차감돼요.'
+        : '매수할 통화의 예수금을 먼저 기록하세요.';
     return _DetailSection(
       title: '첫 매수 가이드',
       child: Column(
@@ -1603,7 +1451,7 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
           Text(title, style: context.typography.cardTitle),
           SizedBox(height: context.spacing.xs),
           Text(description, style: context.typography.meta),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           if (hasFunding)
             AppPrimaryButton(
               label: '매수 종목 선택',
@@ -1631,25 +1479,9 @@ class _AssetDetailPageState extends State<AssetDetailPage> {
     );
   }
 
-  Widget _buildEmptyDetailCard(
-    BuildContext context, {
-    required String title,
-    required String description,
-  }) {
+  Widget _buildEmptyDetailCard(BuildContext context, {required String title}) {
     return AppInnerPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: context.typography.cardTitle.copyWith(
-              fontWeight: AppFontWeights.semibold,
-            ),
-          ),
-          SizedBox(height: context.spacing.xs),
-          Text(description, style: context.typography.meta),
-        ],
-      ),
+      child: Text(title, style: context.typography.cardTitle),
     );
   }
 }
@@ -1665,16 +1497,6 @@ class _HiddenLeadingSlot extends StatelessWidget {
 
 bool _isCashLikeHolding(HoldingItem holding) {
   return holding.isCashLike;
-}
-
-String _formatSignedCurrency(double amount) {
-  return MoneyfyDisplayCurrencySettings.formatSignedAmountFromKrw(amount);
-}
-
-bool _isUsableComparisonValue(double? value) {
-  return value != null &&
-      value.isFinite &&
-      value.abs() >= _kComparisonValueEpsilon;
 }
 
 String _previousMonthComparisonDate(DateTime date) {
@@ -1698,99 +1520,19 @@ class _AssetDetailData {
     required this.item,
     required this.canDelete,
     this.history = const [],
-    required this.monthlyProfit,
-    required this.monthlyProfitRate,
-    required this.hasMonthlyComparison,
-    required this.dailyProfit,
-    required this.dailyProfitRate,
-    required this.hasDailyComparison,
+    this.monthlyDate,
+    this.monthlyComparison,
+    this.dailyDate,
+    this.dailyComparison,
   });
 
   final AssetItem item;
   final bool canDelete;
   final List<TransactionItem> history;
-  final double monthlyProfit;
-  final double monthlyProfitRate;
-  final bool hasMonthlyComparison;
-  final double dailyProfit;
-  final double dailyProfitRate;
-  final bool hasDailyComparison;
-}
-
-class _AssetDailyComparison {
-  const _AssetDailyComparison({required this.previousValue});
-
-  final double? previousValue;
-}
-
-class _HeroMetricRow extends StatelessWidget {
-  const _HeroMetricRow({
-    required this.label,
-    required this.value,
-    required this.rawValue,
-    required this.percentValue,
-    this.showDeltaChip = true,
-  });
-
-  final String label;
-  final String value;
-  final double rawValue;
-  final double percentValue;
-  final bool showDeltaChip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: context.typography.caption.copyWith(
-                fontSize: context.fontSizes.s16,
-                fontWeight: AppFontWeights.semibold,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          Text(
-            value,
-            style: context.typography.caption.copyWith(
-              fontSize: context.fontSizes.s16,
-              color: _valueStringColor(context, value),
-              fontWeight: AppFontWeights.semibold,
-            ),
-          ),
-          SizedBox(width: context.spacing.xs),
-          if (showDeltaChip)
-            DeltaChip(
-              value: rawValue,
-              percent: percentValue,
-              mode: DeltaChipMode.percent,
-              vivid: true,
-            )
-          else
-            const _HeroDashChip(),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroDashChip extends StatelessWidget {
-  const _HeroDashChip();
-
-  @override
-  Widget build(BuildContext context) {
-    return MoneyfyBadge(
-      label: '-',
-      size: MoneyfyPillSize.sm,
-      variant: MoneyfyPillVariant.outline,
-      backgroundColor: context.colors.neutralSurfaceBase,
-      textColor: context.colors.neutralText,
-    );
-  }
+  final String? monthlyDate;
+  final ComparisonValue? monthlyComparison;
+  final String? dailyDate;
+  final ComparisonValue? dailyComparison;
 }
 
 class _DetailSection extends StatelessWidget {
@@ -1864,7 +1606,7 @@ class _HoldingSortMenuRow extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: context.spacing.sm,
-          vertical: context.spacing.sm - 2,
+          vertical: context.spacing.xs,
         ),
         child: Row(
           children: [
@@ -1880,7 +1622,7 @@ class _HoldingSortMenuRow extends StatelessWidget {
                 ),
               ),
             ),
-            SizedBox(width: context.spacing.xs + 2),
+            SizedBox(width: context.spacing.xs),
             Expanded(
               child: Text(
                 option.label,
@@ -1910,7 +1652,6 @@ class _HoldingDisplayModeToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 32,
-      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: context.surfaces.surfaceRaised,
         borderRadius: BorderRadius.circular(context.radius.rMd),
@@ -2019,7 +1760,7 @@ class _HoldingRow extends StatelessWidget {
                 dayChange: quote?.dayChange ?? '-',
                 dayChangeRate: quote?.dayChangeRate ?? '-',
               )
-            : holding.hasCurrentPrice
+            : holding.hasCurrentPrice && !holding.needsExchangeRate
             ? _HoldingProfitLine(
                 profitAmount: holding.profitAmount,
                 profitRate: holding.profitRate,
@@ -2165,7 +1906,7 @@ class _HoldingRowContent extends StatelessWidget {
             ),
           ],
         ),
-        SizedBox(height: context.spacing.xs / 2),
+        SizedBox(height: context.spacing.xs),
         Row(
           children: [
             SizedBox(

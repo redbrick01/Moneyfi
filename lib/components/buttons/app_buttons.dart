@@ -9,6 +9,7 @@ class AppPrimaryButton extends StatelessWidget {
     required this.label,
     this.onPressed,
     this.isLoading = false,
+    this.destructive = false,
     this.expand = true,
     this.icon,
   });
@@ -16,6 +17,7 @@ class AppPrimaryButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final bool isLoading;
+  final bool destructive;
   final bool expand;
   final IconData? icon;
 
@@ -31,7 +33,12 @@ class AppPrimaryButton extends StatelessWidget {
     );
     final button = FilledButton(
       onPressed: isLoading ? null : onPressed,
-      style: _buttonStyle(context, variant: _ButtonVariant.primary),
+      style: _buttonStyle(
+        context,
+        variant: destructive
+            ? _ButtonVariant.destructiveFilled
+            : _ButtonVariant.primary,
+      ),
       child: content,
     );
     return expand ? SizedBox(width: double.infinity, child: button) : button;
@@ -140,7 +147,9 @@ class _ButtonContent extends StatelessWidget {
                 Icon(icon, size: VisualSpec.icon.sizeSmall),
                 SizedBox(width: context.spacing.xs),
               ],
-              Text(label),
+              Flexible(
+                child: Text(label, textAlign: TextAlign.center),
+              ),
             ],
           ),
         ),
@@ -158,7 +167,7 @@ class _ButtonContent extends StatelessWidget {
   }
 }
 
-enum _ButtonVariant { primary, secondary, ghost, destructive }
+enum _ButtonVariant { primary, secondary, ghost, destructive, destructiveFilled }
 
 ButtonStyle _buttonStyle(
   BuildContext context, {
@@ -169,12 +178,14 @@ ButtonStyle _buttonStyle(
   final isDestructive = variant == _ButtonVariant.destructive;
   final background = switch (variant) {
     _ButtonVariant.primary => colorScheme.primary,
+    _ButtonVariant.destructiveFilled => colorScheme.error,
     _ButtonVariant.secondary => colorScheme.surface,
     _ButtonVariant.ghost => VisualSpec.surface.transparent,
     _ButtonVariant.destructive => VisualSpec.surface.transparent,
   };
   final foreground = switch (variant) {
-    _ButtonVariant.primary => colorScheme.onPrimary,
+    _ButtonVariant.primary ||
+    _ButtonVariant.destructiveFilled => colorScheme.onPrimary,
     _ButtonVariant.secondary => colorScheme.primary,
     _ButtonVariant.ghost => colorScheme.primary,
     _ButtonVariant.destructive => colorScheme.error,

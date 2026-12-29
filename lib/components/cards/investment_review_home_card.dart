@@ -45,9 +45,7 @@ class InvestmentReviewHomeCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(context.radius.rMd),
           onTap: onOpen,
           child: Padding(
-            padding: EdgeInsets.all(
-              context.spacing.sm + context.spacing.xs / 4,
-            ),
+            padding: EdgeInsets.all(context.spacing.md),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -77,7 +75,7 @@ class InvestmentReviewHomeCard extends StatelessWidget {
                         ],
                       ),
                       if (actions.isNotEmpty) ...[
-                        SizedBox(height: context.spacing.md),
+                        SizedBox(height: context.spacing.xs),
                         for (
                           var index = 0;
                           index < actions.length;

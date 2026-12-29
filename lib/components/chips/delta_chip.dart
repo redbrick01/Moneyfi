@@ -14,6 +14,7 @@ class DeltaChip extends StatelessWidget {
     this.showIcon = true,
     this.vivid = false,
     this.compact = false,
+    this.fractionDigits = 1,
   });
 
   final num value;
@@ -22,6 +23,7 @@ class DeltaChip extends StatelessWidget {
   final bool showIcon;
   final bool vivid;
   final bool compact;
+  final int fractionDigits;
 
   @override
   Widget build(BuildContext context) {
@@ -44,9 +46,12 @@ class DeltaChip extends StatelessWidget {
 
     final label = switch (mode) {
       DeltaChipMode.currency => formatSigned(value),
-      DeltaChipMode.percent => formatSignedPercent(percent ?? value),
+      DeltaChipMode.percent => formatSignedPercent(
+        percent ?? value,
+        fractionDigits: fractionDigits,
+      ),
       DeltaChipMode.both =>
-        '${formatSigned(value)} (${formatSignedPercent(percent ?? 0)})',
+        '${formatSigned(value)} (${formatSignedPercent(percent ?? 0, fractionDigits: fractionDigits)})',
     };
 
     return Container(

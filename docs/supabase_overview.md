@@ -121,10 +121,10 @@ Auth signup은 켜져 있고, email confirmation 설정은 로컬 기본값을 �
 원격 현재 상태를 확인할 때는 아래 순서로 봅니다.
 
 ```bash
-supabase migration list
-supabase db diff --from migrations --to linked --schema public
-supabase functions list
-supabase secrets list
+./scripts/supabase migration list --remote
+./scripts/supabase db diff --from=migrations --to=remote --schema public
+./scripts/supabase functions list
+./scripts/supabase secrets list
 ```
 
 이 명령들은 로그인 토큰과 네트워크가 필요합니다. 출력에 secret 값은 나오지 않지만, 작업 로그나 문서에 토큰과 키를 남기지 않아야 합니다.

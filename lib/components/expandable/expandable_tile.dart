@@ -81,9 +81,7 @@ class _ExpandableTileState extends State<ExpandableTile>
                       children: [
                         if (widget.leading != null) ...[
                           Padding(
-                            padding: EdgeInsets.only(
-                              top: context.spacing.xs / 3,
-                            ),
+                            padding: EdgeInsets.only(top: context.spacing.xs),
                             child: widget.leading!,
                           ),
                           SizedBox(width: context.spacing.sm),
@@ -99,7 +97,7 @@ class _ExpandableTileState extends State<ExpandableTile>
                                 overflow: TextOverflow.ellipsis,
                               ),
                               if (hasSubtitle) ...[
-                                SizedBox(height: context.spacing.xs / 2),
+                                SizedBox(height: context.spacing.xs),
                                 Text(
                                   widget.subtitle!,
                                   style: context.typography.meta,
@@ -119,7 +117,7 @@ class _ExpandableTileState extends State<ExpandableTile>
                                 widget.meta!,
                                 style: context.typography.caption,
                               ),
-                            SizedBox(height: context.spacing.xs / 2),
+                            SizedBox(height: context.spacing.xs),
                             AnimatedRotation(
                               turns: _expanded ? 0.5 : 0,
                               duration: context.motion.normal,
@@ -198,7 +196,7 @@ class ExpandableBlock extends StatelessWidget {
             fontWeight: AppFontWeights.semibold,
           ),
         ),
-        SizedBox(height: context.spacing.xs / 2),
+        SizedBox(height: context.spacing.xs),
         Text(body, style: context.typography.body),
       ],
     );

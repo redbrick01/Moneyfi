@@ -118,7 +118,7 @@ class _ChatRoomsState extends State<_ChatRooms> {
         scrolledUnderElevation: 0,
         centerTitle: true,
         title: Text(
-          _title ?? 'RAG채팅',
+          _title ?? '리서치 채팅',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: context.typography.sectionTitle,
@@ -291,7 +291,7 @@ class _ChatRoomsDrawerState extends State<ChatRoomsDrawer> {
                       if (_loading) {
                         return Center(
                           child: Padding(
-                            padding: EdgeInsets.all(context.spacing.xs * 2),
+                            padding: EdgeInsets.all(context.spacing.md),
                             child: const CircularProgressIndicator(),
                           ),
                         );
@@ -312,7 +312,7 @@ class _ChatRoomsDrawerState extends State<ChatRoomsDrawer> {
                       endActionPane: moneyfySingleSlideActionPane(
                         onPressed: () => _delete(room),
                         icon: Icons.close_rounded,
-                        iconColor: VisualSpec.brand.brandRed,
+                        iconColor: Theme.of(context).colorScheme.error,
                         semanticLabel: '대화 삭제',
                       ),
                       child: ListTile(
@@ -456,28 +456,18 @@ class MarketChatView extends StatelessWidget {
                                 color: colors.onSurface,
                               ),
                             ),
-                            const SizedBox(height: 20),
-                            Wrap(
-                              alignment: WrapAlignment.center,
-                              spacing: 8,
-                              runSpacing: 4,
-                              children: [
-                                for (final prompt in [
-                                  '최근 뉴스 요약해 줘',
-                                  '엔비디아 CEO 복귀에 대한 뉴스와 레딧 반응 비교해 줘',
-                                ])
-                                  ActionChip(
-                                    label: Text(prompt),
-                                    onPressed: () {
-                                      input.value = TextEditingValue(
-                                        text: prompt,
-                                        selection: TextSelection.collapsed(
-                                          offset: prompt.length,
-                                        ),
-                                      );
-                                    },
+                            const SizedBox(height: 24),
+                            ActionChip(
+                              label: const Text('최근 뉴스 요약해 줘'),
+                              onPressed: () {
+                                const prompt = '최근 뉴스 요약해 줘';
+                                input.value = TextEditingValue(
+                                  text: prompt,
+                                  selection: TextSelection.collapsed(
+                                    offset: prompt.length,
                                   ),
-                              ],
+                                );
+                              },
                             ),
                           ],
                         ),
@@ -492,7 +482,7 @@ class MarketChatView extends StatelessWidget {
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         padding: EdgeInsets.fromLTRB(
                           context.spacing.md,
-                          context.spacing.xs * 2,
+                          context.spacing.md,
                           context.spacing.md,
                           context.spacing.sm,
                         ),
@@ -506,10 +496,10 @@ class MarketChatView extends StatelessWidget {
             ),
             Padding(
               padding: EdgeInsets.fromLTRB(
-                context.spacing.sm,
-                6,
-                context.spacing.sm,
-                10,
+                context.spacing.md,
+                context.spacing.xs,
+                context.spacing.md,
+                context.spacing.xs,
               ),
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -518,7 +508,12 @@ class MarketChatView extends StatelessWidget {
                   border: Border.all(color: colors.outlineVariant),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 3, 4, 3),
+                  padding: EdgeInsets.fromLTRB(
+                    context.spacing.md,
+                    context.spacing.xs,
+                    context.spacing.xs,
+                    context.spacing.xs,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
@@ -536,8 +531,8 @@ class MarketChatView extends StatelessWidget {
                                 counterText: '',
                                 filled: false,
                                 isCollapsed: false,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 13,
+                                contentPadding: EdgeInsets.symmetric(
+                                  vertical: context.spacing.sm,
                                 ),
                                 enabledBorder: InputBorder.none,
                                 focusedBorder: InputBorder.none,
@@ -603,8 +598,8 @@ class _Exchange extends StatelessWidget {
                   ),
                   child: Padding(
                     padding: EdgeInsets.symmetric(
-                      horizontal: context.spacing.xs * 2,
-                      vertical: 10,
+                      horizontal: context.spacing.md,
+                      vertical: context.spacing.xs,
                     ),
                     child: SelectableText(
                       row['question'] as String,
@@ -619,7 +614,7 @@ class _Exchange extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
           if (answer.isNotEmpty)
             SelectionArea(
               child: MarkdownBody(
@@ -634,7 +629,7 @@ class _Exchange extends StatelessWidget {
                   ),
                   h1: theme.textTheme.titleLarge,
                   h2: theme.textTheme.titleMedium,
-                  blockSpacing: 10,
+                  blockSpacing: 8,
                 ),
               ),
             ),
@@ -651,7 +646,7 @@ class _Exchange extends StatelessWidget {
           if (status == 'done' && answer.isNotEmpty)
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 4,
+              spacing: 8,
               children: [
                 IconButton(
                   tooltip: '답변 복사',
@@ -694,9 +689,9 @@ class _Exchange extends StatelessWidget {
                             children: [
                               Padding(
                                 padding: EdgeInsets.fromLTRB(
-                                  context.spacing.xs * 2,
+                                  context.spacing.md,
                                   0,
-                                  context.spacing.xs * 2,
+                                  context.spacing.md,
                                   context.spacing.xs,
                                 ),
                                 child: Text(

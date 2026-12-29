@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'sync_acknowledgement.dart';
+import 'sync_preview.dart';
 
 import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:flutter/foundation.dart';
@@ -38,6 +39,77 @@ class SyncService {
 
   static final SyncService instance = SyncService._();
 
+  final statusRevision = ValueNotifier<int>(0);
+  final _confirmed = <String, DateTime>{};
+
+  Future<DateTime?> lastConfirmation(String userId) async {
+    if (_confirmed.containsKey(userId)) return _confirmed[userId];
+    try {
+      final stamp = await SharedPreferencesAsync().getInt(
+        'last_core_confirmation_$userId',
+      );
+      return stamp == null ? null : DateTime.fromMillisecondsSinceEpoch(stamp);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _recordConfirmation(String userId) async {
+    if (AuthService.currentUser?.id != userId) return;
+    final now = DateTime.now();
+    _confirmed[userId] = now;
+    try {
+      await SharedPreferencesAsync().setInt(
+        'last_core_confirmation_$userId',
+        now.millisecondsSinceEpoch,
+      );
+    } catch (_) {
+      // A missing preferences store must not turn an acknowledged write into a failure.
+    }
+  }
+
+  Future<SyncPreview> previewManualSync(String userId) async {
+    if (!canSync || AuthService.currentUser?.id != userId) {
+      throw CorePullFailure.session;
+    }
+    final local = await readLocalSyncPlan(AppDatabase.instance);
+    if (local.owner != null &&
+        local.owner != userId &&
+        local.outgoing.total > 0) {
+      throw CorePullFailure.previous;
+    }
+    final payload = await _downloadCore(userId, requireOwner: true);
+    try {
+      return SyncPreview(userId, local, remoteCounts(payload));
+    } on FormatException {
+      throw CorePullFailure.payload;
+    }
+  }
+
+  Future<Map<String, dynamic>> _downloadCore(
+    String userId, {
+    bool requireOwner = false,
+  }) async {
+    if (!canSync || AuthService.currentUser?.id != userId) {
+      throw CorePullFailure.session;
+    }
+    final response = await AuthService.client.functions.invoke(
+      'get-sync-local-db',
+      body: const <String, Object?>{},
+    );
+    if (AuthService.currentUser?.id != userId) throw CorePullFailure.session;
+    if (response.status != 200) throw CorePullFailure.download;
+    if (response.data is! Map) throw CorePullFailure.payload;
+    final payload = Map<String, dynamic>.from(response.data as Map);
+    if (payload['ok'] != true) throw CorePullFailure.download;
+    if (!_isSupportedCorePayload(payload)) throw CorePullFailure.payload;
+    if ((requireOwner || payload['user_id'] != null) &&
+        payload['user_id'] != userId) {
+      throw CorePullFailure.session;
+    }
+    return payload;
+  }
+
   bool _isSyncing = false;
   int _assetLifecycleRevision = 0;
   bool _isPullingCoreData = false;
@@ -56,7 +128,9 @@ class SyncService {
   void stopNewRequests() => _stopping = true;
 
   bool get canSync =>
-      !_stopping && AuthService.isInitialized && AuthService.currentUser != null;
+      !_stopping &&
+      AuthService.isInitialized &&
+      AuthService.currentUser != null;
 
   bool get isSyncing => _isSyncing || _isPullingCoreData || _isPullingSnapshots;
 
@@ -83,16 +157,23 @@ class SyncService {
         if (await AppDatabase.instance.hasLocalCoreData()) return false;
         await AppDatabase.instance.assignLocalDataOwner(startedUserId);
       }
-      if (!await _syncAssetClosures(startedUserId, closed: false)) return false;
+      final reopened = await _syncAssetClosures(startedUserId, closed: false);
+      if (reopened == null) return false;
       final payload = await _buildPayload();
-      if (AuthService.currentUser?.id != startedUserId) return false;
+      if (await AppDatabase.instance.localDataOwner() != startedUserId ||
+          AuthService.currentUser?.id != startedUserId) {
+        return false;
+      }
       final session = AuthService.client.auth.currentSession;
       debugPrint(
         '[sync] start reason=$reason canSync=$canSync hasSession=${session != null}',
       );
       if (_isPayloadEmpty(payload)) {
         debugPrint('[sync] skipped empty payload reason=$reason');
-        return await _syncAssetClosures(startedUserId, closed: true);
+        final closed = await _syncAssetClosures(startedUserId, closed: true);
+        if (closed == null) return false;
+        if (closed + reopened > 0) await _recordConfirmation(startedUserId);
+        return true;
       }
 
       final response = await AuthService.client.functions
@@ -126,7 +207,11 @@ class SyncService {
       final responsePayload = response.data is Map
           ? Map<String, Object?>.from(response.data as Map)
           : const <String, Object?>{};
-      if (AuthService.currentUser?.id != startedUserId) return false;
+      if (AuthService.currentUser?.id != startedUserId ||
+          (responsePayload['user_id'] != null &&
+              responsePayload['user_id'] != startedUserId)) {
+        return false;
+      }
       final acceptedClientIds = responsePayload['accepted_client_ids'] is Map
           ? Map<String, Object?>.from(
               responsePayload['accepted_client_ids'] as Map,
@@ -138,16 +223,21 @@ class SyncService {
           '[sync] conflict reason=$reason count=${conflictCount.toInt()}',
         );
       }
-      if (requireAcknowledgement &&
-          !syncPayloadWasAccepted(payload, responsePayload)) {
+      final accepted = syncPayloadWasAccepted(payload, responsePayload);
+      if ((requireAcknowledgement && !accepted) ||
+          await AppDatabase.instance.localDataOwner() != startedUserId ||
+          AuthService.currentUser?.id != startedUserId) {
         return false;
       }
       await AppDatabase.instance.markDirtySyncPayloadAsSynced(
         payload,
         acceptedClientIds,
       );
+      final completed = await _syncAssetClosures(startedUserId, closed: true);
+      if (completed == null) return false;
+      if (accepted) await _recordConfirmation(startedUserId);
       debugPrint('[sync] success reason=$reason');
-      return await _syncAssetClosures(startedUserId, closed: true);
+      return true;
     } catch (error, stackTrace) {
       final session = AuthService.client.auth.currentSession;
       debugPrint('[sync] failed reason=$reason type=${error.runtimeType}');
@@ -158,16 +248,22 @@ class SyncService {
       return false;
     } finally {
       _isSyncing = false;
+      statusRevision.value++;
     }
   }
 
-  Future<bool> _syncAssetClosures(String userId, {required bool closed}) async {
+  /// Returns the number of applied requests, or null if synchronization failed.
+  Future<int?> _syncAssetClosures(String userId, {required bool closed}) async {
+    var applied = 0;
     final db = AppDatabase.instance;
     for (final asset in await db.fetchPendingAssetClosures()) {
       final clientId = asset.clientId;
       final requestedClosed = asset.pendingClosed;
       if (clientId == null || requestedClosed != closed) continue;
-      if (AuthService.currentUser?.id != userId) return false;
+      if (await db.localDataOwner() != userId ||
+          AuthService.currentUser?.id != userId) {
+        return null;
+      }
       final result = await AuthService.client.rpc(
         'set_asset_closed',
         params: {
@@ -178,11 +274,11 @@ class SyncService {
       );
       if (AuthService.currentUser?.id != userId ||
           await db.localDataOwner() != userId) {
-        return false;
+        return null;
       }
       if (result is! Map ||
           !['applied', 'conflict', 'has_balance'].contains(result['status'])) {
-        return false;
+        return null;
       }
       _assetLifecycleRevision++;
       await db.completeAssetClosure(
@@ -190,8 +286,9 @@ class SyncService {
         requestedClosed: closed,
         closedAt: result['closed_at'] as String?,
       );
+      if (result['status'] == 'applied') applied++;
     }
-    return true;
+    return applied;
   }
 
   void syncInBackground({String reason = 'background'}) {
@@ -215,8 +312,14 @@ class SyncService {
     String reason = 'foreground',
     bool allowAccountSwitch = false,
     bool allowSafeAccountSwitch = false,
+    SyncPreview? preview,
   }) async {
     final userId = AuthService.currentUser?.id;
+    if (preview != null) {
+      if (preview.userId != userId) return CorePullFailure.session;
+      if (isSyncing) return CorePullFailure.changed;
+      allowAccountSwitch = preview.switchAccount;
+    }
     if (userId == null || !canSync) {
       return CorePullFailure.session;
     }
@@ -225,6 +328,7 @@ class SyncService {
     }
 
     final future = _pullRemoteCoreDataInternal(
+      preview: preview,
       reason: reason,
       userId: userId,
       allowAccountSwitch: allowAccountSwitch,
@@ -246,9 +350,13 @@ class SyncService {
   // another burst of Data API reads while the next stock quote is loading.
   Future<Duration> remainingAutoPullDelay(String userId) async {
     try {
-      final stamp = await SharedPreferencesAsync().getInt('last_full_pull_$userId');
+      final stamp = await SharedPreferencesAsync().getInt(
+        'last_full_pull_$userId',
+      );
       if (stamp == null) return Duration.zero;
-      final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(stamp));
+      final age = DateTime.now().difference(
+        DateTime.fromMillisecondsSinceEpoch(stamp),
+      );
       const interval = Duration(seconds: 30);
       return age.isNegative || age >= interval ? Duration.zero : interval - age;
     } catch (_) {
@@ -308,11 +416,28 @@ class SyncService {
     required String userId,
     required bool allowAccountSwitch,
     required bool allowSafeAccountSwitch,
+    required SyncPreview? preview,
   }) async {
     _isPullingCoreData = true;
     var failure = CorePullFailure.local;
     try {
-      final owner = await AppDatabase.instance.localDataOwner();
+      final db = AppDatabase.instance;
+      if (preview != null) {
+        await db.transaction(() async {
+          if (await readLocalSyncPlan(db) != preview.local) {
+            throw CorePullFailure.changed;
+          }
+          if (!canSync || AuthService.currentUser?.id != userId) {
+            throw CorePullFailure.session;
+          }
+          if (preview.adopt) await db.assignLocalDataOwner(userId);
+        });
+      }
+      final owner = await db.localDataOwner();
+      if (preview != null &&
+          owner != (preview.adopt ? userId : preview.local.owner)) {
+        return CorePullFailure.changed;
+      }
       if (!allowAccountSwitch &&
           !allowSafeAccountSwitch &&
           owner != userId &&
@@ -323,9 +448,10 @@ class SyncService {
         return CorePullFailure.owner;
       }
       if (await AppDatabase.instance.hasPendingSyncChanges() ||
-          (owner == userId &&
-              (await AppDatabase.instance.fetchPendingAssetClosures())
-                  .isNotEmpty)) {
+          (await db.fetchPendingAssetClosures()).isNotEmpty) {
+        if (preview != null && preview.local.outgoing.total == 0) {
+          return CorePullFailure.changed;
+        }
         if (owner != userId) {
           return owner == null
               ? CorePullFailure.owner
@@ -333,6 +459,7 @@ class SyncService {
         }
         if (!await syncNow(
           reason: '${reason}_before_pull',
+          expectedUserId: userId,
           requireAcknowledgement: true,
         )) {
           debugPrint('[core-pull] blocked: local changes need synchronization');
@@ -342,31 +469,13 @@ class SyncService {
       final assetLifecycleRevision = _assetLifecycleRevision;
       debugPrint('[core-pull] start reason=$reason');
       failure = CorePullFailure.download;
-      final response = await AuthService.client.functions.invoke(
-        'get-sync-local-db',
-        body: const <String, Object?>{},
+      final payload = await _downloadCore(
+        userId,
+        requireOwner: preview != null,
       );
-      debugPrint(
-        '[core-pull] response reason=$reason status=${response.status}',
-      );
-
-      if (response.status != 200) return CorePullFailure.download;
-      failure = CorePullFailure.payload;
-      if (response.data is! Map) {
-        return CorePullFailure.payload;
-      }
-
-      final payload = Map<String, dynamic>.from(response.data as Map);
-      if (payload['ok'] != true) {
-        return CorePullFailure.download;
-      }
-      if (!_isSupportedCorePayload(payload)) {
-        debugPrint(
-          '[core-pull] unsupported payload reason=$reason '
-          'payload_version=${payload['payload_version']} '
-          'schema_mode=${payload['schema_mode']}',
-        );
-        return CorePullFailure.payload;
+      if (preview != null) {
+        failure = CorePullFailure.payload;
+        remoteCounts(payload);
       }
 
       debugPrint(
@@ -387,6 +496,7 @@ class SyncService {
         ownerId: userId,
         enforceOwnerMatch: true,
         expectedOwnerId: owner,
+        expectedOwnerlessReviewBackup: preview?.local.ownerlessBackup,
         requireOwnerlessMatch: allowSafeAccountSwitch && !allowAccountSwitch,
         onStage: (stage) {
           failure = switch (stage) {
@@ -409,8 +519,11 @@ class SyncService {
           return valid;
         },
       );
+      await _recordConfirmation(userId);
       debugPrint('[core-pull] success reason=$reason');
       return null;
+    } on CorePullFailure catch (error) {
+      return error;
     } catch (error, stackTrace) {
       final cause = error is DriftRemoteException ? error.remoteCause : error;
       final diagnostic = switch (cause) {
@@ -431,6 +544,7 @@ class SyncService {
       return failure;
     } finally {
       _isPullingCoreData = false;
+      statusRevision.value++;
     }
   }
 
@@ -442,7 +556,9 @@ class SyncService {
     }
 
     final snapshots = await pullRemoteSnapshots(reason: '${reason}_snapshots');
-    if (snapshots >= 0 && userId != null && AuthService.currentUser?.id == userId) {
+    if (snapshots >= 0 &&
+        userId != null &&
+        AuthService.currentUser?.id == userId) {
       try {
         await SharedPreferencesAsync().setInt(
           'last_full_pull_$userId',

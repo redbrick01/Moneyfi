@@ -76,10 +76,7 @@ class SkeletonTextLine extends StatelessWidget {
     return FractionallySizedBox(
       alignment: Alignment.centerLeft,
       widthFactor: widthFactor.clamp(0.2, 1.0),
-      child: SkeletonCard(
-        height: height ?? context.spacing.sm,
-        radius: context.radius.rSm,
-      ),
+      child: SkeletonCard(height: height ?? 12, radius: context.radius.rSm),
     );
   }
 }
@@ -113,12 +110,9 @@ class SkeletonList extends StatelessWidget {
               children: [
                 if (hasLeading) ...[
                   SizedBox(
-                    width: context.spacing.xxxl,
-                    height: context.spacing.xxxl,
-                    child: SkeletonCard(
-                      height: context.spacing.xxxl,
-                      radius: context.radius.rMd,
-                    ),
+                    width: 96,
+                    height: 96,
+                    child: SkeletonCard(height: 96, radius: context.radius.rMd),
                   ),
                   SizedBox(width: context.spacing.sm),
                 ],
@@ -128,7 +122,7 @@ class SkeletonList extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SkeletonTextLine(widthFactor: 0.64),
-                      SizedBox(height: context.spacing.xs / 2),
+                      SizedBox(height: context.spacing.xs),
                       if (trailingLines > 1)
                         const SkeletonTextLine(widthFactor: 0.36),
                     ],

@@ -179,19 +179,13 @@ class _RedditPostSummariesPageState extends State<RedditPostSummariesPage> {
             ),
             SizedBox(height: context.spacing.sectionGap),
             if (snapshot.hasError)
-              _RedditPostEmptyState(
-                title: 'Reddit 요약을 불러오지 못했어요',
-                message: '로그인 상태와 Supabase 권한을 확인한 뒤 다시 시도해 주세요.',
-              )
+              const _RedditPostEmptyState(title: 'Reddit 요약 조회 실패')
             else if (snapshot.connectionState == ConnectionState.waiting &&
                 allItems.isEmpty)
               const _RedditPostLoadingState()
             else if (visibleItems.isEmpty)
               _RedditPostEmptyState(
                 title: allItems.isEmpty ? '표시할 요약이 없어요' : '검색 결과가 없어요',
-                message: allItems.isEmpty
-                    ? 'reddit_post_cards 테이블에 데이터가 쌓이면 여기에 표시됩니다.'
-                    : '필터나 검색어를 조금 넓혀 보세요.',
               )
             else
               Column(
@@ -199,7 +193,7 @@ class _RedditPostSummariesPageState extends State<RedditPostSummariesPage> {
                   for (final item in visibleItems) ...[
                     _RedditPostSummaryCard(item: item),
                     if (item != visibleItems.last)
-                      SizedBox(height: context.spacing.md),
+                      SizedBox(height: context.spacing.sectionGap),
                   ],
                 ],
               ),
@@ -339,7 +333,7 @@ class _RedditPostSummaryToolbar extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: context.spacing.md),
+          SizedBox(height: context.spacing.xs),
           Row(
             children: [
               Expanded(
@@ -354,8 +348,8 @@ class _RedditPostSummaryToolbar extends StatelessWidget {
                       size: VisualSpec.icon.sizeSmall,
                     ),
                     prefixIconConstraints: BoxConstraints(
-                      minWidth: context.spacing.xl + context.spacing.sm,
-                      minHeight: context.spacing.xxl,
+                      minWidth: 44.0,
+                      minHeight: VisualSpec.icon.minTapTarget,
                     ),
                     suffixIcon: searchController.text.trim().isEmpty
                         ? null
@@ -368,12 +362,12 @@ class _RedditPostSummaryToolbar extends StatelessWidget {
                             ),
                           ),
                     suffixIconConstraints: BoxConstraints(
-                      minWidth: context.spacing.xxl,
-                      minHeight: context.spacing.xxl,
+                      minWidth: VisualSpec.icon.minTapTarget,
+                      minHeight: VisualSpec.icon.minTapTarget,
                     ),
                     constraints: BoxConstraints(
-                      minHeight: context.spacing.xxl,
-                      maxHeight: context.spacing.xxl,
+                      minHeight: VisualSpec.icon.minTapTarget,
+                      maxHeight: VisualSpec.icon.minTapTarget,
                     ),
                     contentPadding: EdgeInsets.symmetric(
                       horizontal: context.spacing.sm,
@@ -455,7 +449,7 @@ class _RedditPostFilterButton extends StatelessWidget {
             icon: Icon(VisualSpec.icon.filter, size: VisualSpec.icon.sizeSmall),
             label: const Text('필터'),
             style: OutlinedButton.styleFrom(
-              minimumSize: Size(0, context.spacing.xxl),
+              minimumSize: Size(0, VisualSpec.icon.minTapTarget),
               padding: EdgeInsets.symmetric(horizontal: context.spacing.sm),
               foregroundColor: isActive
                   ? context.colors.primary
@@ -476,12 +470,10 @@ class _RedditPostFilterButton extends StatelessWidget {
               top: -4,
               child: Container(
                 constraints: BoxConstraints(
-                  minWidth: VisualSpec.icon.sizeBadge - context.spacing.xs / 4,
-                  minHeight: VisualSpec.icon.sizeBadge - context.spacing.xs / 4,
+                  minWidth: VisualSpec.icon.sizeBadge - 2,
+                  minHeight: VisualSpec.icon.sizeBadge - 2,
                 ),
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.spacing.xs - context.spacing.xs / 4,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: context.colors.primary,
@@ -494,7 +486,7 @@ class _RedditPostFilterButton extends StatelessWidget {
                 child: Text(
                   '$activeCount',
                   style: context.typography.meta.copyWith(
-                    color: VisualSpec.brand.onPrimary,
+                    color: Theme.of(context).colorScheme.onPrimary,
                     fontSize: context.fontSizes.s12,
                     fontWeight: AppFontWeights.bold,
                   ),
@@ -546,7 +538,7 @@ class _RedditPostQuickFilterStrip extends StatelessWidget {
         }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           return states.contains(WidgetState.selected)
-              ? VisualSpec.brand.onPrimary
+              ? Theme.of(context).colorScheme.onPrimary
               : context.colors.neutralTextMuted;
         }),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
@@ -604,7 +596,7 @@ class _RedditPostActiveFilterSummary extends StatelessWidget {
           style: TextButton.styleFrom(
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.symmetric(horizontal: context.spacing.xs),
-            minimumSize: Size(0, context.spacing.xl),
+            minimumSize: const Size(0, 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: const Text('초기화'),
@@ -689,7 +681,7 @@ class _RedditPostFilterSheetState extends State<_RedditPostFilterSheet> {
             child: Column(
               children: [
                 const AppSheetHandle(),
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.xs),
                 Row(
                   children: [
                     Text('상세 필터', style: context.typography.sectionTitle),
@@ -739,7 +731,7 @@ class _RedditPostFilterSheetState extends State<_RedditPostFilterSheet> {
                     onChanged: (sort) => setState(() => _sort = sort),
                   ),
                 ),
-                SizedBox(height: context.spacing.xl + bottomInset),
+                SizedBox(height: context.spacing.sectionGap + bottomInset),
               ],
             ),
           ),
@@ -784,7 +776,7 @@ class _DateFilterField extends StatelessWidget {
         borderRadius: BorderRadius.circular(context.radius.rMd),
         onTap: () => _openDatePicker(context),
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+          padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
           child: Row(
             children: [
               Icon(
@@ -867,7 +859,7 @@ class _DateFilterSheet extends StatelessWidget {
             child: Column(
               children: [
                 const AppSheetHandle(),
-                SizedBox(height: context.spacing.md),
+                SizedBox(height: context.spacing.xs),
                 Row(
                   children: [
                     Text('날짜 선택', style: context.typography.sectionTitle),
@@ -1076,19 +1068,19 @@ class _RedditPostSummaryCard extends StatelessWidget {
             _InsightBlock(body: item.insightKo),
           ],
           if (item.hasPostSummary) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             _SummaryBlock(title: '게시글', body: item.postSummaryKo),
           ],
           if (item.hasCommentsSummary) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             _SummaryBlock(title: '댓글', body: item.commentsSummaryKo),
           ],
           if (item.importanceReasonsKo.isNotEmpty) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             _SummaryBlock(title: '근거', body: item.importanceReasonsKo),
           ],
           if (item.tickers.isNotEmpty) ...[
-            SizedBox(height: context.spacing.md),
+            SizedBox(height: context.spacing.xs),
             _TickerStrip(tickers: item.tickers),
           ],
         ],
@@ -1108,7 +1100,7 @@ class _PostTitleLink extends StatelessWidget {
       borderRadius: BorderRadius.circular(context.radius.rSm),
       onTap: () => _openPostUrl(context, item.url),
       child: Padding(
-        padding: EdgeInsets.symmetric(vertical: context.spacing.xs / 2),
+        padding: EdgeInsets.symmetric(vertical: context.spacing.xs),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1248,7 +1240,7 @@ class _PostMetricPill extends StatelessWidget {
             size: VisualSpec.icon.chipIcon,
             color: context.colors.neutralTextMuted,
           ),
-          SizedBox(width: context.spacing.xs / 2),
+          SizedBox(width: context.spacing.xs),
           Text(
             label,
             style: pillStyle.textStyle.copyWith(
@@ -1375,28 +1367,14 @@ class _RedditPostLoadingState extends StatelessWidget {
 }
 
 class _RedditPostEmptyState extends StatelessWidget {
-  const _RedditPostEmptyState({required this.title, required this.message});
+  const _RedditPostEmptyState({required this.title});
 
   final String title;
-  final String message;
 
   @override
   Widget build(BuildContext context) {
     return SectionCard(
-      variant: SectionCardVariant.base,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: context.typography.cardTitle),
-          SizedBox(height: context.spacing.xs),
-          Text(
-            message,
-            style: context.typography.body.copyWith(
-              color: context.colors.neutralTextMuted,
-            ),
-          ),
-        ],
-      ),
+      child: Text(title, style: context.typography.cardTitle),
     );
   }
 }

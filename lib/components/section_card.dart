@@ -35,7 +35,11 @@ class SectionCard extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     final colorScheme = Theme.of(context).colorScheme;
     final resolvedPadding =
-        padding ?? EdgeInsets.all(context.cardPadding(dense: dense));
+        padding ??
+        EdgeInsets.symmetric(
+          horizontal: context.cardPadding(),
+          vertical: context.cardPadding(dense: dense),
+        );
 
     final headerStyle = useSectionTitle
         ? context.typography.sectionTitle
@@ -58,7 +62,7 @@ class SectionCard extends StatelessWidget {
         alpha: brightness == Brightness.dark ? 0.44 : 0.20,
       ),
     };
-    return Container(
+    return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
         color: color,
@@ -94,19 +98,19 @@ class SectionCard extends StatelessWidget {
                           : null),
                     ],
                   ),
-                  SizedBox(height: context.spacing.md),
+                  SizedBox(height: context.spacing.xs),
                   if (showDividerBetweenHeaderAndBody) ...[
                     AppDivider(),
-                    SizedBox(height: context.spacing.md),
+                    SizedBox(height: context.spacing.xs),
                   ],
                 ],
                 // If you render a ListView inside this card, use shrinkWrap=true and
                 // NeverScrollableScrollPhysics to avoid nested-scroll conflicts.
                 child,
                 if (footer != null) ...[
-                  SizedBox(height: context.spacing.md),
+                  SizedBox(height: context.spacing.xs),
                   AppDivider(),
-                  SizedBox(height: context.spacing.md),
+                  SizedBox(height: context.spacing.xs),
                   footer!,
                 ],
               ],

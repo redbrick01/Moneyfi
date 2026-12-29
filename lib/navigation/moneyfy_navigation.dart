@@ -20,6 +20,18 @@ import 'package:moneyfy/features/auth/screens/signup_page.dart';
 import 'moneyfy_routes.dart';
 
 extension MoneyfyNavigation on BuildContext {
+  Future<int?> openFirstAssetCreate() {
+    if (!_hasRouter) {
+      return Navigator.of(this).push<int>(
+        MaterialPageRoute(
+          settings: const RouteSettings(name: MoneyfyRoutePaths.assetCreate),
+          builder: (_) => const AssetFormPage(returnCreatedId: true),
+        ),
+      );
+    }
+    return push<int>(MoneyfyRoutePaths.assetCreate, extra: true);
+  }
+
   Future<bool?> openAssetCreate() {
     if (!_hasRouter) {
       return Navigator.of(this).push<bool>(
@@ -185,6 +197,7 @@ extension MoneyfyNavigation on BuildContext {
             initialHolding: args.initialHolding,
             initialReads: args.quoteReads,
             focusHistory: args.focusHistory,
+            historyRange: args.historyRange,
           ),
         ),
       );
